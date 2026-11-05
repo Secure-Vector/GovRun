@@ -1,0 +1,19 @@
+[package]
+name = "govrun-tui"
+authors.workspace = true
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "GovRun's terminal status output."
+repository.workspace = true
+
+[dependencies]
+govrun-core = { path = "../govrun-core" }
+govrun-mascot = { path = "../govrun-mascot" }
+unicode-width = "0.2"
+ratatui = "0.29"
+
+[dev-dependencies]
+chrono = { workspace = true }
+uuid = { workspace = true }

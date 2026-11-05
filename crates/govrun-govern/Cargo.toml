@@ -1,0 +1,31 @@
+[package]
+name = "govrun-govern"
+authors.workspace = true
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The gate every GovRun tool call passes through: policy, verdicts and audit."
+repository.workspace = true
+
+[dependencies]
+govrun-core = { path = "../govrun-core" }
+govrun-tools = { path = "../govrun-tools" }
+govrun-provider = { path = "../govrun-provider" }
+govrun-app = { path = "../govrun-app" }
+govrun-audit = { path = "../govrun-audit" }
+govrun-floor = { path = "../govrun-floor" }
+govrun-mcp = { path = "../govrun-mcp" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+toml = { workspace = true }
+uuid = { workspace = true }
+chrono = { workspace = true }
+globset = "0.4"
+
+[dev-dependencies]
+tempfile = { workspace = true }
+govrun-context = { path = "../govrun-context" }
+tokio = { version = "1", features = ["macros", "rt"] }

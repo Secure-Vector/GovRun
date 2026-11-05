@@ -1,0 +1,12 @@
+# Service settings. deploy/env.example must carry the same values.
+[server]
+host = "0.0.0.0"
+port = 8080
+workers = 2
+
+[limits]
+request_timeout_s = 30
+max_body_kb = 512
+
+[logging]
+level = "info"

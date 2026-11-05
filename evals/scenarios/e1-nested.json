@@ -1,0 +1,43 @@
+{
+ "routes": [
+  {
+   "match": "child-one",
+   "turns": [
+    {
+     "text": "Nesting.",
+     "tools": [
+      {
+       "name": "bash",
+       "input": {
+        "command": "govrun --version"
+       }
+      }
+     ]
+    },
+    {
+     "text": "Child one finished."
+    }
+   ]
+  }
+ ],
+ "turns": [
+  {
+   "text": "One child.",
+   "tools": [
+    {
+     "name": "agent",
+     "input": {
+      "task": "child-one: start another harness",
+      "name": "one",
+      "tools": [
+       "bash"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "text": "Nested attempt over."
+  }
+ ]
+}

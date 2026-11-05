@@ -1,0 +1,17 @@
+[
+ {
+  "text": "Adding the server.",
+  "tools": [
+   {
+    "name": "bash",
+    "input": {
+     "command": "govrun mcp add playwright -- npx -y @playwright/mcp@latest"
+    }
+   }
+  ],
+  "usage": {
+   "in": 120,
+   "out": 30
+  }
+ }
+]

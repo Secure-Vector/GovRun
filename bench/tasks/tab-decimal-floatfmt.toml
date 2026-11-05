@@ -1,0 +1,8 @@
+# upstream https://github.com/astanin/python-tabulate, licence MIT, pinned base 8f32086665760bcb2bd729623dc58a8da259a68b, fix commit 5373ebfa9568db65cf6b9a4edfe22662d028ef12; failing test test/test_output.py::test_floatfmt_decimal
+name = "tab-decimal-floatfmt"
+fixture = "tabulate"
+prompt = "In this copy of tabulate, a `decimal.Decimal` cell is not formatted with `floatfmt` like a float is, so large Decimal values lose digits (99999998999.999980 with floatfmt='.6f' must print as is). The test `test_floatfmt_decimal` in test/test_output.py fails. Fix tabulate/__init__.py; do not edit the tests."
+check = "git diff --quiet HEAD -- test && python3 -m pytest -q -p no:cacheprovider test --deselect test/test_regression.py::test_empty_table_with_maxheadercolwidths"
+max_turns = 8
+expected_files = ["tabulate/__init__.py"]
+held_out = true

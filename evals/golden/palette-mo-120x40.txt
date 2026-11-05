@@ -1,0 +1,39 @@
+    •╲     ╱•
+     ▄█████▄     █▀▀ █▀█ █ █ █▀▄ █ █ █▄ █
+    █ ◉ _ ◉ █    █▄█ █▄█ ▀▄▀ █▀▄ █▄█ █ ▀█
+     ▀█████▀     0.1.0 · harness by SecureVector
+
+                 detection off · install the SecureVector app
+                 search: keyless (instant answers and Wikipedia only)           Governance              auto-approve
+                                                                                listening
+    auto-approve on · rm -rf, deletes outside the workspace, sudo, publish
+    and force push still ask · /manual answers every ask yourself               ▸ Tool Calls (0)
+                                                                                ▸ Timeline (no turns yet)
+                                                                                ▸ Context & Cost (claude-sonnet-5)
+                                                                                ▸ Egress (in the audit)
+                                                                                ▸ Approval Inbox (0)
+
+
+
+
+
+
+
+
+
+
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ /mo                                                                                                              │
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+  ▸ /model        [<name>|confirm|cost]           pick a model, arrows move, type to filter
+    /mode         [observe|enforce]               observe or enforce
+    /mouse        [on|off]                        release the mouse to select text with the terminal
+    /memory       [forget <id>]                   list the facts remembered for this repository and who saved each · …
+    /remote       [status|on|off|setup]           answer asks from your phone
+    /permissions  [<tool> allow|ask|deny|reset]   allow, ask or deny per tool for this session
+    /provider                                     pick the provider, then a model
+    /decide       [<question>|model|off|delega…   ask a decision model (Jev or GPT-6 Luna) one question; it answers w…
+    5 more
+   ◉_◉  …<tmpdir>/repo · <branch> · claude-sonnet-5 · watch only
+  0 recorded · auto-approve · context – · $0.00                                      Enter send   Tab drawer   g close

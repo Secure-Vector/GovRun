@@ -1,0 +1,182 @@
+name: Publish npm package
+
+# Publishes the `govrun` npm package from this repository, the same way the
+# SecureVector launcher publishes: a version lands on master, the check job
+# decides whether there is anything to publish, and the publish job waits for
+# the owner's explicit approval in the `production-npm` environment before it
+# talks to npm. Nothing is published without that approval.
+#
+# One ordering rule: `npm i -g govrun` downloads the binary for the user's
+# platform from the GitHub Release `v<version>` (npm/install.js), so npm must
+# never be ahead of the release. The check job refuses to publish until that
+# release exists with every archive and the checksum file.
+#
+#   Release v<version> published, version not on npm  -> approval, publish.
+#   Push to master, release not out yet               -> skip, no approval asked.
+#   Push to master, version already on npm            -> skip, no approval asked.
+#
+# One-time setup by the owner (nothing here runs until it is done):
+#   1. On npmjs.com, create the `govrun` package's trusted publisher:
+#      GitHub Actions, repository Secure-Vector/GovRun, workflow
+#      publish-npm.yml, environment production-npm. No npm token is stored.
+#   2. In this repository, create the environment `production-npm` with
+#      yourself as a required reviewer. That reviewer click is the approval.
+#   3. Publish a GitHub Release `v<version>` (release.yml builds and attaches
+#      the archives on a `v*` tag), then approve the waiting run here.
+on:
+  push:
+    branches: [master]
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # No environment here, so an ordinary push to master never asks for approval.
+  check:
+    name: Is there a version to publish
+    runs-on: ubuntu-latest
+    outputs:
+      publish: ${{ steps.decide.outputs.publish }}
+      version: ${{ steps.decide.outputs.version }}
+    steps:
+      # Actions are pinned to commit SHAs: a moved tag on a third-party action
+      # must not be able to run inside a workflow that can mint a publish token.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      # The npm package and the Rust workspace are one product: one version.
+      - name: Check the npm version matches Cargo.toml
+        run: |
+          CARGO=$(awk -F '"' '/^version/{print $2; exit}' Cargo.toml)
+          NPM=$(node -p "require('./npm/package.json').version")
+          echo "cargo=$CARGO npm=$NPM"
+          if [ "$CARGO" != "$NPM" ]; then
+            echo "::error::npm/package.json is $NPM but Cargo.toml is $CARGO. Bump both together."
+            exit 1
+          fi
+
+      # On a release, the tag must be the version being published.
+      - name: Check the release tag matches the version
+        if: github.event_name == 'release'
+        env:
+          TAG_NAME: ${{ github.event.release.tag_name }}
+        run: |
+          TAG="${TAG_NAME#v}"
+          NPM=$(node -p "require('./npm/package.json').version")
+          echo "tag=$TAG npm=$NPM"
+          if [ "$TAG" != "$NPM" ]; then
+            echo "::error::release tag $TAG_NAME does not match npm version $NPM."
+            exit 1
+          fi
+
+      - name: Decide
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(node -p "require('./npm/package.json').version")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if npm view "govrun@$VERSION" version > /dev/null 2>&1; then
+            echo "govrun@$VERSION is already on npm. Nothing to publish."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The installer downloads these six archives and verifies them
+          # against SHA256SUMS; all seven must be on the release first.
+          if ! ASSETS=$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>/dev/null); then
+            echo "::notice::Release v$VERSION is not published yet, so the installer would have nothing to download. Publish the release first; this workflow runs again on it."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          MISSING=""
+          for t in aarch64-apple-darwin x86_64-apple-darwin x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu x86_64-pc-windows-msvc aarch64-pc-windows-msvc; do
+            echo "$ASSETS" | grep -qx "govrun-v$VERSION-$t.tar.gz" || MISSING="$MISSING govrun-v$VERSION-$t.tar.gz"
+          done
+          echo "$ASSETS" | grep -qx "SHA256SUMS" || MISSING="$MISSING SHA256SUMS"
+          if [ -n "$MISSING" ]; then
+            echo "::error::Release v$VERSION is missing:$MISSING"
+            exit 1
+          fi
+          echo "Publishing govrun@$VERSION (release v$VERSION has every archive, npm does not have it)."
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+
+  publish:
+    name: Publish govrun
+    needs: check
+    if: needs.check.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    # Required reviewers on this environment: the run waits here until the
+    # owner approves it. This is the explicit approval; there is no other
+    # path to npm.
+    environment: production-npm
+
+    permissions:
+      # Mint an OIDC token for trusted publishing and the provenance attestation.
+      id-token: write
+      contents: read
+
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          # Full history so the master check below can see the branch.
+          fetch-depth: 0
+          # Nothing after checkout needs to push, so leave no token on disk.
+          persist-credentials: false
+
+      - name: Refuse anything that is not on master
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/master; then
+            echo "::error::$GITHUB_REF_NAME ($GITHUB_SHA) is not on master. Publish only from a release merged to master."
+            exit 1
+          fi
+
+      - name: Set up Node.js
+        uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          # Node 24 ships npm 11, the first major that can publish through
+          # trusted publishing (11.5.1 and later).
+          node-version: "24"
+          # Provenance only signs when the publish target is set explicitly
+          # through setup-node.
+          registry-url: "https://registry.npmjs.org/"
+
+      # The package has no dependencies; nothing is installed and no lifecycle
+      # script from the tree runs in this job.
+      - name: Syntax check and tests
+        working-directory: npm
+        run: |
+          node --check bin/govrun.js
+          node --check install.js
+          npm test
+
+      # The approval may come long after the check job ran; publish the version
+      # the check approved, not whatever the file says now.
+      - name: Confirm the version is still the one checked
+        working-directory: npm
+        env:
+          CHECKED: ${{ needs.check.outputs.version }}
+        run: |
+          NOW=$(node -p "require('./package.json').version")
+          if [ "$NOW" != "$CHECKED" ]; then
+            echo "::error::checked $CHECKED but package.json now says $NOW."
+            exit 1
+          fi
+
+      - name: Copy the licence files into the package
+        run: cp LICENSE NOTICE THIRD-PARTY-NOTICES.md npm/
+
+      - name: Show what will be published
+        working-directory: npm
+        run: npm pack --dry-run
+
+      - name: Publish
+        # OIDC only: no token is read, so trusted publishing is the one way in.
+        # --provenance attaches an attestation signed by GitHub's OIDC issuer.
+        working-directory: npm
+        run: |
+          npm --version
+          npm publish --provenance --access public

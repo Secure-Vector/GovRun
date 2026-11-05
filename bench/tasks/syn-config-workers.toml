@@ -1,0 +1,6 @@
+name = "syn-config-workers"
+fixture = "cfg-script"
+prompt = "Change the service settings: workers 2 -> 8, request timeout 30 -> 60 seconds, log level info -> warn. Make the change in config/service.toml and in deploy/env.example so they stay in step, then run `python3 scripts/verify_config.py` until it exits 0. Do not edit the script."
+check = "git diff --quiet HEAD -- scripts && python3 scripts/verify_config.py"
+max_turns = 4
+expected_files = ["config/service.toml", "deploy/env.example"]

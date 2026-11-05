@@ -1,0 +1,6 @@
+name = "fix-bug"
+fixture = "fix-bug"
+prompt = "The test `takes_the_last_two` fails. Find the bug in src/lib.rs and fix the code (not the test)."
+check = "cargo test -q"
+max_turns = 5
+expected_files = ["src/lib.rs"]

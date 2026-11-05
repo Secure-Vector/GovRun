@@ -1,0 +1,21 @@
+[package]
+name = "govrun-observer"
+authors.workspace = true
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The event observer every GovRun agent event goes through."
+repository.workspace = true
+
+[dependencies]
+govrun-core = { path = "../govrun-core" }
+govrun-audit = { path = "../govrun-audit" }
+govrun-app = { path = "../govrun-app" }
+serde_json = "1"
+chrono = "0.4"
+uuid = { version = "1", features = ["v4"] }
+regex = "1"
+
+[dev-dependencies]
+tempfile = "3"

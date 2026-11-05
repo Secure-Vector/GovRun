@@ -1,0 +1,8 @@
+# upstream https://github.com/tkem/cachetools, licence MIT, pinned base 978d34d40cdbf3b4cbfce104f3166032cc4ea028, fix commit bcf9e8176ebe16da58751fce971c98ffe045ede1; failing test tests/test_rr.py::RRCacheTest::test_rr_popitem_empty_custom_choice
+name = "cache-rr-empty"
+fixture = "cachetools"
+prompt = "In this copy of cachetools, `RRCache.popitem()` on an empty cache hands an empty sequence to the user's `choice` function instead of raising KeyError first (a custom `choice` only has to handle non-empty sequences). The test `RRCacheTest.test_rr_popitem_empty_custom_choice` in tests/test_rr.py fails. Fix src/cachetools; do not edit the tests."
+check = "git diff --quiet HEAD -- tests && PYTHONPATH=src python3 -m pytest -q -p no:cacheprovider tests --deselect tests/test_tlru.py::TLRUCacheTest::test_overwrite_existing_with_expired"
+max_turns = 8
+expected_files = ["src/cachetools/__init__.py"]
+held_out = true

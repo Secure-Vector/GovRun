@@ -1,0 +1,24 @@
+  ◆ GovRun 0.1.0 · harness by SecureVector
+
+  › hand the work down
+  Handing it down.
+    ● agent  agent: lvl-one: hand the work down twice        recorded · 1 call
+      126 bytes
+      agent one-1 · done · 3 steps · 0k in · 0k out · $0.00
+      ● agent  agent: lvl-two: look one level further        recorded · 1 call
+        126 bytes
+        agent two-1 · done · 2 steps · 0k in · 0k out · $0.00
+        ▸ agent  agent: lvl-three: read the readme           recorded · 1 call
+          129 bytes
+          agent three-1 · done · 1 step · 0k in · 0k out · $0.00
+          ● read  README.md                                           recorded
+          │ 4 lines
+  Three levels finished.
+
+  ╭──────────────────────────────────────────────────────────────────────────╮
+  │ type a task                                                              │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+  agents   ◉_◉ main   ◉_◉ one-1   ◉_◉ two-1   ◉_◉ three-1
+   ◉_◉  …<tmpdir>/repo · <branch> · claude-sonnet-5 · watch only
+  4 recorded · auto-approve · context ▱▱▱▱▱▱▱▱▱▱ 0% of 1M · $0.0043
+                                              Enter send   / commands   ? keys

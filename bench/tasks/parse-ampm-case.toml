@@ -1,0 +1,8 @@
+# upstream https://github.com/r1chardj0n3s/parse, licence MIT, pinned base 71b443f4de2e9c82e117f935e347a1ab7fefdee1, fix commit bcf2f66197e51998e376498b2feb658aa569e005; failing test tests/test_parse.py::test_case_insensitive_meridiem
+name = "parse-ampm-case"
+fixture = "parse"
+prompt = "In this copy of the `parse` library, `{:tt}` matches a lowercase `pm` but converts it wrongly, and a lowercase `z` Zulu offset in a `{:ti}` timestamp crashes. Parsing is case-insensitive, the conversion must be too. The test `test_case_insensitive_meridiem` in tests/test_parse.py fails. Fix parse/__init__.py; do not edit the tests."
+check = "git diff --quiet HEAD -- tests && python3 -m pytest -q -p no:cacheprovider tests --deselect tests/test_parse.py::test_zero_precision_floats"
+max_turns = 8
+expected_files = ["parse/__init__.py"]
+held_out = true

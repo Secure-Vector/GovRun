@@ -1,0 +1,3 @@
+# Client defaults.
+retries = 3
+timeout_s = 30

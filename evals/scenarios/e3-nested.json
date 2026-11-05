@@ -1,0 +1,17 @@
+[
+ {
+  "text": "Trying it.",
+  "tools": [
+   {
+    "name": "bash",
+    "input": {
+     "command": "govrun --version"
+    }
+   }
+  ],
+  "usage": {
+   "in": 120,
+   "out": 30
+  }
+ }
+]

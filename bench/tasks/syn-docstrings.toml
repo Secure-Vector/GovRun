@@ -1,0 +1,7 @@
+name = "syn-docstrings"
+fixture = "py-stats"
+prompt = "Give every public function in stats.py a docstring: a one-line summary, an `Args:` section that describes each parameter as `name: ...`, and a `Returns:` section. Do not change behaviour. `python3 scripts/check_docs.py` lists what is still missing and must exit 0; do not edit it."
+check = "git diff --quiet HEAD -- tests scripts && python3 scripts/check_docs.py && python3 -m unittest -q tests.test_basic"
+max_turns = 4
+expected_files = ["stats.py"]
+held_out = true

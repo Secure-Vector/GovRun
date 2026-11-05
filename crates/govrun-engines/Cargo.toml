@@ -1,0 +1,33 @@
+[package]
+name = "govrun-engines"
+authors.workspace = true
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Detection and launching of installed coding harnesses."
+repository.workspace = true
+
+[dependencies]
+govrun-core = { path = "../govrun-core" }
+govrun-audit = { path = "../govrun-audit" }
+serde = { workspace = true }
+serde_json = { workspace = true, features = ["raw_value"] }
+uuid = { workspace = true }
+chrono = { workspace = true }
+dirs = { workspace = true }
+portable-pty = "0.9"
+crossterm = "0.28"
+
+[target.'cfg(unix)'.dependencies]
+signal-hook = { version = "0.3", default-features = false, features = ["iterator"] }
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+crossterm_winapi = "0.9"
+junction = "1"
+same-file = "1"
+windows-sys = { version = "0.61", features = ["Win32_System_Console", "Win32_System_Threading", "Win32_Foundation", "Win32_System_Pipes", "Win32_System_IO", "Win32_Storage_FileSystem", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Diagnostics_ToolHelp"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }

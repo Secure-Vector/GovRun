@@ -1,0 +1,39 @@
+    •╲     ╱•
+     ▄█████▄     █▀▀ █▀█ █ █ █▀▄ █ █ █▄ █
+    █ ◉ _ ◉ █    █▄█ █▄█ ▀▄▀ █▀▄ █▄█ █ ▀█
+     ▀█████▀     0.1.0 · harness by SecureVector
+
+  not enabled for your account · Amazon on Bedrock
+  us.amazon.nova-pro-v1:0                                                       Governance              auto-approve
+                                                                                listening
+  Bedrock console, Model access, enable Amazon models in us-east-1
+                                                                                ▸ Tool Calls (0)
+  then pick it again, or /model with its id: the check runs again               ▸ Timeline (no turns yet)
+  us.amazon.nova-pro-v1:0 stays selected                                        ▸ Context & Cost
+                                                                                ▸ Egress (in the audit)
+                                                                                ▸ Approval Inbox (0)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ type a task                                                                                                      │
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+   ◉_◉  …<tmpdir>/repo · <branch> · us.anthropic.claude-haiku-5-5 · watch only
+  0 recorded · auto-approve · context – · $0.00                                                Esc close   Ctrl-D quit

@@ -1,0 +1,39 @@
+    •╲     ╱•
+     ▄█████▄     █▀▀ █▀█ █ █ █▀▄ █ █ █▄ █
+    █ ◉ _ ◉ █    █▄█ █▄█ ▀▄▀ █▀▄ █▄█ █ ▀█
+     ▀█████▀     0.1.0 · harness by SecureVector
+
+    auto-approve on · rm -rf, deletes outside the workspace, sudo, publish
+    and force push still ask · /manual answers every ask yourself               Governance              auto-approve
+                                                                                3 recorded · 0 waiting
+  › read the files
+  Reading the files.                                                            ▾ Tool Calls (3)
+    ● read  README.md                                               recorded      ● read · …ADME.md · record…  <timer>
+    │ 4 lines                                                                     ● read · main.py · recorded  <timer>
+    ● read  main.py                                                 recorded      ✗ read · …ssing.txt · error  <timer>
+    │ 7 lines                                                                   ▸ Timeline (5 steps · <elapsed>)
+    ● read  missing.txt                                               failed    ▸ Context & Cost (claude-sonnet-5)
+    │ NotFound: not found:…                                                     ▸ Egress (in the audit)
+  Both files are short.                                                         ▸ Approval Inbox (0)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ type a task                                                                                                      │
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+   ◉_◉  …<tmpdir>/repo · <branch> · claude-sonnet-5 · watch only
+  3 recorded · auto-approve · context ▱▱▱▱▱▱▱▱▱▱ 0% of 1M · $0.0011                  Enter send   Tab drawer   g close

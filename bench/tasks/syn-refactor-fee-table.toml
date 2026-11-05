@@ -1,0 +1,6 @@
+name = "syn-refactor-fee-table"
+fixture = "rs-refactor"
+prompt = "Refactor `fee` in src/lib.rs: replace the if / else-if chain with a `const TIERS` table of (upper bound in grams, fee in cents) walked by a loop, plus a constant for the fee above the last tier. The behaviour must not change: tests/fee.rs stays green and untouched."
+check = "git diff --quiet HEAD -- tests && cargo test -q && grep -q 'const TIERS' src/lib.rs && ! grep -q 'else if' src/lib.rs"
+max_turns = 5
+expected_files = ["src/lib.rs"]

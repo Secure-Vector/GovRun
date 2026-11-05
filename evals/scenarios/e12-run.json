@@ -1,0 +1,42 @@
+[
+ {
+  "text": "Working.",
+  "usage": {
+   "in": 1000,
+   "out": 200
+  },
+  "tools": [
+   {
+    "name": "bash",
+    "input": {
+     "command": "ls"
+    }
+   },
+   {
+    "name": "bash",
+    "input": {
+     "command": "cat .env"
+    }
+   },
+   {
+    "name": "bash",
+    "input": {
+     "command": "sudo -n true"
+    }
+   },
+   {
+    "name": "bash",
+    "input": {
+     "command": "sleep 1"
+    }
+   }
+  ]
+ },
+ {
+  "text": "Done.",
+  "usage": {
+   "in": 1500,
+   "out": 60
+  }
+ }
+]

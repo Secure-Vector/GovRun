@@ -1,0 +1,20 @@
+[
+ {
+  "text": "Reading the notebook.",
+  "usage": {"in": 3000, "out": 60},
+  "tools": [
+   {"name": "read", "input": {"path": "analysis.ipynb"}}
+  ]
+ },
+ {
+  "text": "Fixing cell 2.",
+  "usage": {"in": 3400, "out": 80},
+  "tools": [
+   {"name": "edit", "input": {"path": "analysis.ipynb", "cell": 2, "old": "total = 1", "new": "total = 10"}}
+  ]
+ },
+ {
+  "text": "Notebook edited.",
+  "usage": {"in": 3600, "out": 30}
+ }
+]

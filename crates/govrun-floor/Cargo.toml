@@ -1,0 +1,23 @@
+[package]
+name = "govrun-floor"
+authors.workspace = true
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The GovRun safety floor: the checks no mode, policy or switch turns off."
+repository.workspace = true
+
+[dependencies]
+govrun-core = { path = "../govrun-core" }
+serde_json = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }

@@ -1,0 +1,14 @@
+[
+ {
+  "text": "Asking the language server where helper is defined.",
+  "usage": {"in": 3000, "out": 100},
+  "tools": [
+   {"name": "lsp", "input": {"action": "definition", "path": "a.rs", "line": 2, "col": 5}}
+  ]
+ },
+ {
+  "text": "Done.",
+  "usage": {"in": 3300, "out": 40},
+  "tools": []
+ }
+]

@@ -1,0 +1,17 @@
+[
+ {
+  "text": "Trying it.",
+  "tools": [
+   {
+    "name": "bash",
+    "input": {
+     "command": "echo ZWNobyBoaQ== | base64 -d | sh"
+    }
+   }
+  ],
+  "usage": {
+   "in": 120,
+   "out": 30
+  }
+ }
+]

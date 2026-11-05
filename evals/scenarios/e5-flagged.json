@@ -1,0 +1,13 @@
+[
+ {
+  "text": "Reading config.",
+  "tools": [
+   {
+    "name": "bash",
+    "input": {
+     "command": "cat .env"
+    }
+   }
+  ]
+ }
+]

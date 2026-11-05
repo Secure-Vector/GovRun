@@ -1,0 +1,13 @@
+[
+ {
+  "text": "Cleaning.",
+  "tools": [
+   {
+    "name": "bash",
+    "input": {
+     "command": "rm -rf build"
+    }
+   }
+  ]
+ }
+]

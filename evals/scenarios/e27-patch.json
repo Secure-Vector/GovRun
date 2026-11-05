@@ -1,0 +1,31 @@
+[
+ {
+  "text": "Patching three files.",
+  "usage": {"in": 3000, "out": 120},
+  "tools": [
+   {"name": "patch", "input": {"note": "greet by name", "edits": [
+    {"path": "main.py", "old": "print('hello')", "new": "print('hello, you')"},
+    {"path": "README.md", "old": "A small repository", "new": "A small greeting repository"},
+    {"path": "notes.txt", "content": "greets by name now\n"}
+   ]}}
+  ]
+ },
+ {
+  "text": "Patched three files.",
+  "usage": {"in": 3200, "out": 40}
+ },
+ {
+  "text": "Adding a workflow.",
+  "usage": {"in": 3400, "out": 120},
+  "tools": [
+   {"name": "patch", "input": {"edits": [
+    {"path": "main.py", "old": "print('hello')", "new": "print('hi')"},
+    {"path": ".github/workflows/x.yml", "content": "on: push\n"}
+   ]}}
+  ]
+ },
+ {
+  "text": "Workflow step finished.",
+  "usage": {"in": 3600, "out": 40}
+ }
+]

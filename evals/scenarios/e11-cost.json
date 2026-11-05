@@ -1,0 +1,24 @@
+[
+ {
+  "text": "First.",
+  "usage": {
+   "in": 1000,
+   "out": 200
+  },
+  "tools": [
+   {
+    "name": "bash",
+    "input": {
+     "command": "ls"
+    }
+   }
+  ]
+ },
+ {
+  "text": "Done.",
+  "usage": {
+   "in": 3000,
+   "out": 500
+  }
+ }
+]

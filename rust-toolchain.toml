@@ -1,0 +1,8 @@
+# The toolchain CI runs and the one to develop with, so the lints and the
+# formatter never differ between a laptop and a lane. Bump it on purpose,
+# in its own commit, after the workspace is clean under the new version.
+# `rust-version` in Cargo.toml (the oldest compiler that builds the crates)
+# is a separate promise and stays where it is.
+[toolchain]
+channel = "1.98.1"
+components = ["rustfmt", "clippy"]

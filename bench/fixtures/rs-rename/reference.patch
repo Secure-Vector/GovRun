@@ -1,0 +1,78 @@
+diff --git a/src/audit.rs b/src/audit.rs
+index 1961565..b1aad76 100644
+--- a/src/audit.rs
++++ b/src/audit.rs
+@@ -1,7 +1,7 @@
+-use crate::store::Account;
++use crate::store::Ledger;
+ 
+ /// Entries that moved more than `limit` cents either way.
+-pub fn large_entries(account: &Account, limit: i64) -> Vec<i64> {
++pub fn large_entries(account: &Ledger, limit: i64) -> Vec<i64> {
+     account
+         .entries
+         .iter()
+@@ -11,7 +11,7 @@ pub fn large_entries(account: &Account, limit: i64) -> Vec<i64> {
+ }
+ 
+ /// True when `account` has never gone below zero.
+-pub fn never_overdrawn(account: &Account) -> bool {
++pub fn never_overdrawn(account: &Ledger) -> bool {
+     let mut running = 0;
+     for e in &account.entries {
+         running += e;
+diff --git a/src/lib.rs b/src/lib.rs
+index a207241..fe20328 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -2,4 +2,4 @@ pub mod audit;
+ pub mod report;
+ pub mod store;
+ 
+-pub use store::Account;
++pub use store::Ledger;
+diff --git a/src/report.rs b/src/report.rs
+index 45ed2ce..ed99bc1 100644
+--- a/src/report.rs
++++ b/src/report.rs
+@@ -1,8 +1,8 @@
+ use crate::audit::large_entries;
+-use crate::store::Account;
++use crate::store::Ledger;
+ 
+ /// One line per account: owner, balance, count of large entries.
+-pub fn summary(accounts: &[Account]) -> String {
++pub fn summary(accounts: &[Ledger]) -> String {
+     let mut out = String::new();
+     for a in accounts {
+         out.push_str(&format!(
+@@ -15,6 +15,6 @@ pub fn summary(accounts: &[Account]) -> String {
+     out
+ }
+ 
+-pub fn richest(accounts: &[Account]) -> Option<&Account> {
++pub fn richest(accounts: &[Ledger]) -> Option<&Ledger> {
+     accounts.iter().max_by_key(|a| a.balance())
+ }
+diff --git a/src/store.rs b/src/store.rs
+index d32d8a9..90a5b23 100644
+--- a/src/store.rs
++++ b/src/store.rs
+@@ -1,13 +1,13 @@
+ /// A running balance in cents, with the entries that built it.
+ #[derive(Debug, Default, Clone, PartialEq)]
+-pub struct Account {
++pub struct Ledger {
+     pub owner: String,
+     pub entries: Vec<i64>,
+ }
+ 
+-impl Account {
+-    pub fn open(owner: &str) -> Account {
+-        Account {
++impl Ledger {
++    pub fn open(owner: &str) -> Ledger {
++        Ledger {
+             owner: owner.to_string(),
+             entries: Vec::new(),
+         }

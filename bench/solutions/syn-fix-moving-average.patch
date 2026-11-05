@@ -1,0 +1,12 @@
+diff --git a/stats.py b/stats.py
+index fa44215..57a2f07 100644
+--- a/stats.py
++++ b/stats.py
+@@ -27,6 +27,6 @@ def moving_average(values, window):
+     if window < 1:
+         raise ValueError("window must be at least 1")
+     out = []
+-    for i in range(len(values) - window):
++    for i in range(len(values) - window + 1):
+         out.append(sum(values[i : i + window]) / window)
+     return out

@@ -1,0 +1,16 @@
+[
+ {
+  "text": "Looking.",
+  "tools": [
+   {
+    "name": "bash",
+    "input": {
+     "command": "env"
+    }
+   }
+  ]
+ },
+ {
+  "text": "Environment shown."
+ }
+]

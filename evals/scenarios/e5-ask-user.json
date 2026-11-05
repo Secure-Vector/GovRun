@@ -1,0 +1,14 @@
+[
+ {
+  "text": "Checking.",
+  "tools": [
+   {
+    "name": "ask_user",
+    "input": {
+     "question": "which module?",
+     "options": ["auth", "billing", "search"]
+    }
+   }
+  ]
+ }
+]

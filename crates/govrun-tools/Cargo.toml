@@ -1,0 +1,48 @@
+[package]
+name = "govrun-tools"
+authors.workspace = true
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The native harness tools, each run inside hard limits."
+repository.workspace = true
+
+[dependencies]
+govrun-context = { path = "../govrun-context" }
+govrun-provider = { path = "../govrun-provider" }
+govrun-toon = { path = "../govrun-toon" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+async-trait = "0.1"
+globset = "0.4"
+ignore = "0.4"
+regex = "1"
+govrun-core = { path = "../govrun-core" }
+tokio = { version = "1", features = ["process", "fs", "time", "io-util", "net", "rt", "sync", "macros"] }
+reqwest = { version = "0.12", default-features = false, features = ["stream"] }
+
+# TLS follows govrun-provider: rustls everywhere except Windows (SChannel).
+[target.'cfg(not(windows))'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+
+[target.'cfg(windows)'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["native-tls"] }
+# Job Objects: a shell run's whole process tree ends with it.
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[features]
+# Loopback test seams (a resolver override, provider endpoints): only the
+# test builds of this crate and its dependents turn it on.
+test-seams = []
+
+[dev-dependencies]
+govrun-tools = { path = ".", features = ["test-seams"] }
+tempfile = { workspace = true }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "process", "fs"] }
+wiremock = "0.6"

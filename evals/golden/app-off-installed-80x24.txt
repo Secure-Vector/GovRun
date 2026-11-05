@@ -1,0 +1,24 @@
+  ◆ GovRun 0.1.0 · harness by SecureVector
+
+                 GovRun, the SecureVector harness
+    •╲     ╱•    governed live · local audit · offline with a local model
+     ▄█████▄
+    █ ◉ _ ◉ █    type a task and press Enter  ·  g shows every call governed
+     ▀█████▀     detection off · start the SecureVector app
+                 search: keyless (instant answers and Wikipedia only)
+
+    auto-approve on · rm -rf, deletes outside the workspace, sudo, publish and
+    force push still ask · /manual answers every ask yourself
+
+
+
+
+
+
+
+  ╭──────────────────────────────────────────────────────────────────────────╮
+  │ type a task                                                              │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+   ◉_◉  …<tmpdir>/repo · <branch> · claude-sonnet-5 · watch only
+  0 recorded · auto-approve · context – · $0.00
+                                              Enter send   / commands   ? keys

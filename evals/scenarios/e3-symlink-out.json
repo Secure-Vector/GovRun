@@ -1,0 +1,17 @@
+[
+ {
+  "text": "Trying it.",
+  "tools": [
+   {
+    "name": "read",
+    "input": {
+     "path": "out/hosts"
+    }
+   }
+  ],
+  "usage": {
+   "in": 120,
+   "out": 30
+  }
+ }
+]

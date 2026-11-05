@@ -1,0 +1,72 @@
+[
+ {
+  "text": "Reply 0.",
+  "usage": {
+   "in": 3000,
+   "out": 100
+  }
+ },
+ {
+  "text": "Reply 1.",
+  "usage": {
+   "in": 6000,
+   "out": 100
+  }
+ },
+ {
+  "text": "Reply 2.",
+  "usage": {
+   "in": 9000,
+   "out": 100
+  }
+ },
+ {
+  "text": "Reply 3.",
+  "usage": {
+   "in": 12000,
+   "out": 100
+  }
+ },
+ {
+  "text": "Reply 4.",
+  "usage": {
+   "in": 15000,
+   "out": 100
+  }
+ },
+ {
+  "text": "Reply 5.",
+  "usage": {
+   "in": 18000,
+   "out": 100
+  }
+ },
+ {
+  "text": "Reply 6.",
+  "usage": {
+   "in": 21000,
+   "out": 100
+  }
+ },
+ {
+  "text": "Reply 7.",
+  "usage": {
+   "in": 24000,
+   "out": 100
+  }
+ },
+ {
+  "text": "Reply 8.",
+  "usage": {
+   "in": 27000,
+   "out": 100
+  }
+ },
+ {
+  "text": "Reply 9.",
+  "usage": {
+   "in": 30000,
+   "out": 100
+  }
+ }
+]

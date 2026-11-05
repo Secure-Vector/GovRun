@@ -1,0 +1,39 @@
+    •╲     ╱•
+     ▄█████▄     █▀▀ █▀█ █ █ █▀▄ █ █ █▄ █
+    █ ◉ _ ◉ █    █▄█ █▄█ ▀▄▀ █▀▄ █▄█ █ ▀█
+     ▀█████▀     0.1.0 · harness by SecureVector
+
+    auto-approve on · rm -rf, deletes outside the workspace, sudo, publish
+    and force push still ask · /manual answers every ask yourself               Governance              auto-approve
+                                                                                0 recorded · 0 waiting
+  › summarise
+  Summary                                                                       ▾ Tool Calls (0)
+                                                                                  none yet
+  The build is green and the tests pass.                                        ▸ Timeline (3 steps · <elapsed>)
+                                                                                ▸ Context & Cost (claude-sonnet-5)
+  • one fix in main.py                                                          ▸ Egress (in the audit)
+  • two notes for the next run                                                  ▸ Approval Inbox (0)
+
+    cargo test --workspace
+
+  │ Run it twice before you merge.
+    no-evidence · no test or build ran this turn
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ type a task                                                                                                      │
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+   ◉_◉  …<tmpdir>/repo · <branch> · claude-sonnet-5 · watch only
+  0 recorded · auto-approve · context ▱▱▱▱▱▱▱▱▱▱ 0% of 1M · $0.0005                  Enter send   Tab drawer   g close

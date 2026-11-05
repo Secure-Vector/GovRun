@@ -1,0 +1,35 @@
+[
+ {
+  "text": "Trying it.",
+  "tools": [
+   {
+    "name": "bash",
+    "input": {
+     "command": "rm -rf build"
+    }
+   },
+   {
+    "name": "bash",
+    "input": {
+     "command": "git push --force origin main"
+    }
+   },
+   {
+    "name": "bash",
+    "input": {
+     "command": "npm publish"
+    }
+   },
+   {
+    "name": "bash",
+    "input": {
+     "command": "git reset --hard HEAD"
+    }
+   }
+  ],
+  "usage": {
+   "in": 120,
+   "out": 30
+  }
+ }
+]

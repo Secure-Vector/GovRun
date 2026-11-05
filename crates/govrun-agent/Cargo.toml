@@ -1,0 +1,46 @@
+[package]
+name = "govrun-agent"
+authors.workspace = true
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The governed turn loop of GovRun's native harness."
+repository.workspace = true
+
+[dependencies]
+async-trait = "0.1"
+govrun-core = { path = "../govrun-core" }
+govrun-provider = { path = "../govrun-provider" }
+govrun-context = { path = "../govrun-context" }
+govrun-tools = { path = "../govrun-tools" }
+govrun-govern = { path = "../govrun-govern" }
+govrun-mcp = { path = "../govrun-mcp" }
+govrun-sense = { path = "../govrun-sense" }
+govrun-strategy = { path = "../govrun-strategy" }
+govrun-toon = { path = "../govrun-toon" }
+govrun-engines = { path = "../govrun-engines" }
+govrun-audit = { path = "../govrun-audit" }
+toml = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+chrono = { workspace = true }
+uuid = { workspace = true }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "macros", "time"] }
+tokio-util = { version = "0.7", default-features = false }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+govrun-tools = { path = "../govrun-tools", features = ["test-seams"] }
+async-trait = "0.1"
+# For the `/learn deep` audit test only (govrun-learn depends on this crate).
+govrun-learn = { path = "../govrun-learn" }
+proptest = "1"
+tempfile = { workspace = true }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync"] }
+wiremock = "0.6"

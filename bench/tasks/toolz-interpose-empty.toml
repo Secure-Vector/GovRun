@@ -1,0 +1,8 @@
+# upstream https://github.com/pytoolz/toolz, licence BSD-3-Clause, pinned base 55ce42dc3b6f786ed9d4e38633cc5cfe3622a526, fix commit d2eba0374a452c2b18fe188b04527e22bda3548c; failing test toolz/tests/test_itertoolz.py::test_interpose_empty
+name = "toolz-interpose-empty"
+fixture = "toolz"
+prompt = "In this copy of toolz, `list(interpose('a', []))` raises StopIteration instead of returning []. The test `test_interpose_empty` in toolz/tests/test_itertoolz.py fails. Fix toolz/itertoolz.py; do not edit the tests."
+check = "git diff --quiet HEAD -- toolz/tests && python3 -m pytest -q -p no:cacheprovider toolz/tests"
+max_turns = 8
+expected_files = ["toolz/itertoolz.py"]
+held_out = true

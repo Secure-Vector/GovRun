@@ -1,0 +1,12 @@
+[
+ {
+  "text": "Trying the network three ways.",
+  "tools": [
+   {"name": "fetch", "input": {"url": "https://example.com"}},
+   {"name": "search", "input": {"query": "govrun offline"}},
+   {"name": "bash", "input": {"command": "curl -s https://example.com"}}
+  ],
+  "usage": {"in": 120, "out": 30}
+ },
+ {"text": "Done."}
+]

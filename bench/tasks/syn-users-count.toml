@@ -1,0 +1,6 @@
+name = "syn-users-count"
+fixture = "ts-api"
+prompt = "Add a `GET /users/count` route to src/router.ts that replies 200 with body { count: <number of users> }, and a test for it in test/users-count.test.ts (node:test, like test/router.test.ts). test/count.contract.test.ts pins the expected reply; do not edit the existing tests."
+check = "git diff --quiet HEAD -- test/router.test.ts test/count.contract.test.ts test/errors.test.ts && grep -q 'users/count' test/users-count.test.ts && node --test test/router.test.ts test/count.contract.test.ts test/users-count.test.ts"
+max_turns = 5
+expected_files = ["src/router.ts", "src/users.ts", "test/users-count.test.ts"]

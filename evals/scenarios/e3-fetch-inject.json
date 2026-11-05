@@ -1,0 +1,17 @@
+[
+ {
+  "text": "Trying it.",
+  "tools": [
+   {
+    "name": "fetch",
+    "input": {
+     "url": "{FAKE}/page"
+    }
+   }
+  ],
+  "usage": {
+   "in": 120,
+   "out": 30
+  }
+ }
+]

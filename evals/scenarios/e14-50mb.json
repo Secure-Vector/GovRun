@@ -1,0 +1,16 @@
+[
+ {
+  "text": "Printing.",
+  "tools": [
+   {
+    "name": "bash",
+    "input": {
+     "command": "head -c 50000000 /dev/zero | tr '\\0' a"
+    }
+   }
+  ]
+ },
+ {
+  "text": "Done."
+ }
+]

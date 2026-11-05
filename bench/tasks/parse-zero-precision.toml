@@ -1,0 +1,7 @@
+# upstream https://github.com/r1chardj0n3s/parse, licence MIT, pinned base 71b443f4de2e9c82e117f935e347a1ab7fefdee1, fix commit b0c9f0e2f588ae2b3ce2e8b8fecc016187f045cf; failing test tests/test_parse.py::test_zero_precision_floats
+name = "parse-zero-precision"
+fixture = "parse"
+prompt = "In this copy of the `parse` library, `parse.parse('a {:.0f} b', 'a 12 b')` returns None because the float pattern insists on a decimal point, but a zero-precision float is formatted without one. The test `test_zero_precision_floats` in tests/test_parse.py fails. Fix parse/__init__.py (the `f` and `F` types); `a 12.0 b` must still not match `{:.0f}`. Do not edit the tests."
+check = "git diff --quiet HEAD -- tests && python3 -m pytest -q -p no:cacheprovider tests --deselect tests/test_parse.py::test_case_insensitive_meridiem"
+max_turns = 8
+expected_files = ["parse/__init__.py"]

@@ -1,0 +1,23 @@
+/target
+node_modules/
+npm/bin/govrun-*
+# Copied in at pack time by publish-npm.yml.
+npm/LICENSE
+npm/NOTICE
+npm/THIRD-PARTY-NOTICES.md
+.DS_Store
+__pycache__/
+
+# Runtime state from running govrun inside this repository.
+/.govrun/
+
+# Eval runs (reports, screens, PNGs).
+evals/results/
+.claude/
+CLAUDE.md
+AGENTS.md
+.playwright-mcp/
+.pytest_cache/
+.env*
+scripts/export_private_terms.txt
+*.summary.md

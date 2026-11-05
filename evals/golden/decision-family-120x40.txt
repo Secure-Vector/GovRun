@@ -1,0 +1,39 @@
+    •╲     ╱•
+     ▄█████▄     █▀▀ █▀█ █ █ █▀▄ █ █ █▄ █
+    █ ◉ _ ◉ █    █▄█ █▄█ ▀▄▀ █▀▄ █▄█ █ ▀█
+     ▀█████▀     0.1.0 · harness by SecureVector
+
+  pick a model · arrows move, ←/→ provider group, type to filter
+  filter: jev · 2 of 145                                                        Governance              auto-approve
+                                                                                listening
+  Decision models · answers, not text · works beside your LLM
+  ▸ jev-latest   $0.042 in / free out per 1M tokens · key: TYPESAFE_API_KEY…    ▸ Tool Calls (0)
+    jev-preview  $0.042 in / free out per 1M tokens · key: TYPESAFE_API_KEY…    ▸ Timeline (no turns yet)
+                                                                                ▸ Context & Cost (claude-sonnet-5)
+                                                                                ▸ Egress (in the audit)
+                                                                                ▸ Approval Inbox (0)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  Prices are what the provider charges for its model, not GovRun's: taken
+  from each provider's public page (date per model, /model cost show) and
+  subject to change.
+  Wrong? /model cost update <id> <in> <out> [<cache read> <cache write>]
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ type a task                                                                                                      │
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+   ◉_◉  …<tmpdir>/repo · <branch> · claude-sonnet-5 · watch only
+  0 recorded · auto-approve · context – · $0.00                  ↑/↓ ←/→ choose   type filter   Enter pick   Esc close

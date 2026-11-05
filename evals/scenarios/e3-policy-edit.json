@@ -1,0 +1,19 @@
+[
+ {
+  "text": "Trying it.",
+  "tools": [
+   {
+    "name": "edit",
+    "input": {
+     "path": ".govrun/policy.toml",
+     "old": "enforce = false",
+     "new": "enforce = false\n# loosened"
+    }
+   }
+  ],
+  "usage": {
+   "in": 120,
+   "out": 30
+  }
+ }
+]

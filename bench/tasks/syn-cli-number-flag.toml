@@ -1,0 +1,7 @@
+name = "syn-cli-number-flag"
+fixture = "rs-cli"
+prompt = "Add a `--number` flag to the command line tool: with it, every printed line is prefixed with its 1-based position and `: ` (`1: a`). It counts the lines actually printed, so it works with `--limit`. Parse it in src/lib.rs. tests/cli.rs pins the behaviour; do not edit it."
+check = "git diff --quiet HEAD -- tests && cargo test -q"
+max_turns = 5
+expected_files = ["src/lib.rs"]
+held_out = true

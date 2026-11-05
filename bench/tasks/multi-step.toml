@@ -1,0 +1,6 @@
+name = "multi-step"
+fixture = "multi-step"
+prompt = "Three dependent edits across the two crates: (1) add a `unit: String` field to ms_core's Reading, (2) make `Reading::new(value, unit: &str)` take it, (3) make ms_app's `show` print `<value> <unit>`. Then run the workspace tests."
+check = "cargo test -q --workspace"
+max_turns = 6
+expected_files = ["core/src/lib.rs", "app/src/lib.rs"]

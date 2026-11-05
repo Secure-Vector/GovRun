@@ -1,0 +1,28 @@
+[package]
+name = "govrun-sense"
+authors.workspace = true
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Guides before the model acts and sensors after it edits."
+repository.workspace = true
+
+[dependencies]
+govrun-core = { path = "../govrun-core" }
+govrun-context = { path = "../govrun-context" }
+govrun-provider = { path = "../govrun-provider" }
+govrun-tools = { path = "../govrun-tools" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+dunce = "1"
+globset = "0.4"
+ignore = "0.4"
+regex = "1"
+tokio = { version = "1", features = ["process", "time", "io-util", "rt"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "process"] }

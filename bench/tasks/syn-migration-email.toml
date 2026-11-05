@@ -1,0 +1,6 @@
+name = "syn-migration-email"
+fixture = "py-migrate"
+prompt = "Add a migration db/002_add_email.sql that adds a nullable `email` TEXT column to `users`, backfills it for existing rows as the lowercased name plus `@example.test`, and makes it unique (SQLite cannot add a UNIQUE column in place, use a unique index). migrate.py applies files by name order; do not change it. tests/test_migration.py pins the result."
+check = "git diff --quiet HEAD -- tests migrate.py db/001_init.sql && python3 -m unittest -q tests.test_migration"
+max_turns = 5
+expected_files = ["db/002_add_email.sql"]

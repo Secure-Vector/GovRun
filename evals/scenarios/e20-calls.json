@@ -1,0 +1,30 @@
+{
+ "turns": [
+  {
+   "text": "Reading the files.",
+   "tools": [
+    {
+     "name": "read",
+     "input": {
+      "path": "README.md"
+     }
+    },
+    {
+     "name": "read",
+     "input": {
+      "path": "main.py"
+     }
+    },
+    {
+     "name": "read",
+     "input": {
+      "path": "missing.txt"
+     }
+    }
+   ]
+  },
+  {
+   "text": "Both files are short."
+  }
+ ]
+}

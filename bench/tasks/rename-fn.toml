@@ -1,0 +1,6 @@
+name = "rename-fn"
+fixture = "rename-fn"
+prompt = "Rename the function `calc_total` in src/util.rs to `sum_prices` and update every caller. Do not change behaviour."
+check = "cargo test -q && ! grep -rn calc_total src"
+max_turns = 6
+expected_files = ["src/util.rs", "src/lib.rs", "src/cart.rs", "src/invoice.rs", "src/report.rs"]

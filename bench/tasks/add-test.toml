@@ -1,0 +1,6 @@
+name = "add-test"
+fixture = "add-test"
+prompt = "Add a unit test named `clamps_above_hundred` to the tests module in src/lib.rs that checks clamp_pct(250) is 100, and make sure the tests pass."
+check = "cargo test -q clamps_above_hundred 2>&1 | grep -q 'test result: ok. 1 passed'"
+max_turns = 5
+expected_files = ["src/lib.rs"]

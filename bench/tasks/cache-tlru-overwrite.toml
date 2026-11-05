@@ -1,0 +1,7 @@
+# upstream https://github.com/tkem/cachetools, licence MIT, pinned base 978d34d40cdbf3b4cbfce104f3166032cc4ea028, fix commit c0fdf6abab38040947d6fe2e38c507401d5e2350; failing test tests/test_tlru.py::TLRUCacheTest::test_overwrite_existing_with_expired
+name = "cache-tlru-overwrite"
+fixture = "cachetools"
+prompt = "In this copy of cachetools, assigning an already-expired value to an existing key of a TLRUCache silently keeps the old value instead of evicting the key. The test `TLRUCacheTest.test_overwrite_existing_with_expired` in tests/test_tlru.py fails. Fix the library under src/cachetools; do not edit the tests."
+check = "git diff --quiet HEAD -- tests && PYTHONPATH=src python3 -m pytest -q -p no:cacheprovider tests --deselect tests/test_rr.py::RRCacheTest::test_rr_popitem_empty_custom_choice"
+max_turns = 8
+expected_files = ["src/cachetools/__init__.py"]

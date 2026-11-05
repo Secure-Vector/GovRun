@@ -1,0 +1,20 @@
+[package]
+name = "govrun-toon"
+authors.workspace = true
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "TOON (Token-Oriented Object Notation) encoding for model context."
+repository.workspace = true
+autobenches = false
+
+[dependencies]
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+# The size fixtures live in benches/ but run as plain tests under `cargo test`.
+[[test]]
+name = "sizes"
+path = "benches/sizes.rs"

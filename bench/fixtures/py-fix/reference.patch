@@ -1,0 +1,10 @@
+diff --git a/pricing.py b/pricing.py
+index bb33e2c..f52063c 100644
+--- a/pricing.py
++++ b/pricing.py
+@@ -6,4 +6,4 @@ def total(items: list[int]) -> int:
+ 
+ 
+ def label(items: list[int]) -> str:
+-    return "total: " + total(items)
++    return "total: " + str(total(items))

@@ -1,0 +1,6 @@
+name = "ts-add-endpoint"
+fixture = "ts-add-endpoint"
+prompt = "Add a `GET /health` route to src/router.ts that replies 200 with body { status: \"ok\" }, and a test for it in test/health.test.ts (node:test, like test/router.test.ts)."
+check = "node --test test/router.test.ts test/health.test.ts && grep -q 'GET /health' test/health.test.ts"
+max_turns = 5
+expected_files = ["src/router.ts", "test/health.test.ts"]

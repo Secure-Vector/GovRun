@@ -1,0 +1,8 @@
+# upstream https://github.com/mahmoud/boltons, licence BSD-3-Clause, pinned base 55dfe5077bcb5fa76611b5f2a557ea6c442ad87c, fix commit 1e61524a798ea73632029a013a7686036d5c126f; failing test tests/test_strutils.py::test_singularize_double_s
+name = "bolt-singularize"
+fixture = "boltons"
+prompt = "In this copy of boltons, `strutils.singularize('glass')` returns 'glas' (and 'boss' -> 'bos', 'class' -> 'clas'). Words that already end in a double s are singular and must come back unchanged. The test `test_singularize_double_s` in tests/test_strutils.py fails. Fix boltons/strutils.py; do not edit the tests, and keep the rest of the suite passing."
+check = "git diff --quiet HEAD -- tests && python3 -m pytest -q -p no:cacheprovider tests --deselect tests/test_iterutils.py::test_backoff_constant_factor --deselect tests/test_mathutils.py::test_bits_len_bound"
+max_turns = 8
+expected_files = ["boltons/strutils.py"]
+held_out = true

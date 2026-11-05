@@ -1,0 +1,280 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # v1 (rolling tag, dtolnay/rust-toolchain has no semver releases)
+        with:
+          toolchain: 1.98.1 # kept equal to rust-toolchain.toml
+      - name: cargo test
+        run: cargo test --workspace --locked
+      - name: tag matches package versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo_version=$(awk -F '"' '/^version/{print $2; exit}' Cargo.toml)
+          npm_version=$(node -e "console.log(require('./npm/package.json').version)")
+          if [ "$cargo_version" != "$npm_version" ]; then
+            echo "version mismatch: Cargo.toml=$cargo_version npm/package.json=$npm_version" >&2
+            exit 1
+          fi
+          expected_tag="v$cargo_version"
+          if [ "${GITHUB_REF_NAME}" != "$expected_tag" ]; then
+            echo "tag ${GITHUB_REF_NAME} does not match expected $expected_tag" >&2
+            exit 1
+          fi
+
+  build:
+    needs: verify
+    strategy:
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-14
+            use_cross: false
+          - target: x86_64-apple-darwin
+            os: macos-14
+            use_cross: false
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-22.04
+            use_cross: false
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-latest
+            use_cross: true
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            use_cross: false
+          - target: aarch64-pc-windows-msvc
+            os: windows-latest
+            use_cross: false
+    runs-on: ${{ matrix.os }}
+    env:
+      # macOS signing and notarisation: "off" until the five secrets are in
+      # this repository, then "on". See the comment above the cert step.
+      MACOS_SIGNING: "off"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # v1 (rolling tag, dtolnay/rust-toolchain has no semver releases)
+        with:
+          toolchain: 1.98.1 # kept equal to rust-toolchain.toml
+          targets: ${{ matrix.target }}
+      - name: add target (windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: rustup target add "$TARGET"
+      - name: install cross
+        if: matrix.use_cross
+        run: cargo install cross --tag v0.2.5 --locked --git https://github.com/cross-rs/cross
+      - name: build (cross)
+        if: matrix.use_cross
+        env:
+          TARGET: ${{ matrix.target }}
+        run: cross build --release --locked -p govrun --target "$TARGET"
+      - name: build (native)
+        if: ${{ !matrix.use_cross }}
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: cargo build --release --locked -p govrun --target "$TARGET"
+      # macOS signing and notarisation (macOS matrix rows only).
+      # GovRun ships a bare command-line binary, not an .app: there is no bundle
+      # to seal, no dmg, and no stapling (a bare Mach-O binary cannot carry a
+      # stapled ticket; Gatekeeper looks the notarisation ticket up online on
+      # first run). The binary is signed here, before the package step, so the
+      # tarball and SHA256SUMS cover the signed bytes that npm/install.js checks.
+      # It uses the same Developer ID Application team certificate and App Store
+      # Connect API key as the SecureVector app, under the same secret names:
+      #   MACOS_CERT_P12       base64 of the Developer ID Application .p12
+      #   MACOS_CERT_PASSWORD  password of that .p12
+      #   ASC_KEY_ID           App Store Connect API key id
+      #   ASC_ISSUER_ID        App Store Connect issuer id (UUID)
+      #   ASC_API_KEY_P8       the AuthKey_<id>.p8, base64 (raw PEM also accepted)
+      # When MACOS_CERT_P12 is absent a fork builds unsigned, with a notice; in
+      # Secure-Vector/GovRun itself the missing secret fails the job, so a
+      # release is never unsigned by accident. When the certificate is present,
+      # any signing or notarisation failure fails the job.
+      # Switch for the whole signing chain. "off" skips the four steps below
+      # and every tag ships unsigned macOS tarballs; set it to "on" once the
+      # five secrets exist in this repository.
+      - name: import signing certificate (macOS)
+        id: cert
+        if: runner.os == 'macOS' && env.MACOS_SIGNING == 'on'
+        shell: bash
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${MACOS_CERT_P12:-}" ]; then
+            # A fork or a scratch copy builds unsigned. The real repository
+            # must never ship an unsigned macOS release by accident (a
+            # rotated or renamed secret), so there the missing secret fails.
+            if [ "$GITHUB_REPOSITORY" = "Secure-Vector/GovRun" ]; then
+              echo "::error::MACOS_CERT_P12 is not set: add the signing secrets before tagging a release"
+              exit 1
+            fi
+            echo "has_cert=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::unsigned build: MACOS_CERT_P12 not set"
+            exit 0
+          fi
+          umask 077
+          keychain="$RUNNER_TEMP/govrun-signing.keychain-db"
+          p12="$RUNNER_TEMP/govrun-cert.p12"
+          KEYCHAIN_PW=$(uuidgen)
+          security create-keychain -p "$KEYCHAIN_PW" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$KEYCHAIN_PW" "$keychain"
+          printf '%s' "$MACOS_CERT_P12" | base64 -d > "$p12"
+          import_rc=0
+          security import "$p12" -k "$keychain" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign || import_rc=$?
+          rm -f "$p12"
+          if [ "$import_rc" -ne 0 ]; then
+            echo "certificate import failed (rc=$import_rc)" >&2
+            exit 1
+          fi
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PW" "$keychain" > /dev/null
+          existing=$(security list-keychains -d user | sed -e 's/^[[:space:]]*"//' -e 's/"$//')
+          # shellcheck disable=SC2086
+          security list-keychains -d user -s "$keychain" $existing
+          IDENTITY=$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(Developer ID Application[^"]*\)".*/\1/p' | head -1)
+          if [ -z "$IDENTITY" ]; then
+            echo "certificate imported but no valid Developer ID Application identity found" >&2
+            exit 1
+          fi
+          {
+            echo "has_cert=true"
+            echo "identity=$IDENTITY"
+            echo "keychain=$keychain"
+          } >> "$GITHUB_OUTPUT"
+      - name: sign binary (macOS)
+        if: runner.os == 'macOS' && steps.cert.outputs.has_cert == 'true'
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          IDENTITY: ${{ steps.cert.outputs.identity }}
+          KEYCHAIN: ${{ steps.cert.outputs.keychain }}
+        run: |
+          set -euo pipefail
+          bin="target/${TARGET}/release/govrun"
+          codesign --force --timestamp --options runtime \
+            --identifier com.securevector.govrun \
+            --keychain "$KEYCHAIN" --sign "$IDENTITY" "$bin"
+          codesign --verify --strict --verbose=2 "$bin"
+          codesign -dv --verbose=4 "$bin"
+      - name: notarize binary (macOS)
+        if: runner.os == 'macOS' && steps.cert.outputs.has_cert == 'true'
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "${ASC_API_KEY_P8:-}" ] || [ -z "${ASC_KEY_ID:-}" ] || [ -z "${ASC_ISSUER_ID:-}" ]; then
+            echo "::error::signing certificate present but ASC_API_KEY_P8, ASC_KEY_ID or ASC_ISSUER_ID is not set" >&2
+            exit 1
+          fi
+          bin="target/${TARGET}/release/govrun"
+          p8="$RUNNER_TEMP/govrun-asc.p8"
+          zip="$RUNNER_TEMP/govrun.zip"
+          result="$RUNNER_TEMP/govrun-notary.json"
+          trap 'rm -f "$p8" "$zip" "$result"' EXIT
+          umask 077
+          case "$ASC_API_KEY_P8" in
+            -----BEGIN*) printf '%s\n' "$ASC_API_KEY_P8" > "$p8" ;;
+            *) printf '%s' "$ASC_API_KEY_P8" | base64 -d > "$p8" ;;
+          esac
+          chmod 600 "$p8"
+          ditto -c -k --keepParent "$bin" "$zip"
+          rc=0
+          xcrun notarytool submit "$zip" \
+            --key "$p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" \
+            --wait --timeout 20m --output-format json > "$result" || rc=$?
+          cat "$result" || true
+          status=$(plutil -extract status raw -o - "$result" 2>/dev/null || echo unknown)
+          sub_id=$(plutil -extract id raw -o - "$result" 2>/dev/null || true)
+          if [ "$rc" -ne 0 ] || [ "$status" != "Accepted" ]; then
+            echo "::error::notarisation failed (rc=$rc, status=$status)"
+            if [ -n "$sub_id" ]; then
+              xcrun notarytool log "$sub_id" \
+                --key "$p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" || true
+            fi
+            exit 1
+          fi
+          echo "notarised: submission $sub_id accepted"
+      - name: cleanup signing material (macOS)
+        if: always() && runner.os == 'macOS' && env.MACOS_SIGNING == 'on'
+        shell: bash
+        env:
+          KEYCHAIN: ${{ steps.cert.outputs.keychain }}
+        run: |
+          kc="${KEYCHAIN:-$RUNNER_TEMP/govrun-signing.keychain-db}"
+          if [ -e "$kc" ]; then
+            security delete-keychain "$kc" 2>/dev/null || true
+          fi
+          rm -f "$RUNNER_TEMP/govrun-cert.p12" "$RUNNER_TEMP/govrun-asc.p8" \
+            "$RUNNER_TEMP/govrun.zip" "$RUNNER_TEMP/govrun-notary.json"
+      - name: package
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          staging="govrun-${REF_NAME}-${TARGET}"
+          mkdir -p "$staging"
+          cp "target/${TARGET}/release/govrun" "$staging/govrun"
+          cp LICENSE NOTICE THIRD-PARTY-NOTICES.md "$staging/"
+          tar -czf "$staging.tar.gz" -C "$staging" govrun LICENSE NOTICE THIRD-PARTY-NOTICES.md
+      - name: package (windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $staging = "govrun-$($env:REF_NAME)-$($env:TARGET)"
+          New-Item -ItemType Directory -Force -Path $staging | Out-Null
+          Copy-Item "target/$($env:TARGET)/release/govrun.exe" "$staging/govrun.exe"
+          Copy-Item LICENSE, NOTICE, THIRD-PARTY-NOTICES.md $staging
+          tar -czf "$staging.tar.gz" -C "$staging" govrun.exe LICENSE NOTICE THIRD-PARTY-NOTICES.md
+          if ($LASTEXITCODE -ne 0) { throw "tar failed" }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: govrun-${{ matrix.target }}
+          path: govrun-${{ github.ref_name }}-${{ matrix.target }}.tar.gz
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: generate checksums
+        shell: bash
+        working-directory: artifacts
+        run: sha256sum -- *.tar.gz > SHA256SUMS
+      - uses: softprops/action-gh-release@c95fe1489396fe8a9eb87c0abf8aa5b2ef267fda # v2.2.1
+        with:
+          files: |
+            artifacts/*.tar.gz
+            artifacts/SHA256SUMS

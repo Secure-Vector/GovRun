@@ -1,0 +1,78 @@
+# GovRun
+
+A coding agent harness with governance and observability built in, by SecureVector.
+
+Every tool call governed, live. Every decision in a local audit. Runs offline with a local model.
+
+<p align="center"><img src="docs/govrun-hero.gif" width="900" alt="GovRun at start: the guardian, the wordmark and the auto-approve line. Typing / opens the command list under the input and mo filters it. A task runs: a read, a failing pytest, an edit, a passing pytest, each row with its dot, while the governance column counts the checks and the cost ticks up. An upload of an ssh key is blocked by the safety floor, rm -rf build asks and is allowed with y, and the guardian smiles when the turn is done."></p>
+
+```
+npm i -g govrun            # or a binary from the GitHub Release, or cargo install --path crates/govrun
+cd your-repo && govrun     # the harness, full screen at any size
+/                          # the command list, filters as you type; /help shows what GovRun does for you
+```
+
+## Why GovRun
+
+- **Governed, live.** Every tool call checked against your policy, observed by default, enforced on request, with a safety floor that refuses destructive commands in every mode. Auto-approve is on by default. rm -rf, deletes or overwrites outside the workspace, sudo, publish, force push, discarding work and running a script written this session still ask you; the safety floor's blocks are refused outright. /manual answers every ask yourself. Fixed [behaviour rules](docs/behaviour-rules.md) catch common model mistakes.
+- **A local audit.** One JSON line per event, hash-chained, every egress destination named; a receipt per session.
+- **Every edit undoable.** `/undo` brings a file back.
+- **Optional: a decision model beside your LLM.** Jev (TypeSafe AI) or OpenAI Decisions scores every approval ask, with your own key; off until you pick one.
+- **Context kept small and cached.** `/cost` shows what each strategy saved, as an estimate; `/budget` caps the spend.
+- **149 models across 15 providers**, including Claude, GPT and Nova on Amazon Bedrock, or a local one. Keys stay in your environment, never on disk.
+- **Images and files, on the record.** `@` picks a file; `@image` or Ctrl+V adds a screenshot on models that take them.
+- **Works while you are away.** `/queue` runs tasks unattended, `/goal` keeps going until your check passes, `/remote` sends the asks that remain to your phone.
+- **A learning record.** Which approach ran, whether your check passed, your rating and the cost, per repository, never leaving the machine.
+- **Other harnesses under the same governance**, off by default, and the SecureVector app on top when you want detection.
+
+## Decision model
+
+```
+export TYPESAFE_API_KEY=...        # or OPENAI_API_KEY for gpt-6-luna
+/decide model                       # pick Jev or GPT-6 Luna
+/decide which module owns retries? | auth, billing, api
+/decide is this migration safe to run now? | yes/no
+/decide delegate low                # let it answer low-risk approval asks
+```
+
+It answers with a choice, yes/no or a score, never text. A call it scored carries a small orange `d` in the governance column. Calls are priced at the vendor's rate; GovRun is not affiliated with TypeSafe AI or OpenAI. Details in the [security model](docs/security-model.md#decision-approvals).
+
+## Run it
+
+<p align="center"><img src="docs/govrun-commands.gif" width="900" alt="Typing / opens the command list under the input; it filters as you type, and /help lists every command by group."></p>
+
+```
+govrun                               # the harness
+govrun -- "fix the failing test"     # start with a task
+govrun --enforce                     # stop denied calls, ask before risky ones
+```
+
+`Enter` sends, `/` lists commands under the input box and filters as you type, `g` hides or shows the governance column, `?` shows every key. `n` or `/launcher` adds a session beside this one. The first run without a key shows a setup card; the key stays in your shell. The top of the screen is the GovRun wordmark and `harness by SecureVector`; the mode, the context bar, the spend and the model are on the row under the input. `.govrun/` holds the brief, the policy, the memory and the logs. `/cd <path>` moves the session to another folder; the agent cannot.
+
+MCP servers: `/mcp add <name> <command…>` or `/mcp add <name> --url https://…`, each pinned to its host. Web search works without a key for instant answers and Wikipedia; `BRAVE_API_KEY` or `TAVILY_API_KEY` gives full results.
+
+## Install
+
+`npm i -g govrun`, a binary from the [GitHub Release](https://github.com/Secure-Vector/GovRun/releases) with `SHA256SUMS` beside it, or `cargo install --path crates/govrun` in a clone. macOS, Linux and Windows 10 1809+; Bedrock needs `--features bedrock` at build time.
+
+## Terminal setup
+
+Font: Cascadia Mono or JetBrains Mono (both SIL OFL); the mascot's block glyphs need a font that covers Symbols for Legacy Computing. `govrun doctor` says so where the terminal's font lacks them.
+
+## Optional: running other harnesses
+
+The launcher can run Claude Code, Codex, Gemini CLI and OpenCode under GovRun governance through their own hook systems. Off by default; `govrun config launcher on` turns them on. See [The launcher](docs/launcher.md#optional-running-other-harnesses).
+
+## Documents
+
+- [Getting started](docs/getting-started.md), [How GovRun works](docs/how-it-works.md), [Commands](docs/commands.md), [The launcher](docs/launcher.md)
+- [Models](docs/models.md), [Policy reference](docs/policy-reference.md), [Configuration reference](docs/configuration.md)
+- [Security model](docs/security-model.md), [Behaviour rules](docs/behaviour-rules.md), [Offline and air-gapped](docs/offline.md), [The benchmark](docs/bench.md)
+- [Bench notes, 2 November 2026](docs/bench-2026-11-02.md): what we measured on our own test set across four harnesses, and how
+- [Windows, Linux and macOS](docs/cross-platform.md), [Security policy](SECURITY.md), [Contributing](CONTRIBUTING.md), [Code of conduct](CODE_OF_CONDUCT.md)
+
+## License
+
+Apache-2.0
+
+All product names, logos and brands are property of their respective owners. Their use here identifies the products GovRun works with and does not imply endorsement. SecureVector is not affiliated with any of them.

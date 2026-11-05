@@ -1,0 +1,18 @@
+GovRun
+Copyright 2026 SecureVector
+
+This product, GovRun by SecureVector, is licensed under the Apache License,
+Version 2.0 (see LICENSE).
+
+GovRun writes structured tool results in TOON (Token-Oriented Object
+Notation). The encoder and decoder in crates/govrun-toon were written for
+GovRun from the public TOON specification; no code from any TOON
+implementation was reused.
+
+Third-party product, company and model names (for example the names of
+model providers, coding harnesses and programming tools) appear in GovRun
+only to identify those products. They are the property of their owners, and
+their use does not imply any affiliation with or endorsement by them.
+
+GovRun depends on open-source packages that remain under their own
+licences; see THIRD-PARTY-NOTICES.md.

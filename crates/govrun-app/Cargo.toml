@@ -1,0 +1,19 @@
+[package]
+name = "govrun-app"
+authors.workspace = true
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "A loopback client for the local SecureVector app."
+repository.workspace = true
+
+[dependencies]
+govrun-core = { path = "../govrun-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+dirs = "5"
+ureq = { version = "2.12", default-features = false }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

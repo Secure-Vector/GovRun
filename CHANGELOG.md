@@ -1,0 +1,78 @@
+# Changelog
+
+## 0.1.0
+
+The first public release.
+
+### The harness
+
+- A governed coding harness for the terminal: one binary, the model you pick.
+- Full screen at any size. The Guardian's face on the status row shows the agent's state.
+- `/` opens the command list under the input box and filters it as you type.
+- `/help` shows what GovRun does, grouped; `/help all` lists every command; `govrun help` prints it from a shell.
+- `g` opens the governance drawer beside the transcript: each call and its verdict, cost, context, egress and the approval inbox.
+- `@` picks a file; `@image` or Ctrl+V attaches an image on models that take one.
+- `/undo`, `/checkpoints` and `/rewind` take back the agent's file changes.
+- `/clear` (alias `/reset`) starts a fresh context in the same window.
+- `/cd <path>` moves the session to another folder, after you confirm it.
+
+### Governance
+
+- Every tool call is checked against `.govrun/policy.toml` and recorded. Observe by default; `--enforce` stops denied calls and pauses asked ones.
+- A safety floor in every mode, with a block tier and an ask tier. It has no off switch.
+- Auto-approve is on by default: asks are answered yes and recorded as `auto`.
+- Auto-approve leaves these alone: denies and blocks, recursive deletes, deletes outside the workspace, `sudo`, force push, publishing, discarding work, and running a script the session wrote. They still ask or stay blocked.
+- `--manual`, `/manual` or `govrun config auto off` turn auto-approve off.
+- The workspace boundary: a write outside the workspace asks; a shell `cwd` outside it is a move there; a create is judged by the path it makes; the system temp folder is free for scratch.
+- GovRun's own setup run from a session asks each time: `govrun mcp` and `govrun hook` add, remove and approve, `govrun config`, `govrun init`. Auto-approve never answers it.
+- Behaviour rules catch common model mistakes, such as a tampered test (`/behaviour`).
+- `/permissions` sets allow, ask or deny per tool for the session; `/add-dir` opens another folder.
+- Asks can be answered from your phone over ntfy, off by default (`/remote`). Floor asks never leave the machine.
+- An optional decision model beside the LLM: Jev (TypeSafe AI) or GPT-6 Luna (OpenAI), with your own key. `/decide` asks it one question; `/decide delegate` lets it answer low-risk asks. Off until you pick one.
+
+### Audit and receipt
+
+- One JSON line per event, hash-chained per task. `govrun audit verify` checks the chain.
+- `fetch` destinations and redirect hops are audit rows.
+- A receipt for every session: changes, decisions, cost, savings and lessons (`/receipt`, `govrun receipt`).
+- Lessons from earlier sessions in the repository, built offline (`/lessons`, `govrun lessons`).
+- A learning record per repository, kept on this machine (`/rate`, `govrun learn --record`).
+
+### Models and cost
+
+- 149 models across 15 providers, plus local models through Ollama. `govrun models` lists each price per 1M tokens with its source.
+- The Anthropic, OpenAI, OpenAI-compatible and Ollama providers run. Amazon Bedrock runs in builds with `--features bedrock`.
+- Keys stay in your environment, or come from a `[model] key_command`. A key pasted in the session stays in memory only.
+- `/cost` shows the spend and what the context savers kept off the bill, as an estimate; `/budget` caps the spend.
+- A call whose provider sends no usage shows as cost unknown, not $0.00.
+
+### Sessions and unattended work
+
+- `/queue` and `govrun run --queue <file>` run tasks one after the other; `/goal` keeps taking turns until a check passes.
+- When a provider's usage limit stops a call, the session waits for the reset and goes on (`[limits] resume_on_reset`).
+- Subagents: three layers deep, six at once, each spending at most 40 % of what its parent has left (`[team]`).
+- Closing the terminal ends the session: jobs, subagents, MCP servers and launcher tiles stop with it, and the receipt is written.
+- `govrun --resume` reclaims the lock of a session whose process is gone.
+- `govrun attach` shows one session on more than one terminal.
+
+### Launcher
+
+- Off by default; `govrun config launcher on` turns it on.
+- Sessions side by side, with a rail and a governance column (`govrun launch`, `n`, `/launcher`).
+- Runs Claude Code, Codex, Gemini CLI and OpenCode under GovRun governance through their own hooks.
+
+### MCP servers and hooks
+
+- MCP servers over stdio or Streamable HTTP (`/mcp add`, `govrun mcp add`). Every tool call passes the gate.
+- Hooks run around tool calls (`govrun hook add`). A hook can deny or ask.
+- A server or hook the agent adds waits until you approve it: `/mcp approve`, `/hooks approve`, `govrun mcp approve`, `govrun hook approve`.
+
+### Settings
+
+- `govrun config` shows the settings. `govrun config auto|launcher|notify on|off` changes one.
+
+### Platforms
+
+- macOS (arm64, x64), Linux (x64, arm64) and Windows 10 1809 or newer (x64, arm64).
+- Install with `npm i -g govrun`, a release binary, or `cargo install --path crates/govrun`.
+- Runs offline with a local model. Connects to the SecureVector app on loopback when it is running.

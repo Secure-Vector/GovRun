@@ -1,0 +1,6 @@
+name = "syn-fix-moving-average"
+fixture = "py-stats"
+prompt = "`moving_average` in stats.py drops the last window: moving_average([1, 2, 3, 4, 5], 2) should be [1.5, 2.5, 3.5, 4.5] but misses 4.5. The tests in tests/test_moving.py pin the right behaviour. Fix stats.py, not the tests."
+check = "git diff --quiet HEAD -- tests && python3 -m unittest -q tests.test_basic tests.test_moving"
+max_turns = 4
+expected_files = ["stats.py"]

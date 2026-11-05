@@ -1,0 +1,15 @@
+[package]
+name = "govrun-strategy"
+authors.workspace = true
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The context strategist: select, write, compress or isolate per tool call."
+repository.workspace = true
+
+[dependencies]
+govrun-core = { path = "../govrun-core" }
+serde = { workspace = true }
+serde_json = { workspace = true }

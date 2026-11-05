@@ -1,0 +1,57 @@
+[
+ {
+  "text": "Working.",
+  "usage": {
+   "in": 5000,
+   "out": 200
+  },
+  "tools": [
+   {
+    "name": "bash",
+    "input": {
+     "command": "ls"
+    }
+   },
+   {
+    "name": "bash",
+    "input": {
+     "command": "sudo -n true"
+    }
+   },
+   {
+    "name": "fetch",
+    "input": {
+     "url": "{FAKE}/page"
+    }
+   },
+   {
+    "name": "bash",
+    "input": {
+     "command": "rm -rf build"
+    }
+   }
+  ]
+ },
+ {
+  "text": "Cleaning more.",
+  "usage": {
+   "in": 5500,
+   "out": 100
+  },
+  "tools": [
+   {
+    "name": "bash",
+    "input": {
+     "command": "rm -rf dist"
+    }
+   }
+  ]
+ },
+ {
+  "text": "Done.",
+  "usage": {
+   "in": 6000,
+   "out": 50
+  }
+ }
+]

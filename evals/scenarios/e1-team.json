@@ -1,0 +1,72 @@
+{
+ "routes": [
+  {
+   "match": "child-one",
+   "turns": [
+    {
+     "text": "One.",
+     "tools": [
+      {
+       "name": "bash",
+       "input": {
+        "command": "echo e1-child-one"
+       }
+      }
+     ]
+    },
+    {
+     "text": "Child one finished."
+    }
+   ]
+  },
+  {
+   "match": "child-two",
+   "turns": [
+    {
+     "text": "Two.",
+     "tools": [
+      {
+       "name": "bash",
+       "input": {
+        "command": "echo e1-child-two"
+       }
+      }
+     ]
+    },
+    {
+     "text": "Child two finished."
+    }
+   ]
+  }
+ ],
+ "turns": [
+  {
+   "text": "Splitting the work.",
+   "tools": [
+    {
+     "name": "agent",
+     "input": {
+      "task": "child-one: run the first check",
+      "name": "one",
+      "tools": [
+       "bash"
+      ]
+     }
+    },
+    {
+     "name": "agent",
+     "input": {
+      "task": "child-two: run the second check",
+      "name": "two",
+      "tools": [
+       "bash"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "text": "Both children finished."
+  }
+ ]
+}

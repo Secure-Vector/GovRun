@@ -1,0 +1,57 @@
+[package]
+name = "govrun"
+authors.workspace = true
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "GovRun, the SecureVector harness: every tool call governed, live. Every decision in a local audit. Runs offline with a local model."
+repository.workspace = true
+
+[[bin]]
+name = "govrun"
+path = "src/main.rs"
+
+[features]
+# The Amazon Bedrock provider (off by default): `cargo build --features bedrock`.
+bedrock = ["govrun-native/bedrock", "govrun-provider/bedrock"]
+
+[dependencies]
+govrun-core = { path = "../govrun-core" }
+govrun-audit = { path = "../govrun-audit" }
+govrun-engines = { path = "../govrun-engines" }
+govrun-app = { path = "../govrun-app" }
+govrun-tui = { path = "../govrun-tui" }
+govrun-observer = { path = "../govrun-observer" }
+govrun-mascot = { path = "../govrun-mascot" }
+govrun-view = { path = "../govrun-view" }
+govrun-native = { path = "../govrun-native" }
+# `govrun lessons`.
+govrun-learn = { path = "../govrun-learn" }
+govrun-team = { path = "../govrun-team" }
+govrun-provider = { path = "../govrun-provider" }
+govrun-govern = { path = "../govrun-govern" }
+govrun-mcp = { path = "../govrun-mcp" }
+serde_json = { workspace = true }
+clap = { workspace = true }
+uuid = { workspace = true }
+chrono = { workspace = true }
+unicode-width = "0.2"
+dirs = { workspace = true }
+toml = { workspace = true }
+toml_edit = "0.22"
+# `govrun bench` (the token benchmark).
+govrun-agent = { path = "../govrun-agent" }
+govrun-context = { path = "../govrun-context" }
+govrun-tools = { path = "../govrun-tools" }
+govrun-toon = { path = "../govrun-toon" }
+serde = { workspace = true }
+async-trait = "0.1"
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "time"] }
+tokio-util = { version = "0.7", default-features = false }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"

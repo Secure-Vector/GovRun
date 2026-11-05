@@ -1,0 +1,12 @@
+diff --git a/src/lib.rs b/src/lib.rs
+index 31bce32..7795304 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1,6 +1,6 @@
+ /// The last `n` items of `v` (all of them when `n` is larger).
+ pub fn last_n(v: &[i32], n: usize) -> Vec<i32> {
+-    let start = v.len().saturating_sub(n + 1);
++    let start = v.len().saturating_sub(n);
+     v[start..].to_vec()
+ }
+ 

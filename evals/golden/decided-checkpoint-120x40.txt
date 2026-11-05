@@ -1,0 +1,39 @@
+    •╲     ╱•
+     ▄█████▄     █▀▀ █▀█ █ █ █▀▄ █ █ █▄ █
+    █ ◉ _ ◉ █    █▄█ █▄█ ▀▄▀ █▀▄ █▄█ █ ▀█
+     ▀█████▀     0.1.0 · harness by SecureVector
+
+    auto-approve on · rm -rf, deletes outside the workspace, sudo, publish
+    and force push still ask · /manual answers every ask yourself               Governance              auto-approve
+    decided: which module owns this → api (0.90) · jev · <ms> · $0.0000         0 recorded · 0 waiting
+
+  › build it                                                                    ▾ Tool Calls (0)
+  Done.                                                                           none yet
+    no-evidence · no test or build ran this turn                                ▸ Timeline (3 steps · <elapsed>)
+    checkpoint: done against the task → not started (0.90) · jev                ▸ Context & Cost (claude-sonnet-5)
+                                                                                ▸ Decisions (jev-latest · 2 calls)
+                                                                                ▸ Egress (in the audit)
+                                                                                ▸ Approval Inbox (0)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ type a task                                                                                                      │
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+   ◉_◉  …<tmpdir>/repo · <branch> · claude-sonnet-5 + jev · watch only
+  0 recorded · auto-approve · context ▱▱▱▱▱▱▱▱▱▱ 0% of 1M · $0.0005                  Enter send   Tab drawer   g close

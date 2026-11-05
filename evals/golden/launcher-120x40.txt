@@ -1,0 +1,40 @@
+ ◆ GovRun Launcher 0.1.0
+╭ Agents ──────────────────────╮
+│   agents appear here         │
+│                              │      •╲     ╱•    █▀▀ █▀█ █ █ █▀▄ █ █ █▄ █
+│ n  run another engine        │       ▄█████▄     █▄█ █▄█ ▀▄▀ █▀▄ █▄█ █ ▀█
+│                              │      █ ◉ _ ◉ █    0.1.0 · harness by SecureVector
+│                              │       ▀█████▀
+│                              │
+│                              │    Enter launches · Esc closes the form · ? shows every key
+│                              │    run an engine here · its tool calls show in the governance column
+│                              │
+│                              │            ┌───────────────────────────────────────────────────────────────────────┐
+│                              │    model   │e.g. claude-sonnet-5, gpt-4.1                                          │
+│                              │            └───────────────────────────────────────────────────────────────────────┘
+│                              │            ┌───────────────────────────────────────────────────────────────────────┐
+│                              │    prompt  │what the agent should do (optional)                                    │
+│                              │            └───────────────────────────────────────────────────────────────────────┘
+│                              │            ┌───────────────────────────────────────────────────────────────────────┐
+│                              │    name    │default: repo                                                          │
+│                              │            └───────────────────────────────────────────────────────────────────────┘
+│                              │    where    here (tile) · Ctrl-T: in a new terminal window
+│                              │
+│                              │    Enter launch  Tab next field  Shift-Tab back  Esc close
+│                              │
+│                              │
+│                              │
+│                              │
+│                              │
+│                              │
+│                              │
+│                              │
+│                              │  Governance   Events
+│                              │  nothing to inspect yet · an agent shows here once it starts
+│                              │
+│                              │
+│                              │
+│                              │
+│ › new terminal               │
+╰──────────────────────────────╯
+ Enter launch  Tab next field  Esc close  Esc then q quits

@@ -1,0 +1,81 @@
+{
+ "routes": [
+  {
+   "match": "cost-one",
+   "turns": [
+    {
+     "text": "One looked.",
+     "usage": {
+      "in": 2000,
+      "out": 300
+     },
+     "tools": [
+      {
+       "name": "bash",
+       "input": {
+        "command": "echo e11-cost-one"
+       }
+      }
+     ]
+    },
+    {
+     "text": "Child one finished.",
+     "usage": {
+      "in": 2500,
+      "out": 200
+     }
+    }
+   ]
+  },
+  {
+   "match": "cost-two",
+   "turns": [
+    {
+     "text": "Child two finished.",
+     "usage": {
+      "in": 4000,
+      "out": 600
+     }
+    }
+   ]
+  }
+ ],
+ "turns": [
+  {
+   "text": "Splitting the work.",
+   "usage": {
+    "in": 1000,
+    "out": 100
+   },
+   "tools": [
+    {
+     "name": "agent",
+     "input": {
+      "task": "cost-one: look at the tree",
+      "name": "one",
+      "tools": [
+       "bash"
+      ]
+     }
+    },
+    {
+     "name": "agent",
+     "input": {
+      "task": "cost-two: read the notes",
+      "name": "two",
+      "tools": [
+       "bash"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "text": "Team done.",
+   "usage": {
+    "in": 1200,
+    "out": 150
+   }
+  }
+ ]
+}

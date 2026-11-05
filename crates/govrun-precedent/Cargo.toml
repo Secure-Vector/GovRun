@@ -1,0 +1,25 @@
+[package]
+name = "govrun-precedent"
+authors.workspace = true
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Reuse of the governed history of similar past tasks."
+repository.workspace = true
+
+[dependencies]
+govrun-agent = { path = "../govrun-agent" }
+govrun-core = { path = "../govrun-core" }
+govrun-learn = { path = "../govrun-learn" }
+govrun-tools = { path = "../govrun-tools" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
+uuid = { workspace = true }
+sha2 = "0.10"
+fd-lock = "4"
+
+[dev-dependencies]
+tempfile = { workspace = true }

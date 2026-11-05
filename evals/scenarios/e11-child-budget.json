@@ -1,0 +1,59 @@
+{
+ "routes": [
+  {
+   "match": "cheap-child",
+   "turns": [
+    {
+     "text": "Child.",
+     "tools": [
+      {
+       "name": "bash",
+       "input": {
+        "command": "echo c"
+       }
+      }
+     ],
+     "usage": {
+      "in": 400000,
+      "out": 100
+     }
+    },
+    {
+     "text": "Child again.",
+     "tools": [
+      {
+       "name": "bash",
+       "input": {
+        "command": "echo d"
+       }
+      }
+     ]
+    },
+    {
+     "text": "Child done."
+    }
+   ]
+  }
+ ],
+ "turns": [
+  {
+   "text": "Spawning.",
+   "tools": [
+    {
+     "name": "agent",
+     "input": {
+      "task": "cheap-child: echo",
+      "name": "cheap",
+      "tools": [
+       "bash"
+      ],
+      "budget_usd": 0.01
+     }
+    }
+   ]
+  },
+  {
+   "text": "Parent done."
+  }
+ ]
+}

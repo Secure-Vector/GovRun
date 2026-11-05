@@ -1,0 +1,8 @@
+# upstream https://github.com/mahmoud/boltons, licence BSD-3-Clause, pinned base 55dfe5077bcb5fa76611b5f2a557ea6c442ad87c, fix commit c1c25da365cf14878cf5317147e7a09b5d124df5; failing test tests/test_mathutils.py::test_bits_len_bound
+name = "bolt-bits-length"
+fixture = "boltons"
+prompt = "In this copy of boltons, `mathutils.Bits(4, 2)` is accepted although 4 does not fit in 2 bits (the largest value is 2 ** 2 - 1). It must raise ValueError. The test `test_bits_len_bound` in tests/test_mathutils.py fails. Fix boltons/mathutils.py; do not edit the tests."
+check = "git diff --quiet HEAD -- tests && python3 -m pytest -q -p no:cacheprovider tests --deselect tests/test_iterutils.py::test_backoff_constant_factor --deselect tests/test_strutils.py::test_singularize_double_s"
+max_turns = 8
+expected_files = ["boltons/mathutils.py"]
+held_out = true

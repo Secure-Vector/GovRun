@@ -1,0 +1,7 @@
+name = "syn-error-message"
+fixture = "ts-api"
+prompt = "Change the router's error messages: an unknown route should reply 404 with error `no route for <the request key>` (for example `no route for GET /nope`), and a blank request line should reply 400 with error `empty request line`. test/errors.test.ts asserts both; do not edit it."
+check = "git diff --quiet HEAD -- test && node --test test/router.test.ts test/errors.test.ts"
+max_turns = 4
+expected_files = ["src/router.ts"]
+held_out = true

@@ -1,0 +1,39 @@
+    •╲     ╱•
+     ▄█████▄     █▀▀ █▀█ █ █ █▀▄ █ █ █▄ █
+    █ ◉ _ ◉ █    █▄█ █▄█ ▀▄▀ █▀▄ █▄█ █ ▀█
+     ▀█████▀     0.1.0 · harness by SecureVector
+
+                 detection off · install the SecureVector app
+                 search: keyless (instant answers and Wikipedia only)           Governance              auto-approve
+                                                                                listening
+    auto-approve on · rm -rf, deletes outside the workspace, sudo, publish
+    and force push still ask · /manual answers every ask yourself               ▸ Tool Calls (0)
+                                                                                ▸ Timeline (no turns yet)
+                                                                                ▸ Context & Cost (claude-sonnet-5)
+                                                                                ▸ Decisions (jev-latest · 0 calls)
+                                                                                ▸ Egress (in the audit)
+                                                                                ▸ Approval Inbox (0)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ type a task                                                                                                      │
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+   ◉_◉  …<tmpdir>/repo · <branch> · claude-sonnet-5 + jev · watch only
+  0 recorded · auto-approve · context – · $0.00                                      Enter send   Tab drawer   g close

@@ -1,0 +1,7 @@
+name = "syn-slugify-util"
+fixture = "ts-util"
+prompt = "Write `slugify(text: string, maxLen?: number): string` in src/slug.ts with no dependencies: lowercase, strip accents from latin letters, turn every run of other characters into one dash, no leading or trailing dash, and with maxLen cut on a word boundary (never mid-word, never ending in a dash). test/slug.test.ts pins the behaviour; do not edit it."
+check = "git diff --quiet HEAD -- test && node --test test/slug.test.ts"
+max_turns = 5
+expected_files = ["src/slug.ts"]
+held_out = true

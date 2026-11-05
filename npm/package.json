@@ -1,0 +1,39 @@
+{
+  "name": "govrun",
+  "version": "0.1.0",
+  "description": "A coding agent harness with governance and observability built in, by SecureVector. Every tool call governed, live. Every decision in a local audit. Runs offline with a local model.",
+  "keywords": [
+    "coding-harness",
+    "coding-agent",
+    "ai-agent",
+    "governance",
+    "audit",
+    "policy",
+    "terminal",
+    "cli",
+    "securevector"
+  ],
+  "license": "Apache-2.0",
+  "bin": {
+    "govrun": "bin/govrun.js"
+  },
+  "scripts": {
+    "postinstall": "node install.js",
+    "test": "node --test 'test/**/*.test.js'"
+  },
+  "files": [
+    "bin/govrun.js",
+    "install.js",
+    "README.md",
+    "LICENSE",
+    "NOTICE",
+    "THIRD-PARTY-NOTICES.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Secure-Vector/GovRun"
+  }
+}

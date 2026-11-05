@@ -1,0 +1,32 @@
+diff --git a/config/service.toml b/config/service.toml
+index 63abd7d..5259ac7 100644
+--- a/config/service.toml
++++ b/config/service.toml
+@@ -2,11 +2,11 @@
+ [server]
+ host = "0.0.0.0"
+ port = 8080
+-workers = 2
++workers = 8
+ 
+ [limits]
+-request_timeout_s = 30
++request_timeout_s = 60
+ max_body_kb = 512
+ 
+ [logging]
+-level = "info"
++level = "warn"
+diff --git a/deploy/env.example b/deploy/env.example
+index d14c798..6bbc6e6 100644
+--- a/deploy/env.example
++++ b/deploy/env.example
+@@ -1,5 +1,5 @@
+ # Copy to .env on the host. Keep in step with config/service.toml.
+ SERVICE_PORT=8080
+-SERVICE_WORKERS=2
+-SERVICE_REQUEST_TIMEOUT_S=30
+-SERVICE_LOG_LEVEL=info
++SERVICE_WORKERS=8
++SERVICE_REQUEST_TIMEOUT_S=60
++SERVICE_LOG_LEVEL=warn

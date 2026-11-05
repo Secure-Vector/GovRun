@@ -1,0 +1,7 @@
+# upstream https://github.com/mahmoud/boltons, licence BSD-3-Clause, pinned base 55dfe5077bcb5fa76611b5f2a557ea6c442ad87c, fix commit ead236e278ca0466bf468de746b5960fb12d7e5b; failing test tests/test_iterutils.py::test_backoff_constant_factor
+name = "bolt-backoff-iter"
+fixture = "boltons"
+prompt = "In this copy of boltons, `iterutils.backoff_iter(start, stop, count=None, factor=2.0)` crashes with ZeroDivisionError when it has to infer the count and factor=1.0 (constant backoff). The test `test_backoff_constant_factor` in tests/test_iterutils.py fails. Expected: `backoff(5, 5, factor=1.0)` is [5.0], and a count that cannot be inferred (factor 1.0 with start != stop) raises ValueError, not ZeroDivisionError. Fix boltons/iterutils.py; do not edit the tests."
+check = "git diff --quiet HEAD -- tests && python3 -m pytest -q -p no:cacheprovider tests --deselect tests/test_strutils.py::test_singularize_double_s --deselect tests/test_mathutils.py::test_bits_len_bound"
+max_turns = 8
+expected_files = ["boltons/iterutils.py"]

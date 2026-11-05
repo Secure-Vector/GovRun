@@ -1,0 +1,25 @@
+diff --git a/src/router.ts b/src/router.ts
+index f63e00c..5cb48d5 100644
+--- a/src/router.ts
++++ b/src/router.ts
+@@ -3,6 +3,7 @@ export type Handler = () => Reply;
+ 
+ export const routes: Record<string, Handler> = {
+   "GET /version": () => ({ status: 200, body: { version: "1.0.0" } }),
++  "GET /health": () => ({ status: 200, body: { status: "ok" } }),
+ };
+ 
+ export function handle(key: string): Reply {
+diff --git a/test/health.test.ts b/test/health.test.ts
+new file mode 100644
+index 0000000..ed3507b
+--- /dev/null
++++ b/test/health.test.ts
+@@ -0,0 +1,7 @@
++import { test } from "node:test";
++import assert from "node:assert/strict";
++import { handle } from "../src/router.ts";
++
++test("health route", () => {
++  assert.deepEqual(handle("GET /health"), { status: 200, body: { status: "ok" } });
++});

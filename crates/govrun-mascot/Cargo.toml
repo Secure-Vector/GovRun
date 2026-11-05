@@ -1,0 +1,18 @@
+[package]
+name = "govrun-mascot"
+authors.workspace = true
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The SecureVector Guardian bot, drawn and animated in the terminal."
+repository.workspace = true
+
+[dependencies]
+unicode-width = "0.2"
+crossterm = "0.28"
+base64 = "0.22"
+
+[dev-dependencies]
+png = "0.17"
+image = { version = "0.25", default-features = false, features = ["gif", "png"] }

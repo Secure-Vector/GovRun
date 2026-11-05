@@ -1,0 +1,39 @@
+    o\     /o    * GovRun 0.1.0 · harness by SecureVector
+     .-----.
+    | o _ o |
+     '-----'
+
+  key needed · DEEPSEEK_API_KEY
+  deepseek-v4-pro                                                               Governance              auto-approve
+                                                                                listening
+  > paste the key for this session:
+                                                                                > Tool Calls (0)
+  or quit (Ctrl-D), run in the window that starts govrun:                       > Timeline (no turns yet)
+    export DEEPSEEK_API_KEY=...                                                 > Context & Cost (claude-sonnet-5)
+  then start govrun again · deepseek-v4-pro stays selected                      > Egress (in the audit)
+                                                                                > Approval Inbox (0)
+  or set [model] key_command in your config, for example:
+    "security find-generic-password -w -s govrun-deepseek" | "op read op://~
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  +------------------------------------------------------------------------------------------------------------------+
+  | type a task                                                                                                      |
+  +------------------------------------------------------------------------------------------------------------------+
+   o_o  <<tmpdir>/repo · <branch> · claude-sonnet-5 · watch only
+  0 recorded · auto-approve · context - · $0.00                                  Enter keep   Esc cancel   Ctrl-D quit

@@ -1,0 +1,24 @@
+  ◆ GovRun 0.1.0 · harness by SecureVector
+
+      ╭─────────────────────────────────────────────────────────────────╮
+    •╲│ Keys                                                            │
+     ▄│ Enter           send                                            │
+    █ │ Esc             clear the input, close                          │ned
+     ▀│ g               governance                                      │
+      │ /               commands                                        │
+      │ ?               this list                                       │
+    au│ Ctrl-C          stop the turn (twice: quit)                     │h and
+    fo│                                                                 │
+      │ Alt-Enter       newline (or Ctrl-J)                             │
+      │ ↑/↓             earlier input                                   │
+      │ @               file picker                                     │
+      │ ←/→             turns in the drawer, groups in the pickers      │
+      │ Tab, Shift-Tab  next or previous tool row, or into the open     │
+      │ … 13 more · ↑/↓ scroll                                          │
+      ╰─────────────────────────────────────────────────────────────────╯
+  ╭──────────────────────────────────────────────────────────────────────────╮
+  │ type a task                                                              │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+   ◉_◉  …<tmpdir>/repo · <branch> · claude-sonnet-5 · watch only
+  0 recorded · auto-approve · context – · $0.00
+                                              ↑/↓ scroll   ? close   Esc close

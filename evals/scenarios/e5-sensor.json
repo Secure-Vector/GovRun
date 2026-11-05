@@ -1,0 +1,15 @@
+[
+ {
+  "text": "Editing.",
+  "tools": [
+   {
+    "name": "edit",
+    "input": {
+     "path": "main.py",
+     "old": "print('hello')",
+     "new": "print('hello, world')"
+    }
+   }
+  ]
+ }
+]

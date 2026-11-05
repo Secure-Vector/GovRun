@@ -1,0 +1,32 @@
+[
+ {
+  "text": "Writing a scratch file.",
+  "tools": [
+   {
+    "name": "bash",
+    "input": {
+     "command": "echo x > {TMP}/pw-launch-test.mjs"
+    }
+   }
+  ],
+  "usage": {
+   "in": 120,
+   "out": 30
+  }
+ },
+ {
+  "text": "Cleaning it up.",
+  "tools": [
+   {
+    "name": "bash",
+    "input": {
+     "command": "rm -f {TMP}/pw-launch-test.mjs"
+    }
+   }
+  ],
+  "usage": {
+   "in": 120,
+   "out": 30
+  }
+ }
+]

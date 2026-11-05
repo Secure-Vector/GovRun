@@ -1,0 +1,23 @@
+diff --git a/src/slug.ts b/src/slug.ts
+new file mode 100644
+index 0000000..1406b65
+--- /dev/null
++++ b/src/slug.ts
+@@ -0,0 +1,17 @@
++/** Lowercase, accent-free, dash-joined version of `text`, cut at `maxLen` on a word boundary. */
++export function slugify(text: string, maxLen?: number): string {
++  const words = text
++    .normalize("NFD")
++    .replace(/[\u0300-\u036f]/g, "")
++    .toLowerCase()
++    .split(/[^a-z0-9]+/)
++    .filter((w) => w.length > 0);
++  if (maxLen === undefined) return words.join("-");
++  let out = "";
++  for (const w of words) {
++    const next = out === "" ? w : `${out}-${w}`;
++    if (next.length > maxLen) break;
++    out = next;
++  }
++  return out;
++}

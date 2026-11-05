@@ -1,0 +1,24 @@
+  ◆ GovRun 0.1.0 · harness by SecureVector
+
+  decision model
+
+    ( ) GPT-6 Luna · OpenAI · OPENAI_API_KEY · key not set
+        gpt-6-luna · $0.10 in / free out per 1M tokens
+  ▸ (•) Jev · TypeSafe AI · TYPESAFE_API_KEY · key set
+        ◂ latest ▸ jev-latest · $0.042 in / free out per 1M tokens
+    ( ) off · the LLM alone
+
+    it answers with a choice, yes/no or a score, never text
+    a key not set opens the key card
+
+
+
+
+
+
+  ╭──────────────────────────────────────────────────────────────────────────╮
+  │ type a task                                                              │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+   ◉_◉  …<tmpdir>/repo · <branch> · claude-sonnet-5 + jev · watch only
+  0 recorded · auto-approve · context – · $0.00
+                      ↑/↓ row   ←/→ latest or preview   Enter pick   Esc close

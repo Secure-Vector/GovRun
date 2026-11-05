@@ -1,0 +1,13 @@
+[
+ {
+  "text": "Running the tests.",
+  "usage": {"in": 3000, "out": 60},
+  "tools": [
+   {"name": "test", "input": {}}
+  ]
+ },
+ {
+  "text": "Tests ran.",
+  "usage": {"in": 3400, "out": 40}
+ }
+]

@@ -1,0 +1,7 @@
+{
+ "turns": [
+  {
+   "text": "## Summary\n\nThe build is **green** and the tests pass.\n\n- one fix in `main.py`\n- two notes for the next *run*\n\n```\ncargo test --workspace\n```\n\n> Run it twice before you merge."
+  }
+ ]
+}

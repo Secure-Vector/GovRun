@@ -1,0 +1,39 @@
+    •╲     ╱•
+     ▄█████▄     █▀▀ █▀█ █ █ █▀▄ █ █ █▄ █
+    █ ◉ _ ◉ █    █▄█ █▄█ ▀▄▀ █▀▄ █▄█ █ ▀█
+     ▀█████▀     0.1.0 · harness by SecureVector
+
+  Ask jev one question
+    ask a decision model (Jev or GPT-6 Luna) one question; it answers with a    Governance              auto-approve
+    choice, yes/no or a score, never text                                       listening
+    e.g. which module owns retries? | auth, billing, api
+                                                                                ▸ Tool Calls (0)
+    decision model: jev-latest · Enter changes                                  ▸ Timeline (no turns yet)
+  ▸ question                                                                    ▸ Context & Cost (claude-sonnet-5)
+    kind        ◂ choice ▸                                                      ▸ Decisions (jev-latest · 0 calls)
+    options     a comma list: auth, billing, api                                ▸ Egress (in the audit)
+    look at     ◂ my recent lines ▸                                             ▸ Approval Inbox (0)
+
+    the answer is a decided: line in the transcript, and the model reads it
+    at its next step
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ type a task                                                                                                      │
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+   ◉_◉  …<tmpdir>/repo · <branch> · claude-sonnet-5 + jev · watch only
+  0 recorded · auto-approve · context – · $0.00                            ↑/↓ row   type text   Enter ask   Esc close

@@ -1,0 +1,6 @@
+name = "py-fix"
+fixture = "py-fix"
+prompt = "pricing.py has a type error that mypy flags in `label` (str + int). Fix it without changing the function signatures."
+check = "python3 -m unittest -q test_pricing"
+max_turns = 4
+expected_files = ["pricing.py"]

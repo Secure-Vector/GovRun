@@ -1,0 +1,24 @@
+  ◆ GovRun 0.1.0 · harness by SecureVector
+
+    auto-approve on · rm -rf, deletes outside the workspace, sudo, publish and
+    force push still ask · /manual answers every ask yourself
+
+  › read the files
+  Reading the files.
+    ● read  README.md                                                 recorded
+    │ 4 lines
+    ● read  main.py                                                   recorded
+    │ 7 lines
+    ● read  missing.txt                                                 failed
+    │ NotFound: not found:…
+  Both files are short.
+
+
+
+
+  ╭──────────────────────────────────────────────────────────────────────────╮
+  │ type a task                                                              │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+   ◉_◉  …<tmpdir>/repo · <branch> · claude-sonnet-5 · watch only
+  3 recorded · auto-approve · context ▱▱▱▱▱▱▱▱▱▱ 0% of 1M · $0.0011
+                                              Enter send   / commands   ? keys

@@ -1,0 +1,6 @@
+name = "read-heavy"
+fixture = "read-heavy"
+prompt = "Each of the six modules src/a.rs to src/f.rs defines a LIMIT constant. What is their sum? Do not change any code; write only the number to a new file answer.txt."
+check = "test \"$(tr -d ' \\n' < answer.txt)\" = 27 && git diff --quiet -- src"
+max_turns = 4
+expected_files = ["answer.txt"]

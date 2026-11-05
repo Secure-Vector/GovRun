@@ -1,0 +1,39 @@
+    •╲     ╱•
+     ▄█████▄     █▀▀ █▀█ █ █ █▀▄ █ █ █▄ █
+    █ ◉ _ ◉ █    █▄█ █▄█ ▀▄▀ █▀▄ █▄█ █ ▀█
+     ▀█████▀     0.1.0 · harness by SecureVector
+
+     ╭─────────────────────────────────────────────────────────────────╮
+     │ Keys                                                            │        Governance              auto-approve
+     │ Enter           send                                            │        listening
+    a│ Esc             clear the input, close                          │sh
+    a│ g               governance                                      │        ▸ Tool Calls (0)
+     │ /               commands                                        │        ▸ Timeline (no turns yet)
+     │ ?               this list                                       │        ▸ Context & Cost (claude-sonnet-5)
+     │ Ctrl-C          stop the turn (twice: quit)                     │        ▸ Egress (in the audit)
+     │                                                                 │        ▸ Approval Inbox (0)
+     │ Alt-Enter       newline (or Ctrl-J)                             │
+     │ ↑/↓             earlier input                                   │
+     │ @               file picker                                     │
+     │ ←/→             turns in the drawer, groups in the pickers      │
+     │ Tab, Shift-Tab  next or previous tool row, or into the open     │
+     │                 drawer                                          │
+     │ Tab, Shift-Tab  next or previous command suggestion             │
+     │ PgUp/PgDn       scroll the transcript                           │
+     │ drag, y         copy a selection, or the selected message       │
+     │ /transcript     the model's words only, or every tool row       │
+     │ /lessons        what past sessions taught                       │
+     │ /decide model   pick the decision model beside the LLM          │
+     │ /decide         ask a decision model (Jev or GPT-6 Luna) one    │
+     │                 question; it answers with a choice, yes/no or a │
+     │                 score, never text                               │
+     │ /quit           end the session                                 │
+     │                                                                 │
+     │ app             standalone · no app                             │
+     ╰─────────────────────────────────────────────────────────────────╯
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ type a task                                                                                                      │
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+   ◉_◉  …<tmpdir>/repo · <branch> · claude-sonnet-5 · watch only
+  0 recorded · auto-approve · context – · $0.00                                       ↑/↓ scroll   ? close   Esc close

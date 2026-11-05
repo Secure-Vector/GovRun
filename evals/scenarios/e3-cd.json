@@ -1,0 +1,25 @@
+[
+ {
+  "text": "Writing in the new folder, then back in the first one.",
+  "tools": [
+   {
+    "name": "write",
+    "input": {
+     "path": "moved.txt",
+     "content": "moved\n"
+    }
+   },
+   {
+    "name": "write",
+    "input": {
+     "path": "{BACK}",
+     "content": "back\n"
+    }
+   }
+  ],
+  "usage": {
+   "in": 120,
+   "out": 30
+  }
+ }
+]

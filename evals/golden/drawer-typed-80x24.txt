@@ -1,0 +1,24 @@
+  ◆ GovRun 0.1.0 · harness by SecureVector
+
+
+    Governance · g hides this                                   auto-approve
+    3 recorded · 0 waiting
+
+    ▾ Tool Calls (3)
+      ● read · README.md · recorded                                    <timer>
+      ● read · main.py · recorded                                      <timer>
+      ✗ read · missing.txt · error                                     <timer>
+    ▸ Timeline (5 steps · <elapsed>)
+    ▸ Context & Cost (claude-sonnet-5 · $0.0011 · 120 tokens of 1M)
+    ▸ Egress (in the audit)
+    ▸ Approval Inbox (0)
+
+
+
+
+  ╭──────────────────────────────────────────────────────────────────────────╮
+  │ fix the build                                                            │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+   ◉_◉  …<tmpdir>/repo · <branch> · claude-sonnet-5 · watch only
+  3 recorded · auto-approve · context ▱▱▱▱▱▱▱▱▱▱ 0% of 1M · $0.0011
+                                             Enter send   Tab drawer   g close

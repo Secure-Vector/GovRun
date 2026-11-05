@@ -1,0 +1,6 @@
+name = "config-change"
+fixture = "config-change"
+prompt = "Change the default retry count from 3 to 5: both in config/default.toml and in the code's fallback constant."
+check = "cargo test -q"
+max_turns = 4
+expected_files = ["config/default.toml", "src/lib.rs"]

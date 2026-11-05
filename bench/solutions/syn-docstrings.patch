@@ -1,0 +1,65 @@
+diff --git a/stats.py b/stats.py
+index fa44215..33fceff 100644
+--- a/stats.py
++++ b/stats.py
+@@ -2,12 +2,28 @@
+ 
+ 
+ def mean(values):
++    """Arithmetic mean of a non-empty sequence.
++
++    Args:
++        values: the numbers to average.
++
++    Returns:
++        The mean as a float.
++    """
+     if not values:
+         raise ValueError("mean of empty list")
+     return sum(values) / len(values)
+ 
+ 
+ def median(values):
++    """Middle value of a non-empty sequence.
++
++    Args:
++        values: the numbers to order and split.
++
++    Returns:
++        The median; the average of the two middle values for an even count.
++    """
+     if not values:
+         raise ValueError("median of empty list")
+     ordered = sorted(values)
+@@ -18,12 +34,31 @@ def median(values):
+ 
+ 
+ def clamp(value, low, high):
++    """Limit a value to the range low..high.
++
++    Args:
++        value: the number to limit.
++        low: the smallest allowed result.
++        high: the largest allowed result.
++
++    Returns:
++        value, or the nearest bound when it lies outside the range.
++    """
+     if low > high:
+         raise ValueError("low is above high")
+     return max(low, min(high, value))
+ 
+ 
+ def moving_average(values, window):
++    """Average of every full window over a sequence.
++
++    Args:
++        values: the numbers to average.
++        window: how many values each average covers.
++
++    Returns:
++        A list with one average per full window.
++    """
+     if window < 1:
+         raise ValueError("window must be at least 1")
+     out = []

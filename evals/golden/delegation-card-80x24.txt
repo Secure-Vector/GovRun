@@ -1,0 +1,24 @@
+  ◆ GovRun 0.1.0 · harness by SecureVector
+
+  What may jev do with asks?
+  jev-latest · it reads each policy ask and rates its risk
+
+  ▸ (•) annotate (you answer every ask)
+    ( ) answer low-risk asks
+    ( ) answer low and medium
+
+    confidence  ◂ 0.90 ▸
+    exclusions  none of yours · type a comma list
+    always kept for you: git push, rm, writes outside the start folder,
+    network calls, sudo, eval and sh -c, scripts and programs, files written
+    this session, machine and git settings, floor marks
+
+    a timeout, an error, a refusal or a low confidence leaves the ask for you
+    saved to your user config, never the repository
+
+  ╭──────────────────────────────────────────────────────────────────────────╮
+  │ type a task                                                              │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+   ◉_◉  …<tmpdir>/repo · <branch> · claude-sonnet-5 + jev · watch only
+  0 recorded · auto-approve · context – · $0.00
+                                            ↑/↓ choose   Enter save   Esc keep

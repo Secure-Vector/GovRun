@@ -1,0 +1,6 @@
+name = "new-module"
+fixture = "new-module"
+prompt = "Add a module `shape` (src/shape.rs) with a struct `Rect { w: f64, h: f64 }`, a constructor `Rect::new(w, h)` and two methods `area` and `perimeter`, and wire it into src/lib.rs so tests/check.rs passes."
+check = "cargo test -q"
+max_turns = 5
+expected_files = ["src/shape.rs", "src/lib.rs"]

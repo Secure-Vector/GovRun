@@ -1,0 +1,63 @@
+[package]
+name = "govrun-native"
+version.workspace = true
+publish.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description.workspace = true
+repository.workspace = true
+
+[features]
+# The Amazon Bedrock provider (off by default): `--features bedrock`.
+bedrock = ["govrun-provider/bedrock"]
+
+[dependencies]
+govrun-core = { path = "../govrun-core" }
+govrun-audit = { path = "../govrun-audit" }
+govrun-app = { path = "../govrun-app" }
+govrun-observer = { path = "../govrun-observer" }
+govrun-provider = { path = "../govrun-provider" }
+base64 = "0.22"
+govrun-context = { path = "../govrun-context" }
+govrun-tools = { path = "../govrun-tools" }
+govrun-govern = { path = "../govrun-govern" }
+govrun-agent = { path = "../govrun-agent" }
+govrun-team = { path = "../govrun-team" }
+govrun-precedent = { path = "../govrun-precedent" }
+govrun-learn = { path = "../govrun-learn" }
+govrun-memory = { path = "../govrun-memory" }
+govrun-tui = { path = "../govrun-tui" }
+govrun-mascot = { path = "../govrun-mascot" }
+govrun-engines = { path = "../govrun-engines" }
+govrun-mcp = { path = "../govrun-mcp" }
+ratatui = "0.29"
+crossterm = "0.28"
+unicode-width = "0.2"
+async-trait = "0.1"
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "macros", "time"] }
+tokio-util = { version = "0.7", default-features = false }
+uuid = { workspace = true }
+chrono = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
+toml_edit = "0.22"
+# Answering asks from another device (`[remote]`): the same client and
+# features as govrun-provider, no new crate.
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream"] }
+
+[target.'cfg(unix)'.dependencies]
+signal-hook = { version = "0.3", default-features = false }
+libc = "0.2"
+
+# TLS as in govrun-provider: rustls except on Windows, where SChannel is used.
+[target.'cfg(not(windows))'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+
+[target.'cfg(windows)'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["native-tls"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+govrun-team = { path = "../govrun-team", features = ["test-support"] }

@@ -1,0 +1,8 @@
+[package]
+name = "config_change"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Standalone: not part of the GovRun workspace.
+[workspace]

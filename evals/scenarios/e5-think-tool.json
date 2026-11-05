@@ -1,0 +1,18 @@
+[
+ {
+  "text": "Looking first.",
+  "tools": [
+   {
+    "name": "bash",
+    "input": {
+     "command": "sleep 2.5"
+    }
+   }
+  ],
+  "delay": 3,
+  "usage": {
+   "in": 150,
+   "out": 20
+  }
+ }
+]

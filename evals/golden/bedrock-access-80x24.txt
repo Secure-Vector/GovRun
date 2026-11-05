@@ -1,0 +1,24 @@
+  ◆ GovRun 0.1.0 · harness by SecureVector
+
+  not enabled for your account · Amazon on Bedrock
+  us.amazon.nova-pro-v1:0
+
+  Bedrock console, Model access, enable Amazon models in us-east-1
+
+  then pick it again, or /model with its id: the check runs again
+  us.amazon.nova-pro-v1:0 stays selected
+
+
+
+
+
+
+
+
+
+
+  ╭──────────────────────────────────────────────────────────────────────────╮
+  │ type a task                                                              │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+   ◉_◉  …<tmpdir>/repo · us.anthropic.claude-haiku-5-5 · watch only
+  0 recorded · auto-approve · context – · $0.00        Esc close   Ctrl-D quit

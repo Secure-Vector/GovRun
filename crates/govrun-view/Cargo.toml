@@ -1,0 +1,39 @@
+[package]
+name = "govrun-view"
+authors.workspace = true
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The governed full-screen view of GovRun's agents."
+repository.workspace = true
+
+[dependencies]
+govrun-core = { path = "../govrun-core" }
+govrun-audit = { path = "../govrun-audit" }
+govrun-engines = { path = "../govrun-engines" }
+govrun-app = { path = "../govrun-app" }
+govrun-observer = { path = "../govrun-observer" }
+govrun-tui = { path = "../govrun-tui" }
+govrun-mascot = { path = "../govrun-mascot" }
+govrun-provider = { path = "../govrun-provider" }
+ratatui = "0.29"
+crossterm = "0.28"
+tui-term = "0.2"
+vt100 = "0.15"
+portable-pty = "0.9"
+unicode-width = "0.2"
+uuid = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
+dirs = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+signal-hook = { version = "0.3", default-features = false, features = ["iterator"] }
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Console"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }

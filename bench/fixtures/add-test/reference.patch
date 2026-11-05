@@ -1,0 +1,14 @@
+diff --git a/src/lib.rs b/src/lib.rs
+index a71167b..7f89340 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -11,4 +11,9 @@ mod tests {
+     fn keeps_values_in_range() {
+         assert_eq!(clamp_pct(42), 42);
+     }
++
++    #[test]
++    fn clamps_above_hundred() {
++        assert_eq!(clamp_pct(250), 100);
++    }
+ }

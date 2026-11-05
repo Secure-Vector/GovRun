@@ -1,0 +1,6 @@
+name = "refactor-extract"
+fixture = "refactor-extract"
+prompt = "render_report in src/lib.rs repeats the same row-formatting block ten times. Extract a helper `fn format_row(name: &str, qty: u64, unit: u64) -> String` and use it for every row, keeping the output byte-for-byte the same."
+check = "cargo test -q && grep -q 'fn format_row' src/lib.rs && test \"$(grep -c 'push_str(\" x \")' src/lib.rs)\" -le 1"
+max_turns = 6
+expected_files = ["src/lib.rs"]

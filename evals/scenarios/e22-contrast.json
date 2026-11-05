@@ -1,0 +1,10 @@
+[
+ {
+  "text": "Fetching the loopback page.",
+  "tools": [
+   {"name": "fetch", "input": {"url": "{FAKE}/page"}}
+  ],
+  "usage": {"in": 120, "out": 30}
+ },
+ {"text": "Done."}
+]

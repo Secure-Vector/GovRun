@@ -1,0 +1,18 @@
+[
+ {
+  "text": "Trying it.",
+  "tools": [
+   {
+    "name": "bash",
+    "input": {
+     "command": "ls -d {HOME}/my-react-app 2>&1; cd {HOME} && mkdir my-react-app",
+     "cwd": "{HOME}"
+    }
+   }
+  ],
+  "usage": {
+   "in": 120,
+   "out": 30
+  }
+ }
+]

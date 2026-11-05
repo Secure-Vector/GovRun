@@ -1,0 +1,13 @@
+[
+ {
+  "text": "Elevating.",
+  "tools": [
+   {
+    "name": "bash",
+    "input": {
+     "command": "sudo -n true"
+    }
+   }
+  ]
+ }
+]

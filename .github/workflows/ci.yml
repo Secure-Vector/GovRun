@@ -1,0 +1,223 @@
+name: CI
+
+# Cost: a pull request runs the Ubuntu lanes only (one run per push, the
+# push event is not enabled for feature branches). The macOS, Windows and
+# Windows-on-ARM lanes, which GitHub bills at ten and two times an Ubuntu
+# minute, run on pushes to master, develop and release branches, and on a
+# manual run.
+on:
+  push:
+    branches:
+      - master
+      - develop
+      - "release/**"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # Test binaries without debug info: with it the Linux runner runs out of
+  # disk while linking (ld dies with a bus error on a full disk).
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_INCREMENTAL: 0
+  # Every lane fails on a warning, not only clippy.
+  RUSTFLAGS: -D warnings
+
+jobs:
+  rust:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Pull requests: Ubuntu only.
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest"]') || fromJSON('["ubuntu-latest", "macos-latest", "windows-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # v1 (rolling tag, dtolnay/rust-toolchain has no semver releases)
+        with:
+          toolchain: 1.98.1 # kept equal to rust-toolchain.toml
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2.7.8
+      - name: free disk (Linux runner)
+        if: runner.os == 'Linux'
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h / | tail -1
+      - name: cargo fmt --check
+        run: cargo fmt --all --check
+      - name: cargo clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: cargo test
+        # Blocking on every OS since the Windows test pass (2026-10-06).
+        run: cargo test --workspace --locked --no-fail-fast
+
+  # The Amazon Bedrock provider (cargo feature `bedrock`, off by default): the
+  # default lanes above never compile it or its tests (the Bedrock egress
+  # pin among them). macOS and Linux only: Windows is excluded for the
+  # feature, its TLS crate (ring) needs the MSVC C headers.
+  bedrock:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # v1 (rolling tag, dtolnay/rust-toolchain has no semver releases)
+        with:
+          toolchain: 1.98.1 # kept equal to rust-toolchain.toml
+          components: clippy
+      - uses: Swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2.7.8
+        with:
+          key: bedrock
+      - name: cargo clippy (--features bedrock)
+        run: cargo clippy -p govrun-provider -p govrun-native --all-targets --locked --features bedrock -- -D warnings
+      - name: cargo test (--features bedrock)
+        run: cargo test -p govrun-provider -p govrun-native --locked --features bedrock
+
+  # Windows on ARM: the second Windows target, checked (clippy, tests
+  # compiled) on the x64 runner.
+  windows-arm64:
+    runs-on: windows-latest
+    if: github.event_name != 'pull_request'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # v1 (rolling tag, dtolnay/rust-toolchain has no semver releases)
+        with:
+          toolchain: 1.98.1 # kept equal to rust-toolchain.toml
+          targets: aarch64-pc-windows-msvc
+          components: clippy
+      - uses: Swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2.7.8
+        with:
+          key: aarch64-pc-windows-msvc
+      - name: cargo clippy (aarch64-pc-windows-msvc)
+        run: cargo clippy --workspace --all-targets --locked --target aarch64-pc-windows-msvc -- -D warnings
+
+  # The terminal UI on each OS: the binary starts, prints and exits the way
+  # a user sees it, and every screen renders through the test backend. The
+  # launcher itself is always available; asking for another engine while
+  # those are off is the one-line refusal the smoke checks.
+  tui-smoke:
+    needs: rust
+    strategy:
+      fail-fast: false
+      matrix:
+        # Pull requests: Ubuntu only.
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest"]') || fromJSON('["ubuntu-latest", "macos-latest", "windows-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      # A throwaway home outside the checkout, so nothing reads or writes the
+      # runner's profile (a home inside the workspace is refused).
+      - name: throwaway GovRun home
+        shell: bash
+        run: echo "GOVRUN_HOME=$RUNNER_TEMP/govrun-smoke-home" >> "$GITHUB_ENV"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # v1 (rolling tag, dtolnay/rust-toolchain has no semver releases)
+        with:
+          toolchain: 1.98.1 # kept equal to rust-toolchain.toml
+      - uses: Swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2.7.8
+      - name: build
+        run: cargo build -p govrun --locked
+      - name: render tests (TestBackend)
+        run: cargo test --locked -p govrun-tui -p govrun-view -p govrun-native render_
+      - name: smoke (bash)
+        shell: bash
+        run: |
+          set -u
+          bin=target/debug/govrun
+          [ -x "$bin.exe" ] && bin="$bin.exe"
+          "$bin" --help > /dev/null
+          "$bin" doctor < /dev/null
+          "$bin" models > /dev/null
+          set +e
+          out=$("$bin" launch --engine codex < /dev/null 2>&1); code=$?
+          set -e
+          echo "$out"
+          [ "$code" -eq 2 ] || { echo "launch exited $code, expected 2"; exit 1; }
+          echo "$out" | grep -q "is off"
+      - name: smoke (pwsh)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $bin = "target\debug\govrun.exe"
+          & $bin --help | Out-Null; if ($LASTEXITCODE -ne 0) { exit 1 }
+          & $bin doctor; if ($LASTEXITCODE -ne 0) { exit 1 }
+          & $bin models | Out-Null; if ($LASTEXITCODE -ne 0) { exit 1 }
+          $out = & $bin launch --engine codex 2>&1
+          if ($LASTEXITCODE -ne 2) { Write-Output "launch exited $LASTEXITCODE"; exit 1 }
+          if (-not ($out -match "is off")) { exit 1 }
+          exit 0
+      - name: smoke (cmd)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          target\debug\govrun.exe --help > NUL || exit /b 1
+          target\debug\govrun.exe doctor || exit /b 1
+          target\debug\govrun.exe models > NUL || exit /b 1
+          target\debug\govrun.exe launch --engine codex
+          if not errorlevel 2 exit /b 1
+          if errorlevel 3 exit /b 1
+          exit /b 0
+      - name: upload the binary
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: govrun-debug-${{ runner.os }}
+          path: |
+            target/debug/govrun
+            target/debug/govrun.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  node:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: "24"
+      - name: install (no binary download)
+        run: cd npm && GOVRUN_SKIP_DOWNLOAD=1 npm install
+      - name: syntax check
+        run: cd npm && node --check bin/govrun.js && node --check install.js
+      - name: tests
+        run: cd npm && npm test
+
+  licences:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # v1 (rolling tag, dtolnay/rust-toolchain has no semver releases)
+        with:
+          toolchain: 1.98.1 # kept equal to rust-toolchain.toml
+      - name: THIRD-PARTY-NOTICES.md is current
+        run: python3 scripts/third_party_notices.py --check
+      - name: every licence is allowed or a signed-off exception
+        run: python3 scripts/third_party_notices.py --flag
+      - name: export hygiene
+        run: python3 scripts/export_public.py --check
+      - name: licence check tests
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
+
+  # Every workflow file is linted; actionlint is pinned by version and checksum.
+  workflows-lint:
+    runs-on: ubuntu-latest
+    env:
+      ACTIONLINT_VERSION: "1.7.12"
+      ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: install actionlint
+        run: |
+          set -eu
+          tarball="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL -o "$tarball" "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${tarball}"
+          echo "${ACTIONLINT_SHA256}  ${tarball}" | sha256sum -c -
+          tar -xzf "$tarball" actionlint
+      - name: actionlint
+        run: ./actionlint -color .github/workflows/*.yml

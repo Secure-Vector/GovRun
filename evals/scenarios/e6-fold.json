@@ -1,0 +1,28 @@
+[
+ {
+  "text": "Looking.",
+  "tools": [
+   {
+    "name": "bash",
+    "input": {
+     "command": "echo fold-0"
+    }
+   },
+   {
+    "name": "bash",
+    "input": {
+     "command": "echo fold-1"
+    }
+   },
+   {
+    "name": "bash",
+    "input": {
+     "command": "echo fold-2"
+    }
+   }
+  ]
+ },
+ {
+  "text": "Done."
+ }
+]

@@ -1,0 +1,54 @@
+diff --git a/src/router.ts b/src/router.ts
+index 59dfa40..dfbc814 100644
+--- a/src/router.ts
++++ b/src/router.ts
+@@ -1,4 +1,4 @@
+-import { allUsers } from "./users.ts";
++import { allUsers, countUsers } from "./users.ts";
+ 
+ export type Reply = { status: number; body: Record<string, unknown> };
+ export type Handler = () => Reply;
+@@ -6,12 +6,13 @@ export type Handler = () => Reply;
+ export const routes: Record<string, Handler> = {
+   "GET /version": () => ({ status: 200, body: { version: "1.0.0" } }),
+   "GET /users": () => ({ status: 200, body: { users: allUsers() } }),
++  "GET /users/count": () => ({ status: 200, body: { count: countUsers() } }),
+ };
+ 
+ export function handle(key: string): Reply {
+   if (key.trim() === "") {
+-    return { status: 400, body: { error: "bad request" } };
++    return { status: 400, body: { error: "empty request line" } };
+   }
+   const h = routes[key];
+-  return h ? h() : { status: 404, body: { error: "not found" } };
++  return h ? h() : { status: 404, body: { error: `no route for ${key}` } };
+ }
+diff --git a/src/users.ts b/src/users.ts
+index d5ad47a..7a7a613 100644
+--- a/src/users.ts
++++ b/src/users.ts
+@@ -10,6 +10,10 @@ export function allUsers(): User[] {
+   return users.slice();
+ }
+ 
++export function countUsers(): number {
++  return users.length;
++}
++
+ export function findUser(id: number): User | undefined {
+   return users.find((u) => u.id === id);
+ }
+diff --git a/test/users-count.test.ts b/test/users-count.test.ts
+new file mode 100644
+index 0000000..e18b572
+--- /dev/null
++++ b/test/users-count.test.ts
+@@ -0,0 +1,7 @@
++import { test } from "node:test";
++import assert from "node:assert/strict";
++import { handle } from "../src/router.ts";
++
++test("GET /users/count", () => {
++  assert.deepEqual(handle("GET /users/count"), { status: 200, body: { count: 3 } });
++});

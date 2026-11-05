@@ -1,0 +1,59 @@
+diff --git a/src/cart.rs b/src/cart.rs
+index fe23eba..34cb38c 100644
+--- a/src/cart.rs
++++ b/src/cart.rs
+@@ -1,4 +1,4 @@
+-use crate::util::calc_total;
++use crate::util::sum_prices;
+ 
+ pub struct Cart {
+     pub items: Vec<u64>,
+@@ -6,6 +6,6 @@ pub struct Cart {
+ 
+ impl Cart {
+     pub fn total(&self) -> u64 {
+-        calc_total(&self.items)
++        sum_prices(&self.items)
+     }
+ }
+diff --git a/src/invoice.rs b/src/invoice.rs
+index 78e761a..1363301 100644
+--- a/src/invoice.rs
++++ b/src/invoice.rs
+@@ -1,3 +1,3 @@
+ pub fn invoice_line(prices: &[u64]) -> String {
+-    format!("amount due: {}", crate::util::calc_total(prices))
++    format!("amount due: {}", crate::util::sum_prices(prices))
+ }
+diff --git a/src/lib.rs b/src/lib.rs
+index bbee252..d5ff62e 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -5,5 +5,5 @@ pub mod util;
+ 
+ /// Total of the default basket.
+ pub fn basket_total() -> u64 {
+-    util::calc_total(&[120, 80, 45])
++    util::sum_prices(&[120, 80, 45])
+ }
+diff --git a/src/report.rs b/src/report.rs
+index 972674f..a616ea5 100644
+--- a/src/report.rs
++++ b/src/report.rs
+@@ -1,5 +1,5 @@
+ use crate::util;
+ 
+ pub fn weekly(days: &[Vec<u64>]) -> u64 {
+-    days.iter().map(|d| util::calc_total(d)).sum()
++    days.iter().map(|d| util::sum_prices(d)).sum()
+ }
+diff --git a/src/util.rs b/src/util.rs
+index dd91552..93ea5ae 100644
+--- a/src/util.rs
++++ b/src/util.rs
+@@ -1,4 +1,4 @@
+ /// Sum of prices in cents.
+-pub fn calc_total(prices: &[u64]) -> u64 {
++pub fn sum_prices(prices: &[u64]) -> u64 {
+     prices.iter().sum()
+ }

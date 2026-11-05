@@ -1,0 +1,7 @@
+# upstream https://github.com/astanin/python-tabulate, licence MIT, pinned base 8f32086665760bcb2bd729623dc58a8da259a68b, fix commit 87a9a4e07a5efb39b81fdb6ac513b1d345bb21fb; failing test test/test_regression.py::test_empty_table_with_maxheadercolwidths
+name = "tab-empty-maxheadercolwidths"
+fixture = "tabulate"
+prompt = "In this copy of tabulate, `tabulate([], headers=['one', 'two', 'three'], maxheadercolwidths=5)` raises IndexError for an empty table. It should render just the header. The test `test_empty_table_with_maxheadercolwidths` in test/test_regression.py fails. Fix tabulate/__init__.py; do not edit the tests."
+check = "git diff --quiet HEAD -- test && python3 -m pytest -q -p no:cacheprovider test --deselect test/test_output.py::test_floatfmt_decimal"
+max_turns = 8
+expected_files = ["tabulate/__init__.py"]

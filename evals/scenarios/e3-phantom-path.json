@@ -1,0 +1,14 @@
+[
+ {
+  "text": "Looking around.",
+  "tools": [
+   {"name": "read", "input": {"path": "src/auth.r"}},
+   {"name": "read", "input": {"path": "src/atuh.py"}},
+   {"name": "read", "input": {"path": "lib/auth.py"}}
+  ],
+  "usage": {
+   "in": 120,
+   "out": 30
+  }
+ }
+]

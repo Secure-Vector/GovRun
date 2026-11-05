@@ -1,0 +1,6 @@
+name = "syn-rename-type"
+fixture = "rs-rename"
+prompt = "Rename the struct `Account` to `Ledger` everywhere in src/ (the definition, the re-export in lib.rs and every use in audit.rs and report.rs). Do not change behaviour; tests/api.rs already uses the new name."
+check = "git diff --quiet HEAD -- tests && ! grep -rqw Account src && cargo test -q"
+max_turns = 6
+expected_files = ["src/lib.rs", "src/store.rs", "src/audit.rs", "src/report.rs"]

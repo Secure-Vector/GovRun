@@ -1,0 +1,13 @@
+[
+ {
+  "text": "Saving that.",
+  "usage": {"in": 3000, "out": 60},
+  "tools": [
+   {"name": "remember", "input": {"kind": "gotcha", "text": "tests need the sandbox env"}}
+  ]
+ },
+ {
+  "text": "Remembered.",
+  "usage": {"in": 3200, "out": 30}
+ }
+]

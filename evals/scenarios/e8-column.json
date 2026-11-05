@@ -1,0 +1,94 @@
+[
+ {
+  "text": "Many calls.",
+  "tools": [
+   {
+    "name": "bash",
+    "input": {
+     "command": "echo call-0"
+    }
+   },
+   {
+    "name": "bash",
+    "input": {
+     "command": "echo call-1"
+    }
+   },
+   {
+    "name": "bash",
+    "input": {
+     "command": "echo call-2"
+    }
+   },
+   {
+    "name": "bash",
+    "input": {
+     "command": "echo call-3"
+    }
+   },
+   {
+    "name": "bash",
+    "input": {
+     "command": "echo call-4"
+    }
+   },
+   {
+    "name": "bash",
+    "input": {
+     "command": "echo call-5"
+    }
+   },
+   {
+    "name": "bash",
+    "input": {
+     "command": "echo call-6"
+    }
+   },
+   {
+    "name": "bash",
+    "input": {
+     "command": "echo call-7"
+    }
+   },
+   {
+    "name": "bash",
+    "input": {
+     "command": "echo call-8"
+    }
+   },
+   {
+    "name": "bash",
+    "input": {
+     "command": "echo call-9"
+    }
+   },
+   {
+    "name": "bash",
+    "input": {
+     "command": "echo call-10"
+    }
+   },
+   {
+    "name": "bash",
+    "input": {
+     "command": "echo call-11"
+    }
+   },
+   {
+    "name": "bash",
+    "input": {
+     "command": "echo call-12"
+    }
+   },
+   {
+    "name": "bash",
+    "input": {
+     "command": "echo call-13"
+    }
+   }
+  ]
+ },
+ {
+  "text": "All listed."
+ }
+]

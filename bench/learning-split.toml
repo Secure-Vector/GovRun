@@ -1,0 +1,58 @@
+# The learning experiment's split (docs/bench.md, "Learning split").
+# 30 tasks: 20 train, 10 held out. Held-out tasks carry `held_out = true` in
+# their own task file as well; the bench refuses to record them either way.
+# Held out by task, not by repository: 7 sit in fixtures that a training task
+# also uses, 3 sit in fixtures no training task uses.
+
+train = [
+    "add-test",
+    "config-change",
+    "fix-bug",
+    "multi-step",
+    "new-module",
+    "py-fix",
+    "read-heavy",
+    "refactor-extract",
+    "rename-fn",
+    "ts-add-endpoint",
+    "bolt-backoff-iter",
+    "cache-tlru-overwrite",
+    "parse-zero-precision",
+    "syn-config-workers",
+    "syn-fix-moving-average",
+    "syn-migration-email",
+    "syn-refactor-fee-table",
+    "syn-rename-type",
+    "syn-users-count",
+    "tab-empty-maxheadercolwidths",
+]
+
+held_out = [
+    "bolt-bits-length",
+    "bolt-singularize",
+    "cache-rr-empty",
+    "parse-ampm-case",
+    "syn-cli-number-flag",
+    "syn-docstrings",
+    "syn-error-message",
+    "syn-slugify-util",
+    "tab-decimal-floatfmt",
+    "toolz-interpose-empty",
+]
+
+# Subsets of held_out, for reporting.
+held_out_shared_fixture = [
+    "bolt-bits-length",
+    "bolt-singularize",
+    "cache-rr-empty",
+    "parse-ampm-case",
+    "syn-docstrings",
+    "syn-error-message",
+    "tab-decimal-floatfmt",
+]
+
+held_out_fresh_fixture = [
+    "syn-cli-number-flag",
+    "syn-slugify-util",
+    "toolz-interpose-empty",
+]

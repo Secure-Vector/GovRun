@@ -1,0 +1,2909 @@
+# GovRun model catalog (native harness).
+#
+# Every number below is copied from the provider's own public page named in
+# `source_url`, read on `source_date`. Nothing is estimated. Windows and
+# output limits are in tokens; prices are USD per million tokens at the
+# provider's standard tier (no batch, the base input-length tier). These are
+# the providers' prices for their models, and they change: a user corrects
+# one with `/model cost update` (the user config's `[models."<id>"]`), never
+# in a repository.
+#
+# Fields: `provider` is who sells the model (the picker's group); `api` is the
+# wire protocol (anthropic, openai, google, ollama). An OpenAI-compatible
+# provider other than OpenAI names its `base_url` (https, pinned: its key goes
+# to that host only) and every non-local provider names its `key_env`, the
+# environment variable holding the key. `max_output = 0` where the page does
+# not state it. `cache_write_per_mtok = 0` where the page lists no per-token
+# cache write (OpenAI, Gemini storage is billed per hour, most compatible
+# providers); `note` says what the page adds (long-context tiers, promotions).
+#
+# `api = "bedrock"` entries (Amazon Bedrock, Converse API) carry no `key_env`:
+# `auth = "aws"` says the AWS credential chain signs each request (environment,
+# profile, SSO, role). Their ids are cross-region inference profile ids, and
+# their prices are Bedrock's own, from the Bedrock pricing page, in US East
+# (N. Virginia): a `global.` profile at the Global Cross-region Inference
+# rate, a `us.` profile at the Geo and In-region Cross-region Inference rate.
+#
+# `effort` (optional, default "none") names how the model maps the harness's
+# low/medium/high/max levels: "anthropic-effort" (Messages output_config
+# effort), "bedrock-anthropic" (the same setting sent through Bedrock's
+# additionalModelRequestFields), "openai-reasoning" (Chat Completions reasoning_effort, only with
+# reasoning = true), "ollama-think", "kimi-k3", "minimax-toggle" or "none"
+# (nothing is sent). `reasoning = true` marks an OpenAI reasoning model
+# (max_completion_tokens, no temperature). `stream_usage = false` (default
+# true) omits `stream_options` for a provider that rejects it (Cerebras);
+# `max_completion_tokens = true` (default false) sends that field instead of
+# the deprecated `max_tokens` (Moonshot).
+#
+# `vision = true` marks a model whose vendor page says it takes image
+# input through the API; false when the page says text only or does not
+# say (unknown is false). Bedrock rows are true only where Bedrock's own
+# model card lists image input (Claude, Nova Pro, Lite and 2 Lite).
+#
+# Ollama: no entries; Ollama reports the context length at runtime.
+#
+# `[[decision]]` rows (at the end) are decision models: they answer typed
+# questions (a choice, a score, a yes or no) about a state and never write
+# text, so they have no `max_output` and no cache prices. `api` is
+# "systemone" (TypeSafe) or "decisions" (OpenAI); `base_url` is the endpoint
+# root (an OpenAI row without one uses the OpenAI API host); `key_env` is
+# required; `context_window` is the per-request limit.
+
+# ---------------------------------------------------------------- anthropic
+[[model]]
+id = "claude-fable-5-1"
+provider = "anthropic"
+api = "anthropic"
+key_env = "ANTHROPIC_API_KEY"
+display = "Claude Fable 5.1"
+effort = "anthropic-effort"
+vision = true
+context_window = 1000000
+max_output = 128000
+input_per_mtok = 10.0
+output_per_mtok = 50.0
+cache_read_per_mtok = 0.25
+cache_write_per_mtok = 12.5
+source_url = "https://platform.claude.com/docs/en/about-claude/pricing"
+source_date = "2026-10-07"
+note = "cache_write is the 5-minute write; 1-hour write is 2x input. Cache read is 0.025x input."
+
+[[model]]
+id = "claude-opus-5-5"
+provider = "anthropic"
+api = "anthropic"
+key_env = "ANTHROPIC_API_KEY"
+display = "Claude Opus 5.5"
+effort = "anthropic-effort"
+vision = true
+context_window = 1000000
+max_output = 128000
+input_per_mtok = 4.0
+output_per_mtok = 20.0
+cache_read_per_mtok = 0.2
+cache_write_per_mtok = 5.0
+source_url = "https://platform.claude.com/docs/en/about-claude/pricing"
+source_date = "2026-10-07"
+note = "cache_write is the 5-minute write; 1-hour write is 2x input. Fast mode $8/$40 per MTok."
+
+[[model]]
+id = "claude-sonnet-5-5"
+provider = "anthropic"
+api = "anthropic"
+key_env = "ANTHROPIC_API_KEY"
+display = "Claude Sonnet 5.5"
+effort = "anthropic-effort"
+vision = true
+context_window = 1000000
+max_output = 128000
+input_per_mtok = 2.0
+output_per_mtok = 10.0
+cache_read_per_mtok = 0.1
+cache_write_per_mtok = 2.5
+source_url = "https://platform.claude.com/docs/en/about-claude/pricing"
+source_date = "2026-10-07"
+note = "cache_write is the 5-minute write; 1-hour write is 2x input."
+
+[[model]]
+id = "claude-haiku-5-5"
+provider = "anthropic"
+api = "anthropic"
+key_env = "ANTHROPIC_API_KEY"
+display = "Claude Haiku 5.5"
+effort = "anthropic-effort"
+vision = true
+context_window = 1000000
+max_output = 128000
+input_per_mtok = 0.1
+output_per_mtok = 0.5
+cache_read_per_mtok = 0.01
+cache_write_per_mtok = 0.125
+source_url = "https://platform.claude.com/docs/en/about-claude/pricing"
+source_date = "2026-10-07"
+note = "Base tier is prompts up to 100k tokens; over 100k: $0.50 in / $2.50 out / $0.05 cache read / $0.625 cache write."
+
+[[model]]
+id = "claude-fable-5"
+provider = "anthropic"
+api = "anthropic"
+key_env = "ANTHROPIC_API_KEY"
+display = "Claude Fable 5"
+effort = "anthropic-effort"
+vision = true
+context_window = 1000000
+max_output = 128000
+input_per_mtok = 10.0
+output_per_mtok = 50.0
+cache_read_per_mtok = 1.0
+cache_write_per_mtok = 12.5
+source_url = "https://platform.claude.com/docs/en/about-claude/pricing"
+source_date = "2026-10-07"
+note = "Legacy. cache_write is the 5-minute write; 1-hour write is 2x input."
+
+[[model]]
+id = "claude-opus-5"
+provider = "anthropic"
+api = "anthropic"
+key_env = "ANTHROPIC_API_KEY"
+display = "Claude Opus 5"
+effort = "anthropic-effort"
+vision = true
+context_window = 1000000
+max_output = 128000
+input_per_mtok = 5.0
+output_per_mtok = 25.0
+cache_read_per_mtok = 0.5
+cache_write_per_mtok = 6.25
+source_url = "https://platform.claude.com/docs/en/about-claude/pricing"
+source_date = "2026-10-07"
+note = "Legacy. cache_write is the 5-minute write; 1-hour write is 2x input. Fast mode $10/$50."
+
+[[model]]
+id = "claude-opus-4-8"
+provider = "anthropic"
+api = "anthropic"
+key_env = "ANTHROPIC_API_KEY"
+display = "Claude Opus 4.8"
+effort = "anthropic-effort"
+vision = true
+context_window = 1000000
+max_output = 128000
+input_per_mtok = 5.0
+output_per_mtok = 25.0
+cache_read_per_mtok = 0.5
+cache_write_per_mtok = 6.25
+source_url = "https://platform.claude.com/docs/en/about-claude/pricing"
+source_date = "2026-10-07"
+note = "Legacy. cache_write is the 5-minute write; 1-hour write is 2x input."
+
+[[model]]
+id = "claude-opus-4-7"
+provider = "anthropic"
+api = "anthropic"
+key_env = "ANTHROPIC_API_KEY"
+display = "Claude Opus 4.7"
+effort = "anthropic-effort"
+vision = true
+context_window = 1000000
+max_output = 128000
+input_per_mtok = 5.0
+output_per_mtok = 25.0
+cache_read_per_mtok = 0.5
+cache_write_per_mtok = 6.25
+source_url = "https://platform.claude.com/docs/en/about-claude/pricing"
+source_date = "2026-10-07"
+note = "Legacy. cache_write is the 5-minute write; 1-hour write is 2x input."
+
+[[model]]
+id = "claude-opus-4-6"
+provider = "anthropic"
+api = "anthropic"
+key_env = "ANTHROPIC_API_KEY"
+display = "Claude Opus 4.6"
+effort = "anthropic-effort"
+vision = true
+context_window = 1000000
+max_output = 128000
+input_per_mtok = 5.0
+output_per_mtok = 25.0
+cache_read_per_mtok = 0.5
+cache_write_per_mtok = 6.25
+source_url = "https://platform.claude.com/docs/en/about-claude/pricing"
+source_date = "2026-10-07"
+note = "Legacy. cache_write is the 5-minute write; 1-hour write is 2x input."
+
+[[model]]
+id = "claude-opus-4-5-20251101"
+provider = "anthropic"
+api = "anthropic"
+key_env = "ANTHROPIC_API_KEY"
+display = "Claude Opus 4.5"
+effort = "anthropic-effort"
+vision = true
+context_window = 200000
+max_output = 64000
+input_per_mtok = 5.0
+output_per_mtok = 25.0
+cache_read_per_mtok = 0.5
+cache_write_per_mtok = 6.25
+source_url = "https://platform.claude.com/docs/en/about-claude/pricing"
+source_date = "2026-10-07"
+note = "Legacy, retirement not sooner than 2026-11-24. cache_write is the 5-minute write; 1-hour write is 2x input."
+
+[[model]]
+id = "claude-sonnet-5"
+provider = "anthropic"
+api = "anthropic"
+key_env = "ANTHROPIC_API_KEY"
+display = "Claude Sonnet 5"
+effort = "anthropic-effort"
+vision = true
+context_window = 1000000
+max_output = 128000
+input_per_mtok = 2.0
+output_per_mtok = 10.0
+cache_read_per_mtok = 0.2
+cache_write_per_mtok = 2.5
+source_url = "https://platform.claude.com/docs/en/about-claude/pricing"
+source_date = "2026-10-07"
+note = "Legacy; $2/$10 is now the standard price. cache_write is the 5-minute write; 1-hour write is 2x input."
+
+[[model]]
+id = "claude-sonnet-4-6"
+provider = "anthropic"
+api = "anthropic"
+key_env = "ANTHROPIC_API_KEY"
+display = "Claude Sonnet 4.6"
+effort = "anthropic-effort"
+vision = true
+context_window = 1000000
+max_output = 128000
+input_per_mtok = 3.0
+output_per_mtok = 15.0
+cache_read_per_mtok = 0.3
+cache_write_per_mtok = 3.75
+source_url = "https://platform.claude.com/docs/en/about-claude/pricing"
+source_date = "2026-10-07"
+note = "Legacy. cache_write is the 5-minute write; 1-hour write is 2x input."
+
+[[model]]
+id = "claude-haiku-4-5-20251001"
+provider = "anthropic"
+api = "anthropic"
+key_env = "ANTHROPIC_API_KEY"
+display = "Claude Haiku 4.5"
+effort = "none"
+vision = true
+context_window = 200000
+max_output = 64000
+input_per_mtok = 1.0
+output_per_mtok = 5.0
+cache_read_per_mtok = 0.1
+cache_write_per_mtok = 1.25
+source_url = "https://platform.claude.com/docs/en/about-claude/pricing"
+source_date = "2026-10-07"
+note = "Legacy, retirement not sooner than 2026-10-15. cache_write is the 5-minute write; 1-hour write is 2x input."
+
+[[model]]
+id = "claude-haiku-4-5"
+provider = "anthropic"
+api = "anthropic"
+key_env = "ANTHROPIC_API_KEY"
+display = "Claude Haiku 4.5 (alias)"
+effort = "none"
+vision = true
+context_window = 200000
+max_output = 64000
+input_per_mtok = 1.0
+output_per_mtok = 5.0
+cache_read_per_mtok = 0.1
+cache_write_per_mtok = 1.25
+source_url = "https://platform.claude.com/docs/en/about-claude/pricing"
+source_date = "2026-09-23"
+note = "alias of claude-haiku-4-5-20251001 per https://platform.claude.com/docs/en/docs/about-claude/models/overview (2026-09-23)"
+
+
+# ---------------------------------------------------------------- bedrock
+# Ids and availability checked 2026-10-14 with `aws bedrock
+# list-foundation-models --by-provider anthropic`, `list-inference-profiles`
+# and `get-foundation-model-availability` (us-east-1, us-west-2). Only models
+# whose agreement status was AVAILABLE on the checking account were listed
+# then. Context windows and output limits are the model's own (the anthropic
+# rows above); Bedrock does not change them.
+#
+# Every text model Bedrock lists for Anthropic,
+# OpenAI and Amazon that takes tool calls through Converse, whether or not
+# it is enabled (a pick checks availability, see docs/models.md). `family`
+# ("claude", "gpt", "nova") sets the request shape: cache points only for
+# claude. `smoke = "pending"` marks a family whose tool-call smoke
+# (scripts/smoke_providers.py --provider bedrock --family <f>) has not
+# passed against a real account yet; its rows show "tool use untested".
+# Prices: the Bedrock pricing page (GPT-5.6 and GPT-6 rows: their Bedrock
+# model card, which carries the price table). effort is "none" for the new
+# rows: the cards name no Converse field shape for it.
+# Left out, no published price or limit on 2026-10-16: global./us.openai.
+# gpt-5.4 and gpt-5.5 (in-region price only), us.amazon.nova-premier-v1:0
+# (no model card: no window or output limit), anthropic.claude-sonnet-4
+# (not in the account's foundation model list), claude-3 profiles.
+
+[[model]]
+id = "global.anthropic.claude-haiku-5-5"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "claude"
+display = "Claude Haiku 5.5 (Bedrock, global)"
+effort = "none"
+vision = true
+context_window = 1000000
+max_output = 128000
+input_per_mtok = 0.1
+output_per_mtok = 0.5
+cache_read_per_mtok = 0.01
+cache_write_per_mtok = 0.125
+source_url = "https://aws.amazon.com/bedrock/pricing/"
+source_date = "2026-10-14"
+note = "Global cross-region profile. 1-hour cache write $0.20. Bedrock lists a separate Long Context rate for Haiku 5.5. effort is not sent: Bedrock's Anthropic parameter reference documents output_config.effort only for Claude Opus 4.5 (beta) as of 2026-10-14."
+
+[[model]]
+id = "us.anthropic.claude-haiku-5-5"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "claude"
+display = "Claude Haiku 5.5 (Bedrock, US)"
+effort = "none"
+vision = true
+context_window = 1000000
+max_output = 128000
+input_per_mtok = 0.11
+output_per_mtok = 0.55
+cache_read_per_mtok = 0.011
+cache_write_per_mtok = 0.1375
+source_url = "https://aws.amazon.com/bedrock/pricing/"
+source_date = "2026-10-14"
+note = "US geo cross-region profile. 1-hour cache write $0.22. Bedrock lists a separate Long Context rate for Haiku 5.5. effort is not sent: Bedrock's Anthropic parameter reference documents output_config.effort only for Claude Opus 4.5 (beta) as of 2026-10-14."
+
+[[model]]
+id = "global.anthropic.claude-haiku-4-5-20251001-v1:0"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "claude"
+display = "Claude Haiku 4.5 (Bedrock, global)"
+effort = "none"
+vision = true
+context_window = 200000
+max_output = 64000
+input_per_mtok = 1.0
+output_per_mtok = 5.0
+cache_read_per_mtok = 0.1
+cache_write_per_mtok = 1.25
+source_url = "https://aws.amazon.com/bedrock/pricing/"
+source_date = "2026-10-14"
+note = "Global cross-region profile. 1-hour cache write $2.00."
+
+[[model]]
+id = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "claude"
+display = "Claude Haiku 4.5 (Bedrock, US)"
+effort = "none"
+vision = true
+context_window = 200000
+max_output = 64000
+input_per_mtok = 1.1
+output_per_mtok = 5.5
+cache_read_per_mtok = 0.11
+cache_write_per_mtok = 1.375
+source_url = "https://aws.amazon.com/bedrock/pricing/"
+source_date = "2026-10-14"
+note = "US geo cross-region profile. 1-hour cache write $2.20."
+
+[[model]]
+id = "global.anthropic.claude-fable-5-1"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "claude"
+display = "Claude Fable 5.1 (Bedrock, global)"
+effort = "none"
+vision = true
+context_window = 1000000
+max_output = 128000
+input_per_mtok = 10.0
+output_per_mtok = 50.0
+cache_read_per_mtok = 0.25
+cache_write_per_mtok = 12.5
+source_url = "https://aws.amazon.com/bedrock/pricing/"
+source_date = "2026-10-16"
+note = "Global cross-region profile. 1-hour cache write $20.00. Window and output: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-fable-5-1.html."
+
+[[model]]
+id = "us.anthropic.claude-fable-5-1"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "claude"
+display = "Claude Fable 5.1 (Bedrock, US)"
+effort = "none"
+vision = true
+context_window = 1000000
+max_output = 128000
+input_per_mtok = 11.0
+output_per_mtok = 55.0
+cache_read_per_mtok = 0.275
+cache_write_per_mtok = 13.75
+source_url = "https://aws.amazon.com/bedrock/pricing/"
+source_date = "2026-10-16"
+note = "US geo cross-region profile. 1-hour cache write $22.00. Window and output: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-fable-5-1.html."
+
+[[model]]
+id = "global.anthropic.claude-fable-5"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "claude"
+display = "Claude Fable 5 (Bedrock, global)"
+effort = "none"
+vision = true
+context_window = 1000000
+max_output = 128000
+input_per_mtok = 10.0
+output_per_mtok = 50.0
+cache_read_per_mtok = 1.0
+cache_write_per_mtok = 12.5
+source_url = "https://aws.amazon.com/bedrock/pricing/"
+source_date = "2026-10-16"
+note = "Global cross-region profile. 1-hour cache write $20.00. Window and output: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-fable-5.html."
+
+[[model]]
+id = "us.anthropic.claude-fable-5"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "claude"
+display = "Claude Fable 5 (Bedrock, US)"
+effort = "none"
+vision = true
+context_window = 1000000
+max_output = 128000
+input_per_mtok = 11.0
+output_per_mtok = 55.0
+cache_read_per_mtok = 1.1
+cache_write_per_mtok = 13.75
+source_url = "https://aws.amazon.com/bedrock/pricing/"
+source_date = "2026-10-16"
+note = "US geo cross-region profile. 1-hour cache write $22.00. Window and output: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-fable-5.html."
+
+[[model]]
+id = "global.anthropic.claude-opus-5-5"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "claude"
+display = "Claude Opus 5.5 (Bedrock, global)"
+effort = "none"
+vision = true
+context_window = 1000000
+max_output = 128000
+input_per_mtok = 4.0
+output_per_mtok = 20.0
+cache_read_per_mtok = 0.2
+cache_write_per_mtok = 5.0
+source_url = "https://aws.amazon.com/bedrock/pricing/"
+source_date = "2026-10-16"
+note = "Global cross-region profile. 1-hour cache write $8.00. Window and output: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-5-5.html."
+
+[[model]]
+id = "us.anthropic.claude-opus-5-5"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "claude"
+display = "Claude Opus 5.5 (Bedrock, US)"
+effort = "none"
+vision = true
+context_window = 1000000
+max_output = 128000
+input_per_mtok = 4.4
+output_per_mtok = 22.0
+cache_read_per_mtok = 0.22
+cache_write_per_mtok = 5.5
+source_url = "https://aws.amazon.com/bedrock/pricing/"
+source_date = "2026-10-16"
+note = "US geo cross-region profile. 1-hour cache write $8.80. Window and output: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-5-5.html."
+
+[[model]]
+id = "global.anthropic.claude-opus-5"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "claude"
+display = "Claude Opus 5 (Bedrock, global)"
+effort = "none"
+vision = true
+context_window = 1000000
+max_output = 128000
+input_per_mtok = 5.0
+output_per_mtok = 25.0
+cache_read_per_mtok = 0.5
+cache_write_per_mtok = 6.25
+source_url = "https://aws.amazon.com/bedrock/pricing/"
+source_date = "2026-10-16"
+note = "Global cross-region profile. 1-hour cache write $10.00. Window and output: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-5.html."
+
+[[model]]
+id = "us.anthropic.claude-opus-5"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "claude"
+display = "Claude Opus 5 (Bedrock, US)"
+effort = "none"
+vision = true
+context_window = 1000000
+max_output = 128000
+input_per_mtok = 5.5
+output_per_mtok = 27.5
+cache_read_per_mtok = 0.55
+cache_write_per_mtok = 6.875
+source_url = "https://aws.amazon.com/bedrock/pricing/"
+source_date = "2026-10-16"
+note = "US geo cross-region profile. 1-hour cache write $11.00. Window and output: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-5.html."
+
+[[model]]
+id = "global.anthropic.claude-opus-4-8"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "claude"
+display = "Claude Opus 4.8 (Bedrock, global)"
+effort = "none"
+vision = true
+context_window = 1000000
+max_output = 128000
+input_per_mtok = 5.0
+output_per_mtok = 25.0
+cache_read_per_mtok = 0.5
+cache_write_per_mtok = 6.25
+source_url = "https://aws.amazon.com/bedrock/pricing/"
+source_date = "2026-10-16"
+note = "Global cross-region profile. 1-hour cache write $10.00. Window and output: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-4-8.html."
+
+[[model]]
+id = "us.anthropic.claude-opus-4-8"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "claude"
+display = "Claude Opus 4.8 (Bedrock, US)"
+effort = "none"
+vision = true
+context_window = 1000000
+max_output = 128000
+input_per_mtok = 5.5
+output_per_mtok = 27.5
+cache_read_per_mtok = 0.55
+cache_write_per_mtok = 6.875
+source_url = "https://aws.amazon.com/bedrock/pricing/"
+source_date = "2026-10-16"
+note = "US geo cross-region profile. 1-hour cache write $11.00. Window and output: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-4-8.html."
+
+[[model]]
+id = "global.anthropic.claude-opus-4-7"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "claude"
+display = "Claude Opus 4.7 (Bedrock, global)"
+effort = "none"
+vision = true
+context_window = 1000000
+max_output = 128000
+input_per_mtok = 5.0
+output_per_mtok = 25.0
+cache_read_per_mtok = 0.5
+cache_write_per_mtok = 6.25
+source_url = "https://aws.amazon.com/bedrock/pricing/"
+source_date = "2026-10-16"
+note = "Global cross-region profile. 1-hour cache write $10.00. Window and output: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-4-7.html."
+
+[[model]]
+id = "us.anthropic.claude-opus-4-7"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "claude"
+display = "Claude Opus 4.7 (Bedrock, US)"
+effort = "none"
+vision = true
+context_window = 1000000
+max_output = 128000
+input_per_mtok = 5.5
+output_per_mtok = 27.5
+cache_read_per_mtok = 0.55
+cache_write_per_mtok = 6.875
+source_url = "https://aws.amazon.com/bedrock/pricing/"
+source_date = "2026-10-16"
+note = "US geo cross-region profile. 1-hour cache write $11.00. Window and output: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-4-7.html."
+
+[[model]]
+id = "global.anthropic.claude-opus-4-6-v1"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "claude"
+display = "Claude Opus 4.6 (Bedrock, global)"
+effort = "none"
+vision = true
+context_window = 1000000
+max_output = 128000
+input_per_mtok = 5.0
+output_per_mtok = 25.0
+cache_read_per_mtok = 0.5
+cache_write_per_mtok = 6.25
+source_url = "https://aws.amazon.com/bedrock/pricing/"
+source_date = "2026-10-16"
+note = "Global cross-region profile. 1-hour cache write $10.00. Window and output: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-4-6.html."
+
+[[model]]
+id = "us.anthropic.claude-opus-4-6-v1"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "claude"
+display = "Claude Opus 4.6 (Bedrock, US)"
+effort = "none"
+vision = true
+context_window = 1000000
+max_output = 128000
+input_per_mtok = 5.5
+output_per_mtok = 27.5
+cache_read_per_mtok = 0.55
+cache_write_per_mtok = 6.875
+source_url = "https://aws.amazon.com/bedrock/pricing/"
+source_date = "2026-10-16"
+note = "US geo cross-region profile. 1-hour cache write $11.00. Window and output: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-4-6.html."
+
+[[model]]
+id = "global.anthropic.claude-opus-4-5-20251101-v1:0"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "claude"
+display = "Claude Opus 4.5 (Bedrock, global)"
+effort = "none"
+vision = true
+context_window = 200000
+max_output = 64000
+input_per_mtok = 5.0
+output_per_mtok = 25.0
+cache_read_per_mtok = 0.5
+cache_write_per_mtok = 6.25
+source_url = "https://aws.amazon.com/bedrock/pricing/"
+source_date = "2026-10-16"
+note = "Global cross-region profile. 1-hour cache write $10.00. Window and output: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-4-5.html."
+
+[[model]]
+id = "us.anthropic.claude-opus-4-5-20251101-v1:0"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "claude"
+display = "Claude Opus 4.5 (Bedrock, US)"
+effort = "none"
+vision = true
+context_window = 200000
+max_output = 64000
+input_per_mtok = 5.5
+output_per_mtok = 27.5
+cache_read_per_mtok = 0.55
+cache_write_per_mtok = 6.875
+source_url = "https://aws.amazon.com/bedrock/pricing/"
+source_date = "2026-10-16"
+note = "US geo cross-region profile. 1-hour cache write $11.00. Window and output: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-4-5.html."
+
+[[model]]
+id = "us.anthropic.claude-opus-4-1-20250805-v1:0"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "claude"
+display = "Claude Opus 4.1 (Bedrock, US)"
+effort = "none"
+vision = true
+context_window = 200000
+max_output = 32000
+input_per_mtok = 15.0
+output_per_mtok = 75.0
+cache_read_per_mtok = 1.5
+cache_write_per_mtok = 18.75
+source_url = "https://aws.amazon.com/bedrock/pricing/"
+source_date = "2026-10-16"
+note = "US geo cross-region profile. Bedrock lists no global profile price for Opus 4.1. Window and output: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-4-1.html."
+
+[[model]]
+id = "global.anthropic.claude-sonnet-5-5"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "claude"
+display = "Claude Sonnet 5.5 (Bedrock, global)"
+effort = "none"
+vision = true
+context_window = 1000000
+max_output = 128000
+input_per_mtok = 2.0
+output_per_mtok = 10.0
+cache_read_per_mtok = 0.1
+cache_write_per_mtok = 2.5
+source_url = "https://aws.amazon.com/bedrock/pricing/"
+source_date = "2026-10-16"
+note = "Global cross-region profile. 1-hour cache write $4.00. Cache read cut 50% on 2026-10-07 per the pricing page. Window and output: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-sonnet-5-5.html."
+
+[[model]]
+id = "us.anthropic.claude-sonnet-5-5"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "claude"
+display = "Claude Sonnet 5.5 (Bedrock, US)"
+effort = "none"
+vision = true
+context_window = 1000000
+max_output = 128000
+input_per_mtok = 2.2
+output_per_mtok = 11.0
+cache_read_per_mtok = 0.11
+cache_write_per_mtok = 2.75
+source_url = "https://aws.amazon.com/bedrock/pricing/"
+source_date = "2026-10-16"
+note = "US geo cross-region profile. 1-hour cache write $4.40. Cache read cut 50% on 2026-10-07 per the pricing page. Window and output: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-sonnet-5-5.html."
+
+[[model]]
+id = "global.anthropic.claude-sonnet-5"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "claude"
+display = "Claude Sonnet 5 (Bedrock, global)"
+effort = "none"
+vision = true
+context_window = 1000000
+max_output = 128000
+input_per_mtok = 2.0
+output_per_mtok = 10.0
+cache_read_per_mtok = 0.2
+cache_write_per_mtok = 2.5
+source_url = "https://aws.amazon.com/bedrock/pricing/"
+source_date = "2026-10-16"
+note = "Global cross-region profile. 1-hour cache write $4.00. Window and output: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-sonnet-5.html."
+
+[[model]]
+id = "us.anthropic.claude-sonnet-5"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "claude"
+display = "Claude Sonnet 5 (Bedrock, US)"
+effort = "none"
+vision = true
+context_window = 1000000
+max_output = 128000
+input_per_mtok = 2.2
+output_per_mtok = 11.0
+cache_read_per_mtok = 0.22
+cache_write_per_mtok = 2.75
+source_url = "https://aws.amazon.com/bedrock/pricing/"
+source_date = "2026-10-16"
+note = "US geo cross-region profile. 1-hour cache write $4.40. Window and output: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-sonnet-5.html."
+
+[[model]]
+id = "global.anthropic.claude-sonnet-4-6"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "claude"
+display = "Claude Sonnet 4.6 (Bedrock, global)"
+effort = "none"
+vision = true
+context_window = 1000000
+max_output = 64000
+input_per_mtok = 3.0
+output_per_mtok = 15.0
+cache_read_per_mtok = 0.3
+cache_write_per_mtok = 3.75
+source_url = "https://aws.amazon.com/bedrock/pricing/"
+source_date = "2026-10-16"
+note = "Global cross-region profile. 1-hour cache write $6.00. Window and output: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-sonnet-4-6.html."
+
+[[model]]
+id = "us.anthropic.claude-sonnet-4-6"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "claude"
+display = "Claude Sonnet 4.6 (Bedrock, US)"
+effort = "none"
+vision = true
+context_window = 1000000
+max_output = 64000
+input_per_mtok = 3.3
+output_per_mtok = 16.5
+cache_read_per_mtok = 0.33
+cache_write_per_mtok = 4.125
+source_url = "https://aws.amazon.com/bedrock/pricing/"
+source_date = "2026-10-16"
+note = "US geo cross-region profile. 1-hour cache write $6.60. Window and output: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-sonnet-4-6.html."
+
+[[model]]
+id = "global.anthropic.claude-sonnet-4-5-20250929-v1:0"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "claude"
+display = "Claude Sonnet 4.5 (Bedrock, global)"
+effort = "none"
+vision = true
+context_window = 200000
+max_output = 64000
+input_per_mtok = 3.0
+output_per_mtok = 15.0
+cache_read_per_mtok = 0.3
+cache_write_per_mtok = 3.75
+source_url = "https://aws.amazon.com/bedrock/pricing/"
+source_date = "2026-10-16"
+note = "Global cross-region profile. 1-hour cache write $6.00. Window and output: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-sonnet-4-5.html."
+
+[[model]]
+id = "us.anthropic.claude-sonnet-4-5-20250929-v1:0"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "claude"
+display = "Claude Sonnet 4.5 (Bedrock, US)"
+effort = "none"
+vision = true
+context_window = 200000
+max_output = 64000
+input_per_mtok = 3.3
+output_per_mtok = 16.5
+cache_read_per_mtok = 0.33
+cache_write_per_mtok = 4.125
+source_url = "https://aws.amazon.com/bedrock/pricing/"
+source_date = "2026-10-16"
+note = "US geo cross-region profile. 1-hour cache write $6.60. Window and output: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-sonnet-4-5.html."
+
+[[model]]
+id = "global.openai.gpt-6.1-sol"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "gpt"
+smoke = "pending"
+display = "GPT-6.1 Sol (Bedrock, global)"
+effort = "none"
+vision = false
+context_window = 1000000
+max_output = 131072
+input_per_mtok = 2.0
+output_per_mtok = 10.0
+cache_read_per_mtok = 0.1
+cache_write_per_mtok = 2.5
+source_url = "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-1-sol.html"
+source_date = "2026-10-16"
+note = "Global cross-region profile. cache_write is the 30-minute write; Converse sends no cache points for GPT (implicit caching only). A long-context rate applies over 272K input tokens."
+
+[[model]]
+id = "us.openai.gpt-6.1-sol"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "gpt"
+smoke = "pending"
+display = "GPT-6.1 Sol (Bedrock, US)"
+effort = "none"
+vision = false
+context_window = 1000000
+max_output = 131072
+input_per_mtok = 2.2
+output_per_mtok = 11.0
+cache_read_per_mtok = 0.11
+cache_write_per_mtok = 2.75
+source_url = "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-1-sol.html"
+source_date = "2026-10-16"
+note = "US geo cross-region profile. cache_write is the 30-minute write; Converse sends no cache points for GPT (implicit caching only). A long-context rate applies over 272K input tokens."
+
+[[model]]
+id = "global.openai.gpt-6-astra"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "gpt"
+smoke = "pending"
+display = "GPT-6 Astra (Bedrock, global)"
+effort = "none"
+vision = false
+context_window = 1050000
+max_output = 128000
+input_per_mtok = 10.0
+output_per_mtok = 50.0
+cache_read_per_mtok = 1.0
+cache_write_per_mtok = 12.5
+source_url = "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-astra.html"
+source_date = "2026-10-16"
+note = "Global cross-region profile. cache_write is the 30-minute write; Converse sends no cache points for GPT (implicit caching only). A long-context rate applies over 272K input tokens."
+
+[[model]]
+id = "us.openai.gpt-6-astra"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "gpt"
+smoke = "pending"
+display = "GPT-6 Astra (Bedrock, US)"
+effort = "none"
+vision = false
+context_window = 1050000
+max_output = 128000
+input_per_mtok = 11.0
+output_per_mtok = 55.0
+cache_read_per_mtok = 1.1
+cache_write_per_mtok = 13.75
+source_url = "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-astra.html"
+source_date = "2026-10-16"
+note = "US geo cross-region profile. cache_write is the 30-minute write; Converse sends no cache points for GPT (implicit caching only). A long-context rate applies over 272K input tokens."
+
+[[model]]
+id = "global.openai.gpt-6-sol"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "gpt"
+smoke = "pending"
+display = "GPT-6 Sol (Bedrock, global)"
+effort = "none"
+vision = false
+context_window = 1050000
+max_output = 128000
+input_per_mtok = 2.0
+output_per_mtok = 10.0
+cache_read_per_mtok = 0.2
+cache_write_per_mtok = 2.5
+source_url = "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-sol.html"
+source_date = "2026-10-16"
+note = "Global cross-region profile. cache_write is the 30-minute write; Converse sends no cache points for GPT (implicit caching only). A long-context rate applies over 272K input tokens."
+
+[[model]]
+id = "us.openai.gpt-6-sol"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "gpt"
+smoke = "pending"
+display = "GPT-6 Sol (Bedrock, US)"
+effort = "none"
+vision = false
+context_window = 1050000
+max_output = 128000
+input_per_mtok = 2.2
+output_per_mtok = 11.0
+cache_read_per_mtok = 0.22
+cache_write_per_mtok = 2.75
+source_url = "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-sol.html"
+source_date = "2026-10-16"
+note = "US geo cross-region profile. cache_write is the 30-minute write; Converse sends no cache points for GPT (implicit caching only). A long-context rate applies over 272K input tokens."
+
+[[model]]
+id = "global.openai.gpt-6-luna"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "gpt"
+smoke = "pending"
+display = "GPT-6 Luna (Bedrock, global)"
+effort = "none"
+vision = false
+context_window = 1050000
+max_output = 128000
+input_per_mtok = 0.1
+output_per_mtok = 0.5
+cache_read_per_mtok = 0.01
+cache_write_per_mtok = 0.125
+source_url = "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-luna.html"
+source_date = "2026-10-16"
+note = "Global cross-region profile. cache_write is the 30-minute write; Converse sends no cache points for GPT (implicit caching only). A long-context rate applies over 272K input tokens."
+
+[[model]]
+id = "us.openai.gpt-6-luna"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "gpt"
+smoke = "pending"
+display = "GPT-6 Luna (Bedrock, US)"
+effort = "none"
+vision = false
+context_window = 1050000
+max_output = 128000
+input_per_mtok = 0.11
+output_per_mtok = 0.55
+cache_read_per_mtok = 0.011
+cache_write_per_mtok = 0.1375
+source_url = "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-luna.html"
+source_date = "2026-10-16"
+note = "US geo cross-region profile. cache_write is the 30-minute write; Converse sends no cache points for GPT (implicit caching only). A long-context rate applies over 272K input tokens."
+
+[[model]]
+id = "global.openai.gpt-5.6-sol"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "gpt"
+smoke = "pending"
+display = "GPT-5.6 Sol (Bedrock, global)"
+effort = "none"
+vision = false
+context_window = 1050000
+max_output = 128000
+input_per_mtok = 4.0
+output_per_mtok = 20.0
+cache_read_per_mtok = 0.4
+cache_write_per_mtok = 5.0
+source_url = "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-56-sol.html"
+source_date = "2026-10-16"
+note = "Global cross-region profile. cache_write is the 30-minute write; Converse sends no cache points for GPT (implicit caching only). A long-context rate applies over 272K input tokens."
+
+[[model]]
+id = "us.openai.gpt-5.6-sol"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "gpt"
+smoke = "pending"
+display = "GPT-5.6 Sol (Bedrock, US)"
+effort = "none"
+vision = false
+context_window = 1050000
+max_output = 128000
+input_per_mtok = 4.4
+output_per_mtok = 22.0
+cache_read_per_mtok = 0.44
+cache_write_per_mtok = 5.5
+source_url = "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-56-sol.html"
+source_date = "2026-10-16"
+note = "US geo cross-region profile. cache_write is the 30-minute write; Converse sends no cache points for GPT (implicit caching only). A long-context rate applies over 272K input tokens."
+
+[[model]]
+id = "global.openai.gpt-5.6-terra"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "gpt"
+smoke = "pending"
+display = "GPT-5.6 Terra (Bedrock, global)"
+effort = "none"
+vision = false
+context_window = 1050000
+max_output = 128000
+input_per_mtok = 2.0
+output_per_mtok = 12.0
+cache_read_per_mtok = 0.2
+cache_write_per_mtok = 2.5
+source_url = "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-56-terra.html"
+source_date = "2026-10-16"
+note = "Global cross-region profile. cache_write is the 30-minute write; Converse sends no cache points for GPT (implicit caching only). A long-context rate applies over 272K input tokens."
+
+[[model]]
+id = "us.openai.gpt-5.6-terra"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "gpt"
+smoke = "pending"
+display = "GPT-5.6 Terra (Bedrock, US)"
+effort = "none"
+vision = false
+context_window = 1050000
+max_output = 128000
+input_per_mtok = 2.2
+output_per_mtok = 13.2
+cache_read_per_mtok = 0.22
+cache_write_per_mtok = 2.75
+source_url = "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-56-terra.html"
+source_date = "2026-10-16"
+note = "US geo cross-region profile. cache_write is the 30-minute write; Converse sends no cache points for GPT (implicit caching only). A long-context rate applies over 272K input tokens."
+
+[[model]]
+id = "global.openai.gpt-5.6-luna"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "gpt"
+smoke = "pending"
+display = "GPT-5.6 Luna (Bedrock, global)"
+effort = "none"
+vision = false
+context_window = 1050000
+max_output = 128000
+input_per_mtok = 0.2
+output_per_mtok = 1.2
+cache_read_per_mtok = 0.02
+cache_write_per_mtok = 0.25
+source_url = "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-56-luna.html"
+source_date = "2026-10-16"
+note = "Global cross-region profile. cache_write is the 30-minute write; Converse sends no cache points for GPT (implicit caching only). A long-context rate applies over 272K input tokens."
+
+[[model]]
+id = "us.openai.gpt-5.6-luna"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "gpt"
+smoke = "pending"
+display = "GPT-5.6 Luna (Bedrock, US)"
+effort = "none"
+vision = false
+context_window = 1050000
+max_output = 128000
+input_per_mtok = 0.22
+output_per_mtok = 1.32
+cache_read_per_mtok = 0.022
+cache_write_per_mtok = 0.275
+source_url = "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-56-luna.html"
+source_date = "2026-10-16"
+note = "US geo cross-region profile. cache_write is the 30-minute write; Converse sends no cache points for GPT (implicit caching only). A long-context rate applies over 272K input tokens."
+
+[[model]]
+id = "openai.gpt-oss-120b-1:0"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "gpt"
+smoke = "pending"
+display = "gpt-oss-120b (Bedrock)"
+effort = "none"
+vision = false
+context_window = 128000
+max_output = 16000
+input_per_mtok = 0.15
+output_per_mtok = 0.6
+cache_read_per_mtok = 0.0
+cache_write_per_mtok = 0.0
+source_url = "https://aws.amazon.com/bedrock/pricing/"
+source_date = "2026-10-16"
+note = "In-region (us-east-1) on demand. No prompt caching. Window and output: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-oss-120b.html."
+
+[[model]]
+id = "openai.gpt-oss-20b-1:0"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "gpt"
+smoke = "pending"
+display = "gpt-oss-20b (Bedrock)"
+effort = "none"
+vision = false
+context_window = 128000
+max_output = 16000
+input_per_mtok = 0.07
+output_per_mtok = 0.3
+cache_read_per_mtok = 0.0
+cache_write_per_mtok = 0.0
+source_url = "https://aws.amazon.com/bedrock/pricing/"
+source_date = "2026-10-16"
+note = "In-region (us-east-1) on demand. No prompt caching. Window and output: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-oss-20b.html."
+
+[[model]]
+id = "global.amazon.nova-2-lite-v1:0"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "nova"
+smoke = "pending"
+display = "Nova 2 Lite (Bedrock, global)"
+effort = "none"
+vision = true
+context_window = 1000000
+max_output = 64000
+input_per_mtok = 0.3
+output_per_mtok = 2.5
+cache_read_per_mtok = 0.075
+cache_write_per_mtok = 0.0
+source_url = "https://aws.amazon.com/bedrock/pricing/"
+source_date = "2026-10-16"
+note = "Global cross-region profile. Nova bills no cache write. Window and output: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-2-lite.html."
+
+[[model]]
+id = "us.amazon.nova-2-lite-v1:0"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "nova"
+smoke = "pending"
+display = "Nova 2 Lite (Bedrock, US)"
+effort = "none"
+vision = true
+context_window = 1000000
+max_output = 64000
+input_per_mtok = 0.33
+output_per_mtok = 2.75
+cache_read_per_mtok = 0.0825
+cache_write_per_mtok = 0.0
+source_url = "https://aws.amazon.com/bedrock/pricing/"
+source_date = "2026-10-16"
+note = "US geo cross-region profile. Nova bills no cache write. Window and output: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-2-lite.html."
+
+[[model]]
+id = "us.amazon.nova-pro-v1:0"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "nova"
+smoke = "pending"
+display = "Nova Pro (Bedrock, US)"
+effort = "none"
+vision = true
+context_window = 300000
+max_output = 10000
+input_per_mtok = 0.8
+output_per_mtok = 3.2
+cache_read_per_mtok = 0.2
+cache_write_per_mtok = 0.0
+source_url = "https://aws.amazon.com/bedrock/pricing/"
+source_date = "2026-10-16"
+note = "US geo cross-region profile. Nova bills no cache write. Window and output: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-pro.html."
+
+[[model]]
+id = "us.amazon.nova-lite-v1:0"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "nova"
+smoke = "pending"
+display = "Nova Lite (Bedrock, US)"
+effort = "none"
+vision = true
+context_window = 300000
+max_output = 10000
+input_per_mtok = 0.06
+output_per_mtok = 0.24
+cache_read_per_mtok = 0.015
+cache_write_per_mtok = 0.0
+source_url = "https://aws.amazon.com/bedrock/pricing/"
+source_date = "2026-10-16"
+note = "US geo cross-region profile. Nova bills no cache write. Window and output: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-lite.html."
+
+[[model]]
+id = "us.amazon.nova-micro-v1:0"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "nova"
+smoke = "pending"
+display = "Nova Micro (Bedrock, US)"
+effort = "none"
+vision = false
+context_window = 128000
+max_output = 10000
+input_per_mtok = 0.035
+output_per_mtok = 0.14
+cache_read_per_mtok = 0.00875
+cache_write_per_mtok = 0.0
+source_url = "https://aws.amazon.com/bedrock/pricing/"
+source_date = "2026-10-16"
+note = "US geo cross-region profile. Nova bills no cache write. Window and output: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-micro.html."
+
+# ---------------------------------------------------------------- openai
+[[model]]
+id = "gpt-6-astra"
+provider = "openai"
+api = "openai"
+key_env = "OPENAI_API_KEY"
+display = "GPT-6 Astra"
+effort = "openai-reasoning"
+reasoning = true
+vision = true
+context_window = 1050000
+max_output = 128000
+input_per_mtok = 10.0
+output_per_mtok = 50.0
+cache_read_per_mtok = 1.0
+cache_write_per_mtok = 0.0
+source_url = "https://developers.openai.com/api/docs/pricing"
+source_date = "2026-10-07"
+note = "Short context <=272K input tokens; above 272K: $20 in / $2 cached / $75 out."
+
+[[model]]
+id = "gpt-6.1-sol"
+provider = "openai"
+api = "openai"
+key_env = "OPENAI_API_KEY"
+display = "GPT-6.1 Sol"
+effort = "openai-reasoning"
+reasoning = true
+vision = true
+context_window = 1050000
+max_output = 128000
+input_per_mtok = 2.0
+output_per_mtok = 10.0
+cache_read_per_mtok = 0.1
+cache_write_per_mtok = 0.0
+source_url = "https://developers.openai.com/api/docs/pricing"
+source_date = "2026-10-07"
+note = "Short context <=272K input tokens; above 272K: $4 in / $0.20 cached / $15 out."
+
+[[model]]
+id = "gpt-6-sol"
+provider = "openai"
+api = "openai"
+key_env = "OPENAI_API_KEY"
+display = "GPT-6 Sol"
+effort = "openai-reasoning"
+reasoning = true
+vision = true
+context_window = 1050000
+max_output = 128000
+input_per_mtok = 2.0
+output_per_mtok = 10.0
+cache_read_per_mtok = 0.2
+cache_write_per_mtok = 0.0
+source_url = "https://developers.openai.com/api/docs/pricing"
+source_date = "2026-10-07"
+note = "Superseded by GPT-6.1 Sol. Short context <=272K input tokens; above 272K: $4 in / $0.40 cached / $15 out."
+
+[[model]]
+id = "gpt-6-luna"
+provider = "openai"
+api = "openai"
+key_env = "OPENAI_API_KEY"
+display = "GPT-6 Luna"
+effort = "openai-reasoning"
+reasoning = true
+vision = true
+context_window = 1050000
+max_output = 128000
+input_per_mtok = 0.1
+output_per_mtok = 0.5
+cache_read_per_mtok = 0.01
+cache_write_per_mtok = 0.0
+source_url = "https://developers.openai.com/api/docs/pricing"
+source_date = "2026-10-07"
+note = "Short context <=272K input tokens; above 272K: $0.20 in / $0.02 cached / $0.75 out."
+
+[[model]]
+id = "gpt-5.6-sol"
+provider = "openai"
+api = "openai"
+key_env = "OPENAI_API_KEY"
+display = "GPT-5.6 Sol"
+effort = "openai-reasoning"
+reasoning = true
+vision = true
+context_window = 1050000
+max_output = 128000
+input_per_mtok = 4.0
+output_per_mtok = 20.0
+cache_read_per_mtok = 0.4
+cache_write_per_mtok = 0.0
+source_url = "https://developers.openai.com/api/docs/pricing"
+source_date = "2026-10-07"
+note = "Promotional price guaranteed at least through 2026-11-21, later price not stated. Short context <=272K input tokens; above 272K: $8 / $0.80 / $30."
+
+[[model]]
+id = "gpt-5.6-terra"
+provider = "openai"
+api = "openai"
+key_env = "OPENAI_API_KEY"
+display = "GPT-5.6 Terra"
+effort = "openai-reasoning"
+reasoning = true
+vision = true
+context_window = 1050000
+max_output = 128000
+input_per_mtok = 2.0
+output_per_mtok = 12.0
+cache_read_per_mtok = 0.2
+cache_write_per_mtok = 0.0
+source_url = "https://developers.openai.com/api/docs/pricing"
+source_date = "2026-10-07"
+note = "Short context <=272K input tokens; above 272K: $4 in / $0.40 cached / $18 out."
+
+[[model]]
+id = "gpt-5.6-luna"
+provider = "openai"
+api = "openai"
+key_env = "OPENAI_API_KEY"
+display = "GPT-5.6 Luna"
+effort = "openai-reasoning"
+reasoning = true
+vision = true
+context_window = 1050000
+max_output = 128000
+input_per_mtok = 0.2
+output_per_mtok = 1.2
+cache_read_per_mtok = 0.02
+cache_write_per_mtok = 0.0
+source_url = "https://developers.openai.com/api/docs/pricing"
+source_date = "2026-10-07"
+note = "Short context <=272K input tokens; above 272K: $0.40 in / $0.04 cached / $1.80 out."
+
+[[model]]
+id = "gpt-5.5"
+provider = "openai"
+api = "openai"
+key_env = "OPENAI_API_KEY"
+display = "GPT-5.5"
+effort = "openai-reasoning"
+reasoning = true
+vision = true
+context_window = 1050000
+max_output = 128000
+input_per_mtok = 5.0
+output_per_mtok = 30.0
+cache_read_per_mtok = 0.5
+cache_write_per_mtok = 0.0
+source_url = "https://developers.openai.com/api/docs/pricing"
+source_date = "2026-10-07"
+note = "Short context <=272K input tokens; above 272K: $10 in / $1 cached / $45 out."
+
+[[model]]
+id = "gpt-5.4"
+provider = "openai"
+api = "openai"
+key_env = "OPENAI_API_KEY"
+display = "GPT-5.4"
+effort = "openai-reasoning"
+reasoning = true
+vision = true
+context_window = 1050000
+max_output = 128000
+input_per_mtok = 2.5
+output_per_mtok = 15.0
+cache_read_per_mtok = 0.25
+cache_write_per_mtok = 0.0
+source_url = "https://developers.openai.com/api/docs/pricing"
+source_date = "2026-10-07"
+note = "Short context <=272K input tokens; above 272K: $5 in / $0.50 cached / $22.50 out."
+
+[[model]]
+id = "gpt-5.4-mini"
+provider = "openai"
+api = "openai"
+key_env = "OPENAI_API_KEY"
+display = "GPT-5.4 mini"
+effort = "openai-reasoning"
+reasoning = true
+vision = true
+context_window = 400000
+max_output = 128000
+input_per_mtok = 0.75
+output_per_mtok = 4.5
+cache_read_per_mtok = 0.075
+cache_write_per_mtok = 0.0
+source_url = "https://developers.openai.com/api/docs/pricing"
+source_date = "2026-10-07"
+note = ""
+
+[[model]]
+id = "gpt-5.4-nano"
+provider = "openai"
+api = "openai"
+key_env = "OPENAI_API_KEY"
+display = "GPT-5.4 nano"
+effort = "openai-reasoning"
+reasoning = true
+vision = true
+context_window = 400000
+max_output = 128000
+input_per_mtok = 0.2
+output_per_mtok = 1.25
+cache_read_per_mtok = 0.02
+cache_write_per_mtok = 0.0
+source_url = "https://developers.openai.com/api/docs/pricing"
+source_date = "2026-10-07"
+note = ""
+
+[[model]]
+id = "gpt-5.2"
+provider = "openai"
+api = "openai"
+key_env = "OPENAI_API_KEY"
+display = "GPT-5.2"
+effort = "openai-reasoning"
+reasoning = true
+vision = true
+context_window = 400000
+max_output = 128000
+input_per_mtok = 1.75
+output_per_mtok = 14.0
+cache_read_per_mtok = 0.175
+cache_write_per_mtok = 0.0
+source_url = "https://developers.openai.com/api/docs/pricing"
+source_date = "2026-10-07"
+note = "Previous flagship."
+
+[[model]]
+id = "gpt-5"
+provider = "openai"
+api = "openai"
+key_env = "OPENAI_API_KEY"
+display = "GPT-5"
+effort = "openai-reasoning"
+reasoning = true
+vision = true
+context_window = 400000
+max_output = 128000
+input_per_mtok = 1.25
+output_per_mtok = 10.0
+cache_read_per_mtok = 0.125
+cache_write_per_mtok = 0.0
+source_url = "https://developers.openai.com/api/docs/pricing"
+source_date = "2026-10-07"
+note = "Previous model."
+
+[[model]]
+id = "gpt-5-mini"
+provider = "openai"
+api = "openai"
+key_env = "OPENAI_API_KEY"
+display = "GPT-5 mini"
+effort = "openai-reasoning"
+reasoning = true
+vision = true
+context_window = 400000
+max_output = 128000
+input_per_mtok = 0.25
+output_per_mtok = 2.0
+cache_read_per_mtok = 0.025
+cache_write_per_mtok = 0.0
+source_url = "https://developers.openai.com/api/docs/pricing"
+source_date = "2026-10-07"
+note = ""
+
+[[model]]
+id = "gpt-5-nano"
+provider = "openai"
+api = "openai"
+key_env = "OPENAI_API_KEY"
+display = "GPT-5 nano"
+effort = "openai-reasoning"
+reasoning = true
+vision = true
+context_window = 400000
+max_output = 128000
+input_per_mtok = 0.05
+output_per_mtok = 0.4
+cache_read_per_mtok = 0.005
+cache_write_per_mtok = 0.0
+source_url = "https://developers.openai.com/api/docs/pricing"
+source_date = "2026-10-07"
+note = ""
+
+[[model]]
+id = "gpt-4.1"
+provider = "openai"
+api = "openai"
+key_env = "OPENAI_API_KEY"
+display = "GPT-4.1"
+vision = true
+context_window = 1047576
+max_output = 32768
+input_per_mtok = 2.0
+output_per_mtok = 8.0
+cache_read_per_mtok = 0.5
+cache_write_per_mtok = 0.0
+source_url = "https://developers.openai.com/api/docs/pricing"
+source_date = "2026-10-07"
+note = ""
+
+[[model]]
+id = "gpt-4.1-mini"
+provider = "openai"
+api = "openai"
+key_env = "OPENAI_API_KEY"
+display = "GPT-4.1 mini"
+vision = true
+context_window = 1047576
+max_output = 32768
+input_per_mtok = 0.4
+output_per_mtok = 1.6
+cache_read_per_mtok = 0.1
+cache_write_per_mtok = 0.0
+source_url = "https://developers.openai.com/api/docs/pricing"
+source_date = "2026-10-07"
+note = ""
+
+[[model]]
+id = "o3"
+provider = "openai"
+api = "openai"
+key_env = "OPENAI_API_KEY"
+display = "o3"
+effort = "openai-reasoning"
+reasoning = true
+vision = true
+context_window = 200000
+max_output = 100000
+input_per_mtok = 2.0
+output_per_mtok = 8.0
+cache_read_per_mtok = 0.5
+cache_write_per_mtok = 0.0
+source_url = "https://developers.openai.com/api/docs/pricing"
+source_date = "2026-10-07"
+note = "Reasoning model, succeeded by GPT-5."
+
+[[model]]
+id = "o4-mini"
+provider = "openai"
+api = "openai"
+key_env = "OPENAI_API_KEY"
+display = "o4-mini"
+effort = "openai-reasoning"
+reasoning = true
+vision = true
+context_window = 200000
+max_output = 100000
+input_per_mtok = 1.1
+output_per_mtok = 4.4
+cache_read_per_mtok = 0.275
+cache_write_per_mtok = 0.0
+source_url = "https://developers.openai.com/api/docs/pricing"
+source_date = "2026-10-07"
+note = "Reasoning model, succeeded by GPT-5 mini."
+
+
+# ---------------------------------------------------------------- google
+[[model]]
+id = "gemini-3.8-flash"
+provider = "google"
+api = "google"
+key_env = "GEMINI_API_KEY"
+display = "Gemini 3.8 Flash"
+vision = true
+context_window = 1048576
+max_output = 65536
+input_per_mtok = 0.75
+output_per_mtok = 3.75
+cache_read_per_mtok = 0.075
+cache_write_per_mtok = 0.0
+source_url = "https://ai.google.dev/gemini-api/docs/pricing"
+source_date = "2026-10-07"
+note = "Price through 2026-12-31; the page says it doubles on 2027-01-01. Cache storage $0.50 per 1M tokens per hour extra."
+
+[[model]]
+id = "gemini-3.7-flash"
+provider = "google"
+api = "google"
+key_env = "GEMINI_API_KEY"
+display = "Gemini 3.7 Flash"
+vision = true
+context_window = 1048576
+max_output = 65536
+input_per_mtok = 0.75
+output_per_mtok = 3.75
+cache_read_per_mtok = 0.075
+cache_write_per_mtok = 0.0
+source_url = "https://ai.google.dev/gemini-api/docs/pricing"
+source_date = "2026-10-07"
+note = "Price through 2026-12-31; the page says it doubles on 2027-01-01. Cache storage $0.50 per 1M tokens per hour extra."
+
+[[model]]
+id = "gemini-3.6-flash"
+provider = "google"
+api = "google"
+key_env = "GEMINI_API_KEY"
+display = "Gemini 3.6 Flash"
+vision = true
+context_window = 1048576
+max_output = 65536
+input_per_mtok = 0.75
+output_per_mtok = 3.75
+cache_read_per_mtok = 0.075
+cache_write_per_mtok = 0.0
+source_url = "https://ai.google.dev/gemini-api/docs/pricing"
+source_date = "2026-10-07"
+note = "Price through 2026-12-31; the page says it doubles on 2027-01-01. Cache storage $0.50 per 1M tokens per hour extra."
+
+[[model]]
+id = "gemini-3.5-flash"
+provider = "google"
+api = "google"
+key_env = "GEMINI_API_KEY"
+display = "Gemini 3.5 Flash"
+vision = true
+context_window = 1048576
+max_output = 65536
+input_per_mtok = 1.5
+output_per_mtok = 9.0
+cache_read_per_mtok = 0.15
+cache_write_per_mtok = 0.0
+source_url = "https://ai.google.dev/gemini-api/docs/pricing"
+source_date = "2026-10-07"
+note = "Cache storage $1.00 per 1M tokens per hour extra."
+
+[[model]]
+id = "gemini-3.5-flash-lite"
+provider = "google"
+api = "google"
+key_env = "GEMINI_API_KEY"
+display = "Gemini 3.5 Flash-Lite"
+vision = true
+context_window = 1048576
+max_output = 65536
+input_per_mtok = 0.3
+output_per_mtok = 2.5
+cache_read_per_mtok = 0.03
+cache_write_per_mtok = 0.0
+source_url = "https://ai.google.dev/gemini-api/docs/pricing"
+source_date = "2026-10-07"
+note = "Cache storage $1.00 per 1M tokens per hour extra."
+
+[[model]]
+id = "gemini-3.1-flash-lite"
+provider = "google"
+api = "google"
+key_env = "GEMINI_API_KEY"
+display = "Gemini 3.1 Flash-Lite"
+vision = true
+context_window = 1048576
+max_output = 65536
+input_per_mtok = 0.25
+output_per_mtok = 1.5
+cache_read_per_mtok = 0.025
+cache_write_per_mtok = 0.0
+source_url = "https://ai.google.dev/gemini-api/docs/pricing"
+source_date = "2026-10-07"
+note = "Cache storage $1.00 per 1M tokens per hour extra."
+
+[[model]]
+id = "gemini-3.1-pro-preview"
+provider = "google"
+api = "google"
+key_env = "GEMINI_API_KEY"
+display = "Gemini 3.1 Pro (preview)"
+vision = false
+context_window = 1048576
+max_output = 65536
+input_per_mtok = 2.0
+output_per_mtok = 12.0
+cache_read_per_mtok = 0.2
+cache_write_per_mtok = 0.0
+source_url = "https://ai.google.dev/gemini-api/docs/pricing"
+source_date = "2026-10-07"
+note = "Preview. Base tier is prompts <=200k; above 200k: $4 in / $18 out / $0.40 cache. Cache storage $4.50 per 1M tokens per hour extra."
+
+
+# ---------------------------------------------------------------- deepseek
+[[model]]
+id = "deepseek-v4-pro"
+provider = "deepseek"
+api = "openai"
+base_url = "https://api.deepseek.com"
+key_env = "DEEPSEEK_API_KEY"
+display = "DeepSeek V4 Pro"
+vision = false
+context_window = 1000000
+max_output = 384000
+input_per_mtok = 1.32
+output_per_mtok = 3.96
+cache_read_per_mtok = 0.044
+cache_write_per_mtok = 0.0
+source_url = "https://api-docs.deepseek.com/quick_start/pricing"
+source_date = "2026-10-07"
+note = "Peak-hour price (01:00-04:00 and 06:00-10:00 UTC Mon-Fri); off-peak, weekends and Chinese public holidays are 50%: $0.66 in / $0.022 cache hit / $1.98 out."
+
+[[model]]
+id = "deepseek-flash"
+provider = "deepseek"
+api = "openai"
+base_url = "https://api.deepseek.com"
+key_env = "DEEPSEEK_API_KEY"
+display = "DeepSeek Flash"
+vision = true
+context_window = 1000000
+max_output = 384000
+input_per_mtok = 0.3
+output_per_mtok = 1.2
+cache_read_per_mtok = 0.006
+cache_write_per_mtok = 0.0
+source_url = "https://api-docs.deepseek.com/quick_start/pricing"
+source_date = "2026-10-07"
+note = "Peak-hour price (01:00-04:00 and 06:00-10:00 UTC Mon-Fri); off-peak, weekends and Chinese public holidays are 50%: $0.15 in / $0.003 cache hit / $0.60 out. Vision supported."
+
+
+# ---------------------------------------------------------------- mistral
+[[model]]
+id = "mistral-large-4-0"
+provider = "mistral"
+api = "openai"
+base_url = "https://api.mistral.ai/v1"
+key_env = "MISTRAL_API_KEY"
+display = "Mistral Large 4 (preview)"
+vision = true
+context_window = 1000000
+max_output = 0
+input_per_mtok = 0.68
+output_per_mtok = 2.09
+cache_read_per_mtok = 0.07
+cache_write_per_mtok = 0.0
+source_url = "https://docs.mistral.ai/inference/pricing"
+source_date = "2026-10-07"
+note = "Public preview. Pricing page id mistral-large-4-0 (renamed from mistral-large-4); the model page shows a sale input price of $0.07, the pricing page $0.68."
+
+[[model]]
+id = "mistral-large-2512"
+provider = "mistral"
+api = "openai"
+base_url = "https://api.mistral.ai/v1"
+key_env = "MISTRAL_API_KEY"
+display = "Mistral Large 3"
+vision = false
+context_window = 256000
+max_output = 0
+input_per_mtok = 0.5
+output_per_mtok = 1.5
+cache_read_per_mtok = 0.05
+cache_write_per_mtok = 0.0
+source_url = "https://docs.mistral.ai/inference/pricing"
+source_date = "2026-10-07"
+note = "Pricing page id mistral-large-3-25-12."
+
+[[model]]
+id = "mistral-medium-2604"
+provider = "mistral"
+api = "openai"
+base_url = "https://api.mistral.ai/v1"
+key_env = "MISTRAL_API_KEY"
+display = "Mistral Medium 3.5"
+vision = true
+context_window = 256000
+max_output = 0
+input_per_mtok = 1.5
+output_per_mtok = 7.5
+cache_read_per_mtok = 0.15
+cache_write_per_mtok = 0.0
+source_url = "https://docs.mistral.ai/inference/pricing"
+source_date = "2026-10-07"
+note = "Pricing page id mistral-medium-3-5-26-04, API id mistral-medium-2604 (renamed from mistral-medium-3-5); Mistral's recommended coding model (Devstral 2 deprecated in its favour)."
+
+[[model]]
+id = "mistral-small-2603"
+provider = "mistral"
+api = "openai"
+base_url = "https://api.mistral.ai/v1"
+key_env = "MISTRAL_API_KEY"
+display = "Mistral Small 4"
+vision = false
+context_window = 256000
+max_output = 0
+input_per_mtok = 0.15
+output_per_mtok = 0.6
+cache_read_per_mtok = 0.015
+cache_write_per_mtok = 0.0
+source_url = "https://docs.mistral.ai/inference/pricing"
+source_date = "2026-10-07"
+note = "Pricing page id mistral-small-4-0-26-03."
+
+[[model]]
+id = "codestral-2508"
+provider = "mistral"
+api = "openai"
+base_url = "https://api.mistral.ai/v1"
+key_env = "MISTRAL_API_KEY"
+display = "Codestral"
+vision = false
+context_window = 128000
+max_output = 0
+input_per_mtok = 0.3
+output_per_mtok = 0.9
+cache_read_per_mtok = 0.03
+cache_write_per_mtok = 0.0
+source_url = "https://docs.mistral.ai/inference/pricing"
+source_date = "2026-10-07"
+note = "Code completion and FIM model; codestral-latest alias exists."
+
+[[model]]
+id = "ministral-14b-2512"
+provider = "mistral"
+api = "openai"
+base_url = "https://api.mistral.ai/v1"
+key_env = "MISTRAL_API_KEY"
+display = "Ministral 3 14B"
+vision = false
+context_window = 256000
+max_output = 0
+input_per_mtok = 0.2
+output_per_mtok = 0.2
+cache_read_per_mtok = 0.02
+cache_write_per_mtok = 0.0
+source_url = "https://docs.mistral.ai/inference/pricing"
+source_date = "2026-10-07"
+note = "Pricing page id ministral-3-14b-25-12."
+
+
+# ---------------------------------------------------------------- xai
+[[model]]
+id = "grok-4.7"
+provider = "xai"
+api = "openai"
+base_url = "https://api.x.ai/v1"
+key_env = "XAI_API_KEY"
+display = "Grok 4.7"
+vision = true
+context_window = 500000
+max_output = 0
+input_per_mtok = 2.0
+output_per_mtok = 6.0
+cache_read_per_mtok = 0.5
+cache_write_per_mtok = 0.0
+source_url = "https://docs.x.ai/docs/models"
+source_date = "2026-10-07"
+note = "Base tier is prompts under 200k tokens; at or above 200k: $4 in / $1 cached / $12 out."
+
+[[model]]
+id = "grok-4.6"
+provider = "xai"
+api = "openai"
+base_url = "https://api.x.ai/v1"
+key_env = "XAI_API_KEY"
+display = "Grok 4.6"
+vision = false
+context_window = 500000
+max_output = 0
+input_per_mtok = 2.0
+output_per_mtok = 6.0
+cache_read_per_mtok = 0.5
+cache_write_per_mtok = 0.0
+source_url = "https://docs.x.ai/docs/models"
+source_date = "2026-10-07"
+note = "Base tier is prompts under 200k tokens; at or above 200k: $4 in / $1 cached / $12 out."
+
+[[model]]
+id = "grok-4.5"
+provider = "xai"
+api = "openai"
+base_url = "https://api.x.ai/v1"
+key_env = "XAI_API_KEY"
+display = "Grok 4.5"
+vision = false
+context_window = 500000
+max_output = 0
+input_per_mtok = 2.0
+output_per_mtok = 6.0
+cache_read_per_mtok = 0.3
+cache_write_per_mtok = 0.0
+source_url = "https://docs.x.ai/docs/models"
+source_date = "2026-10-07"
+note = "Base tier is prompts under 200k tokens; at or above 200k: $4 in / $0.60 cached / $12 out."
+
+[[model]]
+id = "grok-4.3"
+provider = "xai"
+api = "openai"
+base_url = "https://api.x.ai/v1"
+key_env = "XAI_API_KEY"
+display = "Grok 4.3"
+vision = false
+context_window = 1000000
+max_output = 0
+input_per_mtok = 1.25
+output_per_mtok = 2.5
+cache_read_per_mtok = 0.2
+cache_write_per_mtok = 0.0
+source_url = "https://docs.x.ai/docs/models"
+source_date = "2026-10-07"
+note = "Base tier is prompts under 200k tokens; at or above 200k: $2.50 in / $0.40 cached / $5 out."
+
+[[model]]
+id = "grok-4.20-0309-reasoning"
+provider = "xai"
+api = "openai"
+base_url = "https://api.x.ai/v1"
+key_env = "XAI_API_KEY"
+display = "Grok 4.20 Reasoning"
+vision = true
+context_window = 1000000
+max_output = 0
+input_per_mtok = 1.25
+output_per_mtok = 2.5
+cache_read_per_mtok = 0.2
+cache_write_per_mtok = 0.0
+source_url = "https://docs.x.ai/docs/models"
+source_date = "2026-10-07"
+note = "Base tier is prompts under 200k tokens; at or above 200k: $2.50 in / $0.40 cached / $5 out."
+
+[[model]]
+id = "grok-4.20-0309-non-reasoning"
+provider = "xai"
+api = "openai"
+base_url = "https://api.x.ai/v1"
+key_env = "XAI_API_KEY"
+display = "Grok 4.20 Non-Reasoning"
+vision = true
+context_window = 1000000
+max_output = 0
+input_per_mtok = 1.25
+output_per_mtok = 2.5
+cache_read_per_mtok = 0.2
+cache_write_per_mtok = 0.0
+source_url = "https://docs.x.ai/docs/models"
+source_date = "2026-10-07"
+note = "Base tier is prompts under 200k tokens; at or above 200k: $2.50 in / $0.40 cached / $5 out."
+
+[[model]]
+id = "grok-build-0.1"
+provider = "xai"
+api = "openai"
+base_url = "https://api.x.ai/v1"
+key_env = "XAI_API_KEY"
+display = "Grok Build 0.1"
+vision = true
+context_window = 256000
+max_output = 0
+input_per_mtok = 1.0
+output_per_mtok = 2.0
+cache_read_per_mtok = 0.2
+cache_write_per_mtok = 0.0
+source_url = "https://docs.x.ai/docs/models"
+source_date = "2026-10-07"
+note = "Base tier is prompts under 200k tokens; at or above 200k: $2 in / $0.40 cached / $4 out."
+
+
+# ---------------------------------------------------------------- groq
+[[model]]
+id = "openai/gpt-oss-120b"
+provider = "groq"
+api = "openai"
+base_url = "https://api.groq.com/openai/v1"
+key_env = "GROQ_API_KEY"
+display = "gpt-oss-120b (Groq)"
+vision = false
+context_window = 131072
+max_output = 65536
+input_per_mtok = 0.15
+output_per_mtok = 0.6
+cache_read_per_mtok = 0.0
+cache_write_per_mtok = 0.0
+source_url = "https://console.groq.com/docs/models"
+source_date = "2026-10-07"
+note = "Production."
+
+[[model]]
+id = "openai/gpt-oss-20b"
+provider = "groq"
+api = "openai"
+base_url = "https://api.groq.com/openai/v1"
+key_env = "GROQ_API_KEY"
+display = "gpt-oss-20b (Groq)"
+vision = false
+context_window = 131072
+max_output = 65536
+input_per_mtok = 0.075
+output_per_mtok = 0.3
+cache_read_per_mtok = 0.0
+cache_write_per_mtok = 0.0
+source_url = "https://console.groq.com/docs/models"
+source_date = "2026-10-07"
+note = "Production."
+
+[[model]]
+id = "qwen/qwen3.8-27b"
+provider = "groq"
+api = "openai"
+base_url = "https://api.groq.com/openai/v1"
+key_env = "GROQ_API_KEY"
+display = "Qwen3.8 27B (Groq, preview)"
+vision = true
+context_window = 131072
+max_output = 16384
+input_per_mtok = 0.8
+output_per_mtok = 4.0
+cache_read_per_mtok = 0.0
+cache_write_per_mtok = 0.0
+source_url = "https://console.groq.com/docs/models"
+source_date = "2026-10-07"
+note = "Preview model; 16k max output."
+
+
+# ---------------------------------------------------------------- together
+[[model]]
+id = "deepseek-ai/DeepSeek-V4-Pro-0813"
+provider = "together"
+api = "openai"
+base_url = "https://api.together.ai/v1"
+key_env = "TOGETHER_API_KEY"
+display = "DeepSeek V4 Pro (Together)"
+vision = false
+context_window = 1048576
+max_output = 0
+input_per_mtok = 1.32
+output_per_mtok = 3.96
+cache_read_per_mtok = 0.13
+cache_write_per_mtok = 0.0
+source_url = "https://www.together.ai/pricing"
+source_date = "2026-10-07"
+note = "Price from together.ai/pricing; id and context from docs.together.ai/docs/serverless-models."
+
+[[model]]
+id = "deepseek-ai/DeepSeek-V4.1-Flash"
+provider = "together"
+api = "openai"
+base_url = "https://api.together.ai/v1"
+key_env = "TOGETHER_API_KEY"
+display = "DeepSeek V4.1 Flash (Together)"
+vision = false
+context_window = 1000000
+max_output = 0
+input_per_mtok = 0.3
+output_per_mtok = 1.2
+cache_read_per_mtok = 0.006
+cache_write_per_mtok = 0.0
+source_url = "https://www.together.ai/pricing"
+source_date = "2026-10-07"
+note = "Price from together.ai/pricing; id and context from docs.together.ai/docs/serverless-models."
+
+[[model]]
+id = "Qwen/Qwen3.6-Plus"
+provider = "together"
+api = "openai"
+base_url = "https://api.together.ai/v1"
+key_env = "TOGETHER_API_KEY"
+display = "Qwen3.6-Plus (Together)"
+vision = false
+context_window = 1000000
+max_output = 0
+input_per_mtok = 0.5
+output_per_mtok = 3.0
+cache_read_per_mtok = 0.0
+cache_write_per_mtok = 0.0
+source_url = "https://www.together.ai/pricing"
+source_date = "2026-10-07"
+note = "Price from together.ai/pricing; id and context from docs.together.ai/docs/serverless-models. Docs list function calling as unavailable for this model."
+
+[[model]]
+id = "moonshotai/Kimi-K3"
+provider = "together"
+api = "openai"
+base_url = "https://api.together.ai/v1"
+key_env = "TOGETHER_API_KEY"
+display = "Kimi K3 (Together)"
+vision = true
+context_window = 1048576
+max_output = 0
+input_per_mtok = 2.7
+output_per_mtok = 13.5
+cache_read_per_mtok = 0.27
+cache_write_per_mtok = 0.0
+source_url = "https://www.together.ai/pricing"
+source_date = "2026-10-07"
+note = "Price from together.ai/pricing; id and context from docs.together.ai/docs/serverless-models."
+
+[[model]]
+id = "zai-org/GLM-5.3"
+provider = "together"
+api = "openai"
+base_url = "https://api.together.ai/v1"
+key_env = "TOGETHER_API_KEY"
+display = "GLM-5.3 (Together)"
+vision = false
+context_window = 1048575
+max_output = 0
+input_per_mtok = 1.4
+output_per_mtok = 4.4
+cache_read_per_mtok = 0.26
+cache_write_per_mtok = 0.0
+source_url = "https://www.together.ai/pricing"
+source_date = "2026-10-07"
+note = "Price from together.ai/pricing; id and context from docs.together.ai/docs/serverless-models."
+
+[[model]]
+id = "zai-org/GLM-5.3-Flash"
+provider = "together"
+api = "openai"
+base_url = "https://api.together.ai/v1"
+key_env = "TOGETHER_API_KEY"
+display = "GLM-5.3-Flash (Together)"
+vision = true
+context_window = 1048575
+max_output = 0
+input_per_mtok = 0.15
+output_per_mtok = 0.5
+cache_read_per_mtok = 0.03
+cache_write_per_mtok = 0.0
+source_url = "https://www.together.ai/pricing"
+source_date = "2026-10-07"
+note = "Price from together.ai/pricing; id and context from docs.together.ai/docs/serverless-models."
+
+[[model]]
+id = "MiniMaxAI/MiniMax-M3"
+provider = "together"
+api = "openai"
+base_url = "https://api.together.ai/v1"
+key_env = "TOGETHER_API_KEY"
+display = "MiniMax M3 (Together)"
+vision = false
+context_window = 524288
+max_output = 0
+input_per_mtok = 0.3
+output_per_mtok = 1.2
+cache_read_per_mtok = 0.06
+cache_write_per_mtok = 0.0
+source_url = "https://www.together.ai/pricing"
+source_date = "2026-10-07"
+note = "Price from together.ai/pricing; id and context from docs.together.ai/docs/serverless-models."
+
+[[model]]
+id = "meta-llama/Llama-3.3-70B-Instruct-Turbo"
+provider = "together"
+api = "openai"
+base_url = "https://api.together.ai/v1"
+key_env = "TOGETHER_API_KEY"
+display = "Llama 3.3 70B (Together)"
+vision = false
+context_window = 131072
+max_output = 0
+input_per_mtok = 1.04
+output_per_mtok = 1.04
+cache_read_per_mtok = 0.0
+cache_write_per_mtok = 0.0
+source_url = "https://www.together.ai/pricing"
+source_date = "2026-10-07"
+note = "Price from together.ai/pricing; id and context from docs.together.ai/docs/serverless-models."
+
+
+# ---------------------------------------------------------------- fireworks
+[[model]]
+id = "accounts/fireworks/models/kimi-k3"
+provider = "fireworks"
+api = "openai"
+base_url = "https://api.fireworks.ai/inference/v1"
+key_env = "FIREWORKS_API_KEY"
+display = "Kimi K3 (Fireworks)"
+vision = true
+context_window = 1048576
+max_output = 0
+input_per_mtok = 3.0
+output_per_mtok = 15.0
+cache_read_per_mtok = 0.3
+cache_write_per_mtok = 0.0
+source_url = "https://docs.fireworks.ai/serverless/pricing"
+source_date = "2026-10-07"
+note = "Standard serving path; id and context from the fireworks.ai model page. US-routed variant costs $4.50 / $0.45 / $22.50."
+
+[[model]]
+id = "accounts/fireworks/models/glm-5p3"
+provider = "fireworks"
+api = "openai"
+base_url = "https://api.fireworks.ai/inference/v1"
+key_env = "FIREWORKS_API_KEY"
+display = "GLM-5.3 (Fireworks)"
+vision = false
+context_window = 1040000
+max_output = 0
+input_per_mtok = 1.4
+output_per_mtok = 4.4
+cache_read_per_mtok = 0.26
+cache_write_per_mtok = 0.0
+source_url = "https://docs.fireworks.ai/serverless/pricing"
+source_date = "2026-10-07"
+note = "Standard serving path; id and context from the fireworks.ai model page. US variant $2.10 / $0.39 / $6.60."
+
+[[model]]
+id = "accounts/fireworks/models/glm-5p3-flash"
+provider = "fireworks"
+api = "openai"
+base_url = "https://api.fireworks.ai/inference/v1"
+key_env = "FIREWORKS_API_KEY"
+display = "GLM-5.3 Flash (Fireworks)"
+vision = true
+context_window = 1040000
+max_output = 0
+input_per_mtok = 0.15
+output_per_mtok = 0.5
+cache_read_per_mtok = 0.03
+cache_write_per_mtok = 0.0
+source_url = "https://docs.fireworks.ai/serverless/pricing"
+source_date = "2026-10-07"
+note = "Standard serving path; id and context from the fireworks.ai model page. US variant $0.225 / $0.045 / $0.75."
+
+[[model]]
+id = "accounts/fireworks/models/minimax-m3"
+provider = "fireworks"
+api = "openai"
+base_url = "https://api.fireworks.ai/inference/v1"
+key_env = "FIREWORKS_API_KEY"
+display = "MiniMax M3 (Fireworks)"
+vision = false
+context_window = 512000
+max_output = 0
+input_per_mtok = 0.3
+output_per_mtok = 1.2
+cache_read_per_mtok = 0.06
+cache_write_per_mtok = 0.0
+source_url = "https://docs.fireworks.ai/serverless/pricing"
+source_date = "2026-10-07"
+note = "Standard serving path; id and context from the fireworks.ai model page. Fireworks serves a 512K window."
+
+[[model]]
+id = "accounts/fireworks/models/gpt-oss-120b"
+provider = "fireworks"
+api = "openai"
+base_url = "https://api.fireworks.ai/inference/v1"
+key_env = "FIREWORKS_API_KEY"
+display = "gpt-oss-120b (Fireworks)"
+vision = false
+context_window = 128000
+max_output = 0
+input_per_mtok = 0.15
+output_per_mtok = 0.6
+cache_read_per_mtok = 0.015
+cache_write_per_mtok = 0.0
+source_url = "https://docs.fireworks.ai/serverless/pricing"
+source_date = "2026-10-07"
+note = "Standard serving path; id and context from the fireworks.ai model page."
+
+
+# ---------------------------------------------------------------- cerebras
+[[model]]
+id = "gpt-oss-120b"
+provider = "cerebras"
+api = "openai"
+base_url = "https://api.cerebras.ai/v1"
+key_env = "CEREBRAS_API_KEY"
+stream_usage = false
+display = "gpt-oss-120b (Cerebras)"
+vision = false
+context_window = 131000
+max_output = 40000
+input_per_mtok = 0.35
+output_per_mtok = 0.75
+cache_read_per_mtok = 0.0
+cache_write_per_mtok = 0.0
+source_url = "https://inference-docs.cerebras.ai/models/openai-oss"
+source_date = "2026-10-07"
+note = "Paid-tier limits (page states 131k context, 40k output); free tier is 65k/32k."
+
+[[model]]
+id = "qwen-3.8-27b"
+provider = "cerebras"
+api = "openai"
+base_url = "https://api.cerebras.ai/v1"
+key_env = "CEREBRAS_API_KEY"
+stream_usage = false
+display = "Qwen 3.8 27B (Cerebras)"
+vision = true
+context_window = 128000
+max_output = 40000
+input_per_mtok = 0.99
+output_per_mtok = 1.49
+cache_read_per_mtok = 0.0
+cache_write_per_mtok = 0.0
+source_url = "https://inference-docs.cerebras.ai/models/qwen-3.8-27b"
+source_date = "2026-10-07"
+note = "Paid-tier limits."
+
+
+# ---------------------------------------------------------------- moonshot
+[[model]]
+id = "kimi-k3"
+provider = "moonshot"
+api = "openai"
+base_url = "https://api.moonshot.ai/v1"
+key_env = "MOONSHOT_API_KEY"
+max_completion_tokens = true
+display = "Kimi K3"
+effort = "kimi-k3"
+vision = true
+context_window = 1048576
+max_output = 0
+input_per_mtok = 3.0
+output_per_mtok = 15.0
+cache_read_per_mtok = 0.3
+cache_write_per_mtok = 0.0
+source_url = "https://platform.kimi.ai/docs/pricing/chat"
+source_date = "2026-10-07"
+note = "Moonshot docs moved from platform.moonshot.ai to platform.kimi.ai; API base still api.moonshot.ai."
+
+[[model]]
+id = "kimi-k2.7-code"
+provider = "moonshot"
+api = "openai"
+base_url = "https://api.moonshot.ai/v1"
+key_env = "MOONSHOT_API_KEY"
+max_completion_tokens = true
+display = "Kimi K2.7 Code"
+vision = false
+context_window = 262144
+max_output = 0
+input_per_mtok = 0.95
+output_per_mtok = 4.0
+cache_read_per_mtok = 0.19
+cache_write_per_mtok = 0.0
+source_url = "https://platform.kimi.ai/docs/pricing/chat"
+source_date = "2026-10-07"
+note = ""
+
+[[model]]
+id = "kimi-k2.7-code-highspeed"
+provider = "moonshot"
+api = "openai"
+base_url = "https://api.moonshot.ai/v1"
+key_env = "MOONSHOT_API_KEY"
+max_completion_tokens = true
+display = "Kimi K2.7 Code Highspeed"
+vision = false
+context_window = 262144
+max_output = 0
+input_per_mtok = 1.9
+output_per_mtok = 8.0
+cache_read_per_mtok = 0.38
+cache_write_per_mtok = 0.0
+source_url = "https://platform.kimi.ai/docs/pricing/chat"
+source_date = "2026-10-07"
+note = ""
+
+[[model]]
+id = "kimi-k2.6"
+provider = "moonshot"
+api = "openai"
+base_url = "https://api.moonshot.ai/v1"
+key_env = "MOONSHOT_API_KEY"
+max_completion_tokens = true
+display = "Kimi K2.6"
+vision = true
+context_window = 262144
+max_output = 0
+input_per_mtok = 0.95
+output_per_mtok = 4.0
+cache_read_per_mtok = 0.16
+cache_write_per_mtok = 0.0
+source_url = "https://platform.kimi.ai/docs/pricing/chat"
+source_date = "2026-10-07"
+note = ""
+
+
+# ---------------------------------------------------------------- zhipu
+[[model]]
+id = "glm-5.3"
+provider = "zhipu"
+api = "openai"
+base_url = "https://api.z.ai/api/paas/v4"
+key_env = "ZAI_API_KEY"
+display = "GLM-5.3"
+vision = false
+context_window = 1000000
+max_output = 128000
+input_per_mtok = 1.4
+output_per_mtok = 4.4
+cache_read_per_mtok = 0.26
+cache_write_per_mtok = 0.0
+source_url = "https://docs.z.ai/guides/overview/pricing"
+source_date = "2026-10-07"
+note = "Cached-input storage is free. Context and output from docs.z.ai model page. Coding Plan subscribers use base https://api.z.ai/api/coding/paas/v4 instead."
+
+[[model]]
+id = "glm-5.3-flash"
+provider = "zhipu"
+api = "openai"
+base_url = "https://api.z.ai/api/paas/v4"
+key_env = "ZAI_API_KEY"
+display = "GLM-5.3-Flash"
+vision = true
+context_window = 1000000
+max_output = 128000
+input_per_mtok = 0.15
+output_per_mtok = 0.5
+cache_read_per_mtok = 0.03
+cache_write_per_mtok = 0.0
+source_url = "https://docs.z.ai/guides/overview/pricing"
+source_date = "2026-10-07"
+note = "Cached-input storage is free. Context and output from docs.z.ai model page."
+
+[[model]]
+id = "glm-5.3-flashx"
+provider = "zhipu"
+api = "openai"
+base_url = "https://api.z.ai/api/paas/v4"
+key_env = "ZAI_API_KEY"
+display = "GLM-5.3-FlashX"
+vision = false
+context_window = 1000000
+max_output = 128000
+input_per_mtok = 0.37
+output_per_mtok = 1.25
+cache_read_per_mtok = 0.075
+cache_write_per_mtok = 0.0
+source_url = "https://docs.z.ai/guides/overview/pricing"
+source_date = "2026-10-07"
+note = "Cached-input storage is free. Context and output from docs.z.ai model page. High-speed variant."
+
+[[model]]
+id = "glm-5.2"
+provider = "zhipu"
+api = "openai"
+base_url = "https://api.z.ai/api/paas/v4"
+key_env = "ZAI_API_KEY"
+display = "GLM-5.2"
+vision = false
+context_window = 1000000
+max_output = 128000
+input_per_mtok = 1.4
+output_per_mtok = 4.4
+cache_read_per_mtok = 0.26
+cache_write_per_mtok = 0.0
+source_url = "https://docs.z.ai/guides/overview/pricing"
+source_date = "2026-10-07"
+note = "Cached-input storage is free. Context and output from docs.z.ai model page."
+
+[[model]]
+id = "glm-5.1"
+provider = "zhipu"
+api = "openai"
+base_url = "https://api.z.ai/api/paas/v4"
+key_env = "ZAI_API_KEY"
+display = "GLM-5.1"
+vision = false
+context_window = 200000
+max_output = 128000
+input_per_mtok = 1.4
+output_per_mtok = 4.4
+cache_read_per_mtok = 0.26
+cache_write_per_mtok = 0.0
+source_url = "https://docs.z.ai/guides/overview/pricing"
+source_date = "2026-10-07"
+note = "Cached-input storage is free. Context and output from docs.z.ai model page."
+
+[[model]]
+id = "glm-5"
+provider = "zhipu"
+api = "openai"
+base_url = "https://api.z.ai/api/paas/v4"
+key_env = "ZAI_API_KEY"
+display = "GLM-5"
+vision = false
+context_window = 200000
+max_output = 128000
+input_per_mtok = 1.0
+output_per_mtok = 3.2
+cache_read_per_mtok = 0.2
+cache_write_per_mtok = 0.0
+source_url = "https://docs.z.ai/guides/overview/pricing"
+source_date = "2026-10-07"
+note = "Cached-input storage is free. Context and output from docs.z.ai model page."
+
+[[model]]
+id = "glm-4.7"
+provider = "zhipu"
+api = "openai"
+base_url = "https://api.z.ai/api/paas/v4"
+key_env = "ZAI_API_KEY"
+display = "GLM-4.7"
+vision = false
+context_window = 200000
+max_output = 128000
+input_per_mtok = 0.6
+output_per_mtok = 2.2
+cache_read_per_mtok = 0.11
+cache_write_per_mtok = 0.0
+source_url = "https://docs.z.ai/guides/overview/pricing"
+source_date = "2026-10-07"
+note = "Cached-input storage is free. Context and output from docs.z.ai model page."
+
+[[model]]
+id = "glm-4.7-flashx"
+provider = "zhipu"
+api = "openai"
+base_url = "https://api.z.ai/api/paas/v4"
+key_env = "ZAI_API_KEY"
+display = "GLM-4.7-FlashX"
+vision = false
+context_window = 200000
+max_output = 128000
+input_per_mtok = 0.07
+output_per_mtok = 0.4
+cache_read_per_mtok = 0.01
+cache_write_per_mtok = 0.0
+source_url = "https://docs.z.ai/guides/overview/pricing"
+source_date = "2026-10-07"
+note = "Cached-input storage is free. Context and output from docs.z.ai model page."
+
+
+# ---------------------------------------------------------------- qwen
+[[model]]
+id = "qwen3.8-max"
+provider = "qwen"
+api = "openai"
+base_url = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+key_env = "DASHSCOPE_API_KEY"
+display = "Qwen3.8-Max"
+vision = true
+context_window = 1000000
+max_output = 131072
+input_per_mtok = 2.0
+output_per_mtok = 6.0
+cache_read_per_mtok = 0.0
+cache_write_per_mtok = 0.0
+source_url = "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
+source_date = "2026-10-07"
+note = "International (Singapore) prices; context from the Model Studio text-generation model page. Flat price up to 1M tokens; max output from the qwen3.8-max model info page."
+
+[[model]]
+id = "qwen3.7-max"
+provider = "qwen"
+api = "openai"
+base_url = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+key_env = "DASHSCOPE_API_KEY"
+display = "Qwen3.7-Max"
+vision = false
+context_window = 1000000
+max_output = 0
+input_per_mtok = 2.5
+output_per_mtok = 7.5
+cache_read_per_mtok = 0.0
+cache_write_per_mtok = 0.0
+source_url = "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
+source_date = "2026-10-07"
+note = "International (Singapore) prices; context from the Model Studio text-generation model page. Flat price up to 1M tokens."
+
+[[model]]
+id = "qwen3-max"
+provider = "qwen"
+api = "openai"
+base_url = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+key_env = "DASHSCOPE_API_KEY"
+display = "Qwen3-Max"
+vision = false
+context_window = 256000
+max_output = 0
+input_per_mtok = 1.2
+output_per_mtok = 6.0
+cache_read_per_mtok = 0.0
+cache_write_per_mtok = 0.0
+source_url = "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
+source_date = "2026-10-07"
+note = "International (Singapore) prices; context from the Model Studio text-generation model page. Base tier <=32K input; 32K-128K $2.4/$12; 128K-256K $3/$15."
+
+[[model]]
+id = "qwen3.7-plus"
+provider = "qwen"
+api = "openai"
+base_url = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+key_env = "DASHSCOPE_API_KEY"
+display = "Qwen3.7-Plus"
+vision = false
+context_window = 1000000
+max_output = 0
+input_per_mtok = 0.4
+output_per_mtok = 1.6
+cache_read_per_mtok = 0.0
+cache_write_per_mtok = 0.0
+source_url = "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
+source_date = "2026-10-07"
+note = "International (Singapore) prices; context from the Model Studio text-generation model page. Base tier <=256K input; 256K-1M $1.2/$4.8."
+
+[[model]]
+id = "qwen-plus"
+provider = "qwen"
+api = "openai"
+base_url = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+key_env = "DASHSCOPE_API_KEY"
+display = "Qwen-Plus"
+vision = false
+context_window = 1000000
+max_output = 0
+input_per_mtok = 0.4
+output_per_mtok = 1.2
+cache_read_per_mtok = 0.0
+cache_write_per_mtok = 0.0
+source_url = "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
+source_date = "2026-10-07"
+note = "International (Singapore) prices; context from the Model Studio text-generation model page. Base tier <=256K input; 256K-1M $1.2/$3.6."
+
+[[model]]
+id = "qwen3.8-flash"
+provider = "qwen"
+api = "openai"
+base_url = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+key_env = "DASHSCOPE_API_KEY"
+display = "Qwen3.8-Flash"
+vision = true
+context_window = 1000000
+max_output = 0
+input_per_mtok = 0.15
+output_per_mtok = 0.47
+cache_read_per_mtok = 0.0
+cache_write_per_mtok = 0.0
+source_url = "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
+source_date = "2026-10-07"
+note = "International (Singapore) prices; context from the Model Studio text-generation model page. Flat price up to 1M tokens."
+
+[[model]]
+id = "qwen3.7-flash"
+provider = "qwen"
+api = "openai"
+base_url = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+key_env = "DASHSCOPE_API_KEY"
+display = "Qwen3.7-Flash"
+vision = true
+context_window = 1000000
+max_output = 0
+input_per_mtok = 0.03
+output_per_mtok = 0.13
+cache_read_per_mtok = 0.0
+cache_write_per_mtok = 0.0
+source_url = "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
+source_date = "2026-10-07"
+note = "International (Singapore) prices; context from the Model Studio text-generation model page. Base tier <=32K input; 32K-256K $0.10/$0.40; 256K-1M $0.20/$0.80."
+
+[[model]]
+id = "qwen-flash"
+provider = "qwen"
+api = "openai"
+base_url = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+key_env = "DASHSCOPE_API_KEY"
+display = "Qwen-Flash"
+vision = true
+context_window = 1000000
+max_output = 0
+input_per_mtok = 0.05
+output_per_mtok = 0.4
+cache_read_per_mtok = 0.0
+cache_write_per_mtok = 0.0
+source_url = "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
+source_date = "2026-10-07"
+note = "International (Singapore) prices; context from the Model Studio text-generation model page. Base tier <=256K input; 256K-1M $0.25/$2."
+
+[[model]]
+id = "qwen3-coder-plus"
+provider = "qwen"
+api = "openai"
+base_url = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+key_env = "DASHSCOPE_API_KEY"
+display = "Qwen3-Coder-Plus"
+vision = false
+context_window = 1000000
+max_output = 0
+input_per_mtok = 1.0
+output_per_mtok = 5.0
+cache_read_per_mtok = 0.0
+cache_write_per_mtok = 0.0
+source_url = "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
+source_date = "2026-10-07"
+note = "International (Singapore) prices; context from the Model Studio text-generation model page. Base tier <=32K input; 32K-128K $1.8/$9; 128K-256K $3/$15; 256K-1M $6/$60."
+
+[[model]]
+id = "qwen3-coder-flash"
+provider = "qwen"
+api = "openai"
+base_url = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+key_env = "DASHSCOPE_API_KEY"
+display = "Qwen3-Coder-Flash"
+vision = false
+context_window = 1000000
+max_output = 0
+input_per_mtok = 0.3
+output_per_mtok = 1.5
+cache_read_per_mtok = 0.0
+cache_write_per_mtok = 0.0
+source_url = "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
+source_date = "2026-10-07"
+note = "International (Singapore) prices; context from the Model Studio text-generation model page. Base tier <=32K input; 32K-128K $0.5/$2.5; 128K-256K $0.8/$4; 256K-1M $1.6/$9.6."
+
+
+# ---------------------------------------------------------------- minimax
+[[model]]
+id = "MiniMax-M3"
+provider = "minimax"
+api = "openai"
+base_url = "https://api.minimax.io/v1"
+key_env = "MINIMAX_API_KEY"
+display = "MiniMax M3"
+effort = "minimax-toggle"
+vision = false
+context_window = 1000000
+max_output = 0
+input_per_mtok = 0.3
+output_per_mtok = 1.2
+cache_read_per_mtok = 0.06
+cache_write_per_mtok = 0.0
+source_url = "https://platform.minimax.io/docs/guides/pricing-paygo"
+source_date = "2026-10-07"
+note = "Standard tier, discounted price the page marks 'permanent 50% off'. Base tier <=512k input; above: $0.60 / $2.40 / $0.12 cache. Priority tier 1.5x. Anthropic-compatible base https://api.minimax.io/anthropic also offered."
+
+[[model]]
+id = "MiniMax-M2.7"
+provider = "minimax"
+api = "openai"
+base_url = "https://api.minimax.io/v1"
+key_env = "MINIMAX_API_KEY"
+display = "MiniMax M2.7"
+vision = false
+context_window = 204800
+max_output = 0
+input_per_mtok = 0.3
+output_per_mtok = 1.2
+cache_read_per_mtok = 0.06
+cache_write_per_mtok = 0.375
+source_url = "https://platform.minimax.io/docs/guides/pricing-paygo"
+source_date = "2026-10-07"
+note = ""
+
+[[model]]
+id = "MiniMax-M2.7-highspeed"
+provider = "minimax"
+api = "openai"
+base_url = "https://api.minimax.io/v1"
+key_env = "MINIMAX_API_KEY"
+display = "MiniMax M2.7 Highspeed"
+vision = false
+context_window = 204800
+max_output = 0
+input_per_mtok = 0.6
+output_per_mtok = 2.4
+cache_read_per_mtok = 0.06
+cache_write_per_mtok = 0.375
+source_url = "https://platform.minimax.io/docs/guides/pricing-paygo"
+source_date = "2026-10-07"
+note = ""
+
+[[model]]
+id = "MiniMax-M2.5"
+provider = "minimax"
+api = "openai"
+base_url = "https://api.minimax.io/v1"
+key_env = "MINIMAX_API_KEY"
+display = "MiniMax M2.5"
+vision = false
+context_window = 204800
+max_output = 0
+input_per_mtok = 0.3
+output_per_mtok = 1.2
+cache_read_per_mtok = 0.03
+cache_write_per_mtok = 0.375
+source_url = "https://platform.minimax.io/docs/guides/pricing-paygo"
+source_date = "2026-10-07"
+note = "Listed under Legacy Models."
+
+# ---------------------------------------------------------------- decision models
+
+[[decision]]
+id = "jev-latest"
+provider = "typesafe"
+api = "systemone"
+base_url = "https://api.typesafe.ai"
+key_env = "TYPESAFE_API_KEY"
+context_window = 64000
+input_per_mtok = 0.042
+output_per_mtok = 0
+source_url = "https://docs.typesafe.ai/models"
+source_date = "2026-10-15"
+note = "Alias of jev-1.13.0. 32k tokens per question by default. Output tokens are free."
+
+[[decision]]
+id = "jev-preview"
+provider = "typesafe"
+api = "systemone"
+base_url = "https://api.typesafe.ai"
+key_env = "TYPESAFE_API_KEY"
+context_window = 64000
+input_per_mtok = 0.042
+output_per_mtok = 0
+source_url = "https://docs.typesafe.ai/models"
+source_date = "2026-10-15"
+note = "Alias of jev-1.14.0. 32k tokens per question by default. Output tokens are free."
+
+[[decision]]
+id = "gpt-6-luna"
+provider = "openai"
+api = "decisions"
+key_env = "OPENAI_API_KEY"
+context_window = 0
+input_per_mtok = 0.10
+output_per_mtok = 0
+source_url = "https://developers.openai.com/api/docs/guides/decisions"
+source_date = "2026-10-15"
+note = "public beta. Input tokens only are billed."

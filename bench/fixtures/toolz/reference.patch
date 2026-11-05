@@ -1,0 +1,20 @@
+diff --git a/toolz/itertoolz.py b/toolz/itertoolz.py
+index 354ecf2..05c36cc 100644
+--- a/toolz/itertoolz.py
++++ b/toolz/itertoolz.py
+@@ -522,9 +522,14 @@ def interpose(el, seq):
+ 
+     >>> list(interpose("a", [1, 2, 3]))
+     [1, 'a', 2, 'a', 3]
++    >>> list(interpose("a", []))
++    []
+     """
+     inposed = concat(zip(itertools.repeat(el), seq))
+-    next(inposed)
++    try:
++        next(inposed)
++    except StopIteration:
++        return iter([])
+     return inposed
+ 
+ 

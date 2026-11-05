@@ -1,0 +1,39 @@
+    •╲     ╱•
+     ▄█████▄     █▀▀ █▀█ █ █ █▀▄ █ █ █▄ █
+    █ ◉ _ ◉ █    █▄█ █▄█ ▀▄▀ █▀▄ █▄█ █ ▀█
+     ▀█████▀     0.1.0 · harness by SecureVector
+
+                 detection off · install the SecureVector app
+                                                                                Governance              auto-approve
+    auto-approve on · rm -rf, deletes outside the workspace, sudo, publish      listening
+    and force push still ask · /manual answers every ask yourself
+    GovRun · a governed coding harness                                          ▸ Tool Calls (0)
+                                                                                ▸ Timeline (no turns yet)
+    Governed                 floor       destructive commands refused      ★    ▸ Context & Cost (claude-sonnet-5)
+                             /mode       observe (record) or enforce            ▸ Egress (in the audit)
+                                         (block)                                ▸ Approval Inbox (0)
+                             /launcher   on: sessions side by side
+                                         off: plain harness · status
+    Decides                  /decide     scores every ask · /decide model  ★
+    Undo and receipt         /undo       bring a file back
+                             /receipt    what changed, cost, learned       ★
+    Context and spend        /cost       what this session saved and why   ★
+                             /compact    fold older turns, keep working
+                             /budget     spend caps per session and month
+    Works while you are away /queue      line up tasks, run unattended
+                             limit wait  resumes when the limit resets     ★
+                             /remote     approve from your phone over ntfy ★
+                               setup: /remote setup, paste 3 lines in
+                               config,
+                               subscribe the ntfy app to the topic it prints
+    Learns                   /memory     facts kept per repository
+
+    ★ built into GovRun; not in the open-source harnesses we checked,
+    October 2026
+    /help all · every command by group
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ type a task                                                                                                      │
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+   ◉_◉  …<tmpdir>/repo · <branch> · claude-sonnet-5 · watch only
+  0 recorded · auto-approve · context – · $0.00                                      Enter send   Tab drawer   g close

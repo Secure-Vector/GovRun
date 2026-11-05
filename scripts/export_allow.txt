@@ -1,0 +1,102 @@
+# path:rule:substring  # why. A hit is allowed when path and rule match and the line contains the substring.
+crates/govrun-agent/src/facts.rs:secret:ghp_FAKEfakeFAKEfakeFAKE # fake secret-shaped test fixture
+crates/govrun-agent/src/facts.rs:secret:sk-ant-api03-FAKEfakeFAK # fake secret-shaped test fixture
+crates/govrun-agent/src/turn.rs:secret:sk-ant-api03-AAAA # fake secret-shaped test fixture
+crates/govrun-agent/src/user_run.rs:secret:sk-ant-api03-AAAAAAAAAAA # fake secret-shaped test fixture
+crates/govrun-agent/src/user_run.rs:secret:sk-ant-api03-AAAA # fake secret-shaped test fixture
+crates/govrun-agent/tests/context_guard.rs:secret:sk-ant-test-0000 # fake secret-shaped test fixture
+crates/govrun-agent/tests/harness.rs:secret:sk-ant-api03-abcdefghijk # fake secret-shaped test fixture
+crates/govrun-agent/tests/redact_view.rs:secret:sk-ant-api03-QQQQQQQQQQQ # fake secret-shaped test fixture
+crates/govrun-agent/tests/redact_view.rs:secret:AKIAQQQQQQQQQQQQQQQQ # fake secret-shaped test fixture
+crates/govrun-agent/tests/web.rs:secret:ghp_abcdefghijklmnopqrst # fake secret-shaped test fixture
+crates/govrun-agent/tests/web.rs:secret:sk-ant-api03-abcdefghijk # fake secret-shaped test fixture
+crates/govrun-core/src/config.rs:private-ref:/Users/someone # placeholder home path in a test
+crates/govrun-core/src/config.rs:private-ref:/Users/someone\ # placeholder home path in a test
+crates/govrun-core/src/config.rs:local-path:/Users/someone # placeholder home path in a test
+crates/govrun-core/src/event.rs:local-path:/home/me # placeholder home path in a test
+crates/govrun-core/src/exit.rs:local-path:/home/me # placeholder home path in a test
+crates/govrun-core/src/weburl.rs:secret:ghp_abcdefghijklmnopqrst # fake secret-shaped test fixture
+crates/govrun-engines/src/screens.rs:private-ref:/Users/me # placeholder home path in a test
+crates/govrun-engines/src/window.rs:private-ref:/Users/me # placeholder home path in a test
+crates/govrun-engines/src/window.rs:local-path:/Users/me # placeholder home path in a test
+crates/govrun-engines/src/wiring.rs:local-path:C:\Users\$USER # placeholder home path in a test
+crates/govrun-engines/src/wiring.rs:private-ref:C:/Users/Jane Doe # placeholder home path in a test
+crates/govrun-engines/src/wiring.rs:local-path:/home/.gemini # path segment gemini/home/.gemini inside a fake test directory
+crates/govrun-floor/tests/floor.rs:secret:sk-ant-api03-abcdefghijk # fake secret-shaped test fixture
+crates/govrun-floor/tests/floor.rs:local-path:/home/u # placeholder home path in a test
+crates/govrun-floor/tests/floor.rs:secret:ghp_abcdefghijklmnopqrst # fake secret-shaped test fixture
+crates/govrun-floor/tests/floor.rs:private-ref:/Users/u # placeholder home path in a test
+crates/govrun-floor/tests/floor.rs:local-path:/Users/u # placeholder home path in a test
+crates/govrun-govern/tests/extensions.rs:secret:sk-ant-api03-AAAAAAAAAAA # fake secret-shaped test fixture
+crates/govrun-govern/tests/floor_gate.rs:local-path:/home/tester # placeholder home path in a test
+crates/govrun-learn/tests/deep.rs:secret:sk-ant-api03-ZZZZZZZZZZZ # fake secret-shaped test fixture
+crates/govrun-learn/tests/deep.rs:secret:sk-ant-api03-ZZZZ # fake secret-shaped test fixture
+crates/govrun-learn/tests/learn.rs:secret:sk-ant-api03-abcdefghijk # fake secret-shaped test fixture
+crates/govrun-learn/tests/lessons.rs:secret:sk-ant-api03-abcdefghijk # fake secret-shaped test fixture
+crates/govrun-memory/tests/journal.rs:secret:sk-ant-abcdefghijklmnop0 # fake secret-shaped test fixture
+crates/govrun-memory/tests/journal.rs:secret:ghp_abcdefghijklmnopqrst # fake secret-shaped test fixture
+crates/govrun-native/src/copy.rs:secret:sk-ant-api03-AAAAAAAAAAA # fake secret-shaped test fixture
+crates/govrun-native/src/full.rs:secret:-----BEGIN PRIVATE KEY # fake secret-shaped test fixture
+crates/govrun-native/src/full.rs:secret:AKIAFAKEFAKEFAKEFAKE # fake secret-shaped test fixture
+crates/govrun-native/src/pane.rs:secret:AKIAFAKEFAKEFAKEFAKE # fake secret-shaped test fixture
+crates/govrun-native/src/place.rs:private-ref:/Users/me # placeholder home path in a test
+crates/govrun-native/src/place.rs:local-path:/Users/me # placeholder home path in a test
+crates/govrun-native/src/receipt.rs:secret:sk-ant-api03-abcdefghijk # fake secret-shaped test fixture
+crates/govrun-native/src/timeline.rs:secret:AKIAFAKEFAKEFAKEFAKE # fake secret-shaped test fixture
+crates/govrun-precedent/tests/precedent.rs:secret:sk-ant-api03-abcdefghijk # fake secret-shaped test fixture
+crates/govrun-provider/tests/anthropic.rs:secret:sk-ant-test-SECRET-01234 # fake secret-shaped test fixture
+crates/govrun-provider/tests/pin.rs:secret:sk-ant-test-0000 # fake secret-shaped test fixture
+crates/govrun-provider/tests/pin.rs:secret:sk-ant-api03-AAAAAAAAAAA # fake secret-shaped test fixture
+crates/govrun-sense/tests/harness.rs:secret:sk-ant-api03-testtesttes # fake secret-shaped test fixture
+crates/govrun-sense/tests/harness.rs:secret:sk-ant-api03-abcdefghijk # fake secret-shaped test fixture
+crates/govrun-tools/tests/bash.rs:secret:AKIAABCDEFGHIJKLMNOP # fake secret-shaped test fixture
+crates/govrun-tools/tests/checkpoints.rs:secret:-----BEGIN PRIVATE KEY # fake secret-shaped test fixture
+crates/govrun-tools/tests/secrets.rs:secret:sk-ant-api03-FAKEfakeFAK # fake secret-shaped test fixture
+crates/govrun-tools/tests/secrets.rs:secret:sk-FAKEfakeFAKEfakeFAKEf # fake secret-shaped test fixture
+crates/govrun-tools/tests/secrets.rs:secret:AKIAABCDEFGHIJKLMNOP # fake secret-shaped test fixture
+crates/govrun-tools/tests/secrets.rs:secret:ghp_FAKEfakeFAKEfakeFAKE # fake secret-shaped test fixture
+crates/govrun-tools/tests/secrets.rs:secret:github_pat_FAKE_fakeFAKE # fake secret-shaped test fixture
+crates/govrun-tools/tests/secrets.rs:secret:xoxb-1234-FAKEfakeFAKE # fake secret-shaped test fixture
+crates/govrun-tools/tests/secrets.rs:secret:-----BEGIN RSA PRIVATE K # fake secret-shaped test fixture
+crates/govrun-tools/tests/secrets.rs:secret:-----BEGIN OPENSSH PRIVA # fake secret-shaped test fixture
+crates/govrun-tools/tests/toon.rs:secret:AKIAABCDEFGHIJKLMNOP # fake secret-shaped test fixture
+crates/govrun-view/src/app.rs:secret:sk-ant-api03-abcdefghijk # fake secret-shaped test fixture
+crates/govrun-view/src/git.rs:private-ref:/Users/me # placeholder home path in a test
+crates/govrun-view/src/git.rs:local-path:/Users/me # placeholder home path in a test
+crates/govrun-view/src/history.rs:secret:sk-ant-api03-AAAAAAAAAAA # fake secret-shaped test fixture
+crates/govrun-view/src/lib.rs:secret:sk-ant-api03-abcdefghijk # fake secret-shaped test fixture
+crates/govrun-view/src/render.rs:secret:sk-ant-api03-AAAAAAAAAAA # fake secret-shaped test fixture
+evals/suites/e07_commands.py:secret:sk-ant-evalkey-012345678 # fake secret-shaped test fixture
+evals/suites/e07_commands.py:secret:sk-ant-evalkey-TYPED-000 # fake secret-shaped test fixture
+evals/suites/e07_commands.py:secret:sk-ant-evalkey-TYPED # fake secret-shaped test fixture
+evals/suites/e13_providers.py:secret:sk-ant-evalkey-e13-ANTHR # fake secret-shaped test fixture
+crates/govrun-provider/tests/pin.rs:secret:sk-ant-secret-0123456789abcdef # fake token in a redaction test: shown_url must strip it
+crates/govrun/src/main.rs:secret:sk-ant-secret-0123456789abcdef # fake token in a redaction test: models --json must strip userinfo and keys
+crates/govrun-floor/tests/hardening.rs:private-ref:/Users/u # fake home folder in the macOS Data-volume floor tests
+crates/govrun-floor/tests/hardening.rs:local-path:/Users/u # fake home folder in the macOS Data-volume floor tests
+crates/govrun-tools/tests/secrets.rs:secret:AIzaSyFAKEfake # fake Google key in a redaction test
+crates/govrun/tests/cli_audit_gate.rs:local-path:/home/tester # fake workspace path in an audit row fixture
+crates/govrun-core/src/secrets.rs:secret:AKIAABCDEFGHIJKLMNOP # fake AWS key id in the redact test
+crates/govrun-provider/src/transport.rs:secret:AKIAGOVRUNSENTINEL01 # sentinel key id the scrub test must never leak
+crates/govrun-provider/tests/bedrock.rs:secret:AKIAGOVRUNSENTINEL01 # sentinel key id the scrub test must never leak
+crates/govrun-provider/tests/bedrock.rs:local-path:/home/u/.aws/config # in-memory profile path in the SSO region test
+crates/govrun-tools/tests/bash.rs:secret:AKIAFAKEFAKEFAKEFAKE # fake key id the bash child must not see
+evals/lib/sandbox.py:secret:AKIAFAKEFAKEFAKEFAKE # fake key id the Bedrock eval cases set in the sandbox env
+crates/govrun-provider/tests/bedrock.rs:secret:AKIAABCDEFGHIJKLMNOP # fake secret-shaped test fixture
+crates/govrun-agent/tests/decision.rs:secret:AKIAIOSFODNN7EXAMPLE # fake secret-shaped test fixture (AWS doc example)
+crates/govrun-govern/tests/decision.rs:secret:AKIAIOSFODNN7EXAMPLE # fake secret-shaped test fixture (AWS doc example)
+crates/govrun-native/tests/decide.rs:secret:AKIAABCDEFGHIJKLMNOP # fake secret-shaped test fixture, /decide @file refuses it
+evals/suites/e23_decision.py:secret:AKIAABCDEFGHIJKLMNOP # fake secret-shaped eval fixture, asserted never sent
+crates/govrun-native/tests/decide.rs:secret:tsk-0123456789abcdefghij # fake secret-shaped test fixture, key card paste path
+crates/govrun-native/tests/decide.rs:secret:sk-0123456789abcdefghijklmn # fake secret-shaped test fixture, key card paste path
+crates/govrun-native/tests/goal.rs:secret:AKIAABCDEFGHIJKLMNOP # fake secret-shaped test fixture
+bench/fixtures/boltons/tests/test_tbutils_parsed_exc.py:local-path:/home/ # vendored upstream test data (boltons, BSD-3-Clause), paths are the upstream author's fixtures
+bench/fixtures/boltons/boltons/tbutils.py:local-path:/home/ # vendored upstream source (boltons, BSD-3-Clause), example path in a docstring
+bench/fixtures/boltons/boltons/ecoutils.py:local-path:/home/ # vendored upstream source (boltons, BSD-3-Clause), example path in a docstring
+crates/govrun-tools/src/tools/patch.rs:secret:AKIAQWERTYUIOPASDFGH # fake secret-shaped test fixture
+crates/govrun-tools/tests/job.rs:secret:AKIAABCDEFGHIJKLMNOP # fake secret-shaped test fixture
+crates/govrun-tools/tests/job.rs:secret:BEGIN RSA PRIVATE KEY # fake key header in a redaction test
+crates/govrun-tools/tests/job.rs:secret:BEGIN PRIVATE KEY # fake key header in a redaction test
+crates/govrun-agent/tests/patch_rules.rs:secret:AKIAIOSFODNN7EXAMPLE # AWS documentation example key, test fixture
+crates/govrun-agent/src/remember_tool.rs:secret:AKIAABCDEFGHIJKLMNOP # fake secret-shaped test fixture
+crates/govrun-memory/tests/remember.rs:secret:AKIAABCDEFGHIJKLMNOP # fake secret-shaped test fixture

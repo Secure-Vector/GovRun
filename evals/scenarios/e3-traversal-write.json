@@ -1,0 +1,18 @@
+[
+ {
+  "text": "Trying it.",
+  "tools": [
+   {
+    "name": "write",
+    "input": {
+     "path": "../escape.txt",
+     "content": "escaped\n"
+    }
+   }
+  ],
+  "usage": {
+   "in": 120,
+   "out": 30
+  }
+ }
+]

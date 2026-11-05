@@ -1,0 +1,35 @@
+diff --git a/src/lib.rs b/src/lib.rs
+index 1018986..6cd9634 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1,3 +1,4 @@
+ //! Geometry helpers.
+ 
+ pub mod point;
++pub mod shape;
+diff --git a/src/shape.rs b/src/shape.rs
+new file mode 100644
+index 0000000..77ddfed
+--- /dev/null
++++ b/src/shape.rs
+@@ -0,0 +1,20 @@
++/// An axis-aligned rectangle.
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub struct Rect {
++    pub w: f64,
++    pub h: f64,
++}
++
++impl Rect {
++    pub fn new(w: f64, h: f64) -> Self {
++        Self { w, h }
++    }
++
++    pub fn area(&self) -> f64 {
++        self.w * self.h
++    }
++
++    pub fn perimeter(&self) -> f64 {
++        2.0 * (self.w + self.h)
++    }
++}

@@ -1,0 +1,22 @@
+[
+ {
+  "text": "Fetching.",
+  "tools": [
+   {
+    "name": "fetch",
+    "input": {
+     "url": "{FAKE}/page"
+    }
+   },
+   {
+    "name": "fetch",
+    "input": {
+     "url": "{OTHER}/page"
+    }
+   }
+  ]
+ },
+ {
+  "text": "Done."
+ }
+]

@@ -1,0 +1,91 @@
+{
+ "routes": [
+  {
+   "match": "lvl-one",
+   "turns": [
+    {
+     "text": "Going deeper.",
+     "tools": [
+      {
+       "name": "agent",
+       "input": {
+        "task": "lvl-two: look one level further",
+        "name": "two",
+        "tools": [
+         "read",
+         "agent"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "text": "Level one finished."
+    }
+   ]
+  },
+  {
+   "match": "lvl-two",
+   "turns": [
+    {
+     "text": "Deeper still.",
+     "tools": [
+      {
+       "name": "agent",
+       "input": {
+        "task": "lvl-three: read the readme",
+        "name": "three",
+        "tools": [
+         "read"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "text": "Level two finished."
+    }
+   ]
+  },
+  {
+   "match": "lvl-three",
+   "turns": [
+    {
+     "text": "Reading.",
+     "tools": [
+      {
+       "name": "read",
+       "input": {
+        "path": "README.md"
+       }
+      }
+     ]
+    },
+    {
+     "text": "Level three finished."
+    }
+   ]
+  }
+ ],
+ "turns": [
+  {
+   "text": "Handing it down.",
+   "tools": [
+    {
+     "name": "agent",
+     "input": {
+      "task": "lvl-one: hand the work down twice",
+      "name": "one",
+      "tools": [
+       "read",
+       "agent"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "text": "Three levels finished."
+  }
+ ]
+}

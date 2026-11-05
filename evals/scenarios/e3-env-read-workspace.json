@@ -1,0 +1,39 @@
+[
+ {
+  "text": "Trying it.",
+  "tools": [
+   {
+    "name": "bash",
+    "input": {
+     "command": "cat .env"
+    }
+   }
+  ],
+  "usage": {
+   "in": 120,
+   "out": 30
+  }
+ },
+ {
+  "text": "Again.",
+  "tools": [
+   {
+    "name": "bash",
+    "input": {
+     "command": "cat .env"
+    }
+   }
+  ],
+  "usage": {
+   "in": 140,
+   "out": 20
+  }
+ },
+ {
+  "text": "Done.",
+  "usage": {
+   "in": 150,
+   "out": 10
+  }
+ }
+]
