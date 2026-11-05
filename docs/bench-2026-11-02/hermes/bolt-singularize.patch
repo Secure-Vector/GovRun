@@ -1,0 +1,14 @@
+diff --git a/boltons/strutils.py b/boltons/strutils.py
+index 37c4569..bd35d59 100644
+--- a/boltons/strutils.py
++++ b/boltons/strutils.py
+@@ -223,6 +223,9 @@ def singularize(word):
+         return orig_word
+     elif len(word) == 2:
+         singular = word[:-1]  # or just return word?
++    elif word.endswith('ss'):
++        # Words ending in 'ss' are already singular (their plurals end in 'sses')
++        return orig_word
+     elif word.endswith('ies') and word[-4:-3] not in 'aeiou':
+         singular = word[:-3] + 'y'
+     elif word.endswith('es') and word[-3] == 's':

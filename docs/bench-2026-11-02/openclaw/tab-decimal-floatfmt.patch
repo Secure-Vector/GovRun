@@ -1,0 +1,22 @@
+diff --git a/tabulate/__init__.py b/tabulate/__init__.py
+index ed17156..089ac5f 100644
+--- a/tabulate/__init__.py
++++ b/tabulate/__init__.py
+@@ -13,6 +13,7 @@ except _PackageNotFoundError:
+ import warnings
+ from collections import namedtuple
+ from collections.abc import Iterable, Sized
++from decimal import Decimal
+ from html import escape as htmlescape
+ from itertools import chain, zip_longest as izip_longest
+ from functools import reduce, partial
+@@ -1345,6 +1346,9 @@ def _format(val, valtype, floatfmt, intfmt, missingval="", has_invisible=True):
+         except (TypeError, UnicodeDecodeError):
+             return str(val)
+     elif valtype is float:
++        # Don't apply floatfmt to Decimal values; preserve their precision
++        if isinstance(val, Decimal):
++            return f"{val}"
+         is_a_colored_number = has_invisible and isinstance(val, (str, bytes))
+         if is_a_colored_number:
+             raw_val = _strip_ansi(val)

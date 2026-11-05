@@ -1,0 +1,65 @@
+diff --git a/src/slug.ts b/src/slug.ts
+new file mode 100644
+index 0000000..70f25d6
+--- /dev/null
++++ b/src/slug.ts
+@@ -0,0 +1,59 @@
++export function slugify(text: string, maxLen?: number): string {
++  if (!text) return "";
++
++  // Normalize: decompose accented characters, lowercase
++  const normalized = text
++    .normalize("NFD")
++    .toLowerCase();
++
++  // Strip accents by removing combining diacritical marks (category Mn)
++  const deaccented = Array.from(normalized)
++    .map(char => {
++      const category = getCharacterCategory(char);
++      // Keep the base character, skip combining marks
++      return category === "Mn" ? "" : char;
++    })
++    .join("");
++
++  // Convert non-alphanumeric runs to single dash
++  // Keep: letters (a-z after normalization), digits, dashes
++  let slug = deaccented
++    .replace(/[^a-z0-9]+/g, "-") // Replace non-alphanumeric with dash
++    .replace(/-+/g, "-") // Collapse consecutive dashes
++    .replace(/^-+|-+$/g, ""); // Remove leading/trailing dashes
++
++  // Handle maxLen: cut at word boundary
++  if (maxLen !== undefined && slug.length > maxLen) {
++    // Check what character is at maxLen position
++    const charAtMaxLen = slug[maxLen];
++    
++    if (charAtMaxLen !== "-") {
++      // Not at word boundary, cut back to last dash
++      const lastDash = slug.lastIndexOf("-", maxLen - 1);
++      if (lastDash > 0) {
++        slug = slug.substring(0, lastDash);
++      } else {
++        // No word boundary found, truncate to empty
++        slug = "";
++      }
++    } else {
++      // At word boundary (dash), safe to cut here
++      slug = slug.substring(0, maxLen);
++    }
++  }
++
++  return slug;
++}
++
++// Helper: get Unicode category for a character
++// For simplicity, we identify combining marks (accents)
++function getCharacterCategory(char: string): string {
++  const code = char.charCodeAt(0);
++
++  // Combining diacritical marks (U+0300 to U+036F)
++  if (code >= 0x0300 && code <= 0x036f) {
++    return "Mn";
++  }
++
++  return "Other";
++}

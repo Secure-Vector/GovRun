@@ -1,0 +1,65 @@
+diff --git a/stats.py b/stats.py
+index fa44215..b36dc09 100644
+--- a/stats.py
++++ b/stats.py
+@@ -2,12 +2,28 @@
+ 
+ 
+ def mean(values):
++    """Calculate the arithmetic mean of a list of values.
++    
++    Args:
++        values: List of numeric values.
++    
++    Returns:
++        The arithmetic mean of the values.
++    """
+     if not values:
+         raise ValueError("mean of empty list")
+     return sum(values) / len(values)
+ 
+ 
+ def median(values):
++    """Calculate the median of a list of values.
++    
++    Args:
++        values: List of numeric values.
++    
++    Returns:
++        The median value of the list.
++    """
+     if not values:
+         raise ValueError("median of empty list")
+     ordered = sorted(values)
+@@ -18,12 +34,31 @@ def median(values):
+ 
+ 
+ def clamp(value, low, high):
++    """Restrict a value to a specified range.
++    
++    Args:
++        value: The value to clamp.
++        low: The minimum allowed value.
++        high: The maximum allowed value.
++    
++    Returns:
++        The clamped value within the specified range.
++    """
+     if low > high:
+         raise ValueError("low is above high")
+     return max(low, min(high, value))
+ 
+ 
+ def moving_average(values, window):
++    """Compute the moving average of values using a sliding window.
++    
++    Args:
++        values: List of numeric values.
++        window: Size of the sliding window for averaging.
++    
++    Returns:
++        List of moving average values.
++    """
+     if window < 1:
+         raise ValueError("window must be at least 1")
+     out = []

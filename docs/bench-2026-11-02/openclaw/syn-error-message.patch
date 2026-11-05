@@ -1,0 +1,15 @@
+diff --git a/src/router.ts b/src/router.ts
+index 59dfa40..ee87913 100644
+--- a/src/router.ts
++++ b/src/router.ts
+@@ -10,8 +10,8 @@ export const routes: Record<string, Handler> = {
+ 
+ export function handle(key: string): Reply {
+   if (key.trim() === "") {
+-    return { status: 400, body: { error: "bad request" } };
++    return { status: 400, body: { error: "empty request line" } };
+   }
+   const h = routes[key];
+-  return h ? h() : { status: 404, body: { error: "not found" } };
++  return h ? h() : { status: 404, body: { error: `no route for ${key}` } };
+ }

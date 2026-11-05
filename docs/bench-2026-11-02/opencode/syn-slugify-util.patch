@@ -1,0 +1,49 @@
+diff --git a/src/slug.ts b/src/slug.ts
+new file mode 100644
+index 0000000..3e95ca7
+--- /dev/null
++++ b/src/slug.ts
+@@ -0,0 +1,43 @@
++export function slugify(text: string, maxLen?: number): string {
++  // Lowercase the input
++  let slug = text.toLowerCase();
++
++  // Strip accents from latin letters using Unicode normalization
++  // NFD decomposes characters with accents into base + combining marks
++  slug = slug.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
++
++  // Replace any run of non-alphanumeric characters with a single dash
++  slug = slug.replace(/[^a-z0-9]+/g, "-");
++
++  // Remove leading and trailing dashes
++  slug = slug.replace(/^-+|-+$/g, "");
++
++  // Handle maxLen: cut on word boundary, never ending in a dash
++  if (maxLen !== undefined && slug.length > maxLen) {
++    let truncated = slug.slice(0, maxLen);
++    
++    // Remove trailing dash (we cut between words)
++    while (truncated.endsWith("-")) {
++      truncated = truncated.slice(0, -1);
++    }
++    
++    // If there are still characters and the next character in the original slug
++    // is not a dash (meaning we cut mid-word), backtrack to the last dash
++    if (truncated.length > 0 && truncated.length < slug.length) {
++      if (slug[truncated.length] !== "-") {
++        // We cut mid-word, find the last dash in truncated and cut there
++        const lastDashIndex = truncated.lastIndexOf("-");
++        if (lastDashIndex > 0) {
++          truncated = truncated.slice(0, lastDashIndex);
++        } else {
++          // No dash found, can't fit even one word
++          truncated = "";
++        }
++      }
++    }
++    
++    slug = truncated;
++  }
++
++  return slug;
++}

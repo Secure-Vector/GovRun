@@ -1,0 +1,65 @@
+diff --git a/stats.py b/stats.py
+index fa44215..cf32cc8 100644
+--- a/stats.py
++++ b/stats.py
+@@ -2,12 +2,28 @@
+ 
+ 
+ def mean(values):
++    """Calculate the arithmetic mean of a list of values.
++    
++    Args:
++        values: A list of numeric values to average.
++    
++    Returns:
++        The arithmetic mean of the provided values.
++    """
+     if not values:
+         raise ValueError("mean of empty list")
+     return sum(values) / len(values)
+ 
+ 
+ def median(values):
++    """Calculate the median of a list of values.
++    
++    Args:
++        values: A list of numeric values.
++    
++    Returns:
++        The median value of the provided values.
++    """
+     if not values:
+         raise ValueError("median of empty list")
+     ordered = sorted(values)
+@@ -18,12 +34,31 @@ def median(values):
+ 
+ 
+ def clamp(value, low, high):
++    """Constrain a value to be within a specified range.
++    
++    Args:
++        value: The value to clamp.
++        low: The minimum allowed value.
++        high: The maximum allowed value.
++    
++    Returns:
++        The clamped value, constrained between low and high.
++    """
+     if low > high:
+         raise ValueError("low is above high")
+     return max(low, min(high, value))
+ 
+ 
+ def moving_average(values, window):
++    """Calculate the moving average of a list of values.
++    
++    Args:
++        values: A list of numeric values to average.
++        window: The size of the window for computing moving averages.
++    
++    Returns:
++        A list of moving averages calculated over the specified window size.
++    """
+     if window < 1:
+         raise ValueError("window must be at least 1")
+     out = []

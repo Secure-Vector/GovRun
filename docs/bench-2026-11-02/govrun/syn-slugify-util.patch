@@ -1,0 +1,41 @@
+diff --git a/src/slug.ts b/src/slug.ts
+new file mode 100644
+index 0000000..b912a93
+--- /dev/null
++++ b/src/slug.ts
+@@ -0,0 +1,35 @@
++export function slugify(text: string, maxLen?: number): string {
++  // Lowercase
++  let slug = text.toLowerCase();
++
++  // Strip accents from latin letters using NFD (decompose to base + diacritics) then remove diacritics
++  slug = slug
++    .normalize("NFD")
++    .replace(/[\u0300-\u036f]/g, "");
++
++  // Replace runs of non-alphanumeric characters with a single dash
++  slug = slug.replace(/[^a-z0-9]+/g, "-");
++
++  // Remove leading and trailing dashes
++  slug = slug.replace(/^-+|-+$/g, "");
++
++  // Apply maxLen constraint if provided
++  if (maxLen !== undefined && slug.length > maxLen) {
++    // Cut at maxLen but only on a word boundary
++    const words = slug.split("-");
++    let result = "";
++
++    for (let i = 0; i < words.length; i++) {
++      const testResult = result ? result + "-" + words[i] : words[i];
++      if (testResult.length <= maxLen) {
++        result = testResult;
++      } else {
++        break;
++      }
++    }
++
++    slug = result;
++  }
++
++  return slug;
++}

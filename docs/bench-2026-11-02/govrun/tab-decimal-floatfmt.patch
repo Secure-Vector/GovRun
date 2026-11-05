@@ -1,0 +1,25 @@
+diff --git a/tabulate/__init__.py b/tabulate/__init__.py
+index ed17156..ac3a718 100644
+--- a/tabulate/__init__.py
++++ b/tabulate/__init__.py
+@@ -22,6 +22,7 @@ import math
+ import textwrap
+ import dataclasses
+ import sys
++from decimal import Decimal
+ 
+ try:
+     import wcwidth  # optional wide-character (CJK) support
+@@ -1357,7 +1358,11 @@ def _format(val, valtype, floatfmt, intfmt, missingval="", has_invisible=True):
+             if isinstance(val, str) and "," in val:
+                 val = val.replace(",", "")  # handle thousands-separators
+             try:
+-                return format(float(val), floatfmt)
++                # Handle Decimal specially to preserve precision
++                if isinstance(val, Decimal):
++                    return format(val, floatfmt)
++                else:
++                    return format(float(val), floatfmt)
+             except (ValueError, TypeError):
+                 return f"{val}"
+     else:
