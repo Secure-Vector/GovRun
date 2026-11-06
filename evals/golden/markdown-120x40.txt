@@ -13,17 +13,17 @@
                                                                                 ▸ Context & Cost (claude-sonnet-5)
   • one fix in main.py                                                          ▸ Egress (in the audit)
   • two notes for the next run                                                  ▸ Approval Inbox (0)
+    ◦ the cache is cold
+      ▪ rerun once
+
+  Next
+  1. Merge the branch.
+  2. Tag the release once the checks on the merged branch are green again.
 
     cargo test --workspace
 
   │ Run it twice before you merge.
     no-evidence · no test or build ran this turn
-
-
-
-
-
-
 
 
 

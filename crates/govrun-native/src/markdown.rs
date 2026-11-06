@@ -97,10 +97,11 @@ mod tests {
     #[test]
     fn bullets_become_dots_and_wrapped_items_indent_to_the_text() {
         let dot = govrun_tui::glyph("• ", "- ");
+        let ring = govrun_tui::glyph("◦ ", "* ");
         let rows = all("- one two three four\n  - nested\n1. first\n* star", 12);
         assert_eq!(rows[0], format!("{dot}one two"));
         assert_eq!(rows[1], "  three four");
-        assert_eq!(rows[2], format!("  {dot}nested"));
+        assert_eq!(rows[2], format!("  {ring}nested"));
         assert_eq!(rows[3], "1. first");
         assert_eq!(rows[4], format!("{dot}star"));
     }

@@ -1,7 +1,7 @@
 {
  "turns": [
   {
-   "text": "## Summary\n\nThe build is **green** and the tests pass.\n\n- one fix in `main.py`\n- two notes for the next *run*\n\n```\ncargo test --workspace\n```\n\n> Run it twice before you merge."
+   "text": "## Summary\n\nThe build is **green** and the tests pass.\n\n- one fix in `main.py`\n- two notes for the next *run*\n  - the cache is cold\n    - rerun once\n\n**Next**\n1. Merge the branch.\n2. Tag the release once the checks on the merged branch are green again.\n\n```\ncargo test --workspace\n```\n\n> Run it twice before you merge."
   }
  ]
 }

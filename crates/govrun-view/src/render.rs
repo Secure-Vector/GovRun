@@ -5236,8 +5236,9 @@ pub fn tools_row(t: &ViewTask, p: Palette) -> Vec<Span<'static>> {
 /// What a tile without a live terminal shows: for a finished native
 /// harness task with a session log, its conversation (read-only, the
 /// resume keys under it); else the summary, with a dim line saying no
-/// history was recorded when the task has finished.
-pub fn tile_lines(t: &ViewTask, p: Palette) -> Vec<Line<'static>> {
+/// history was recorded when the task has finished. The answer wraps to
+/// `width` (the tile's), its wrapped rows hanging under their list item.
+pub fn tile_lines(t: &ViewTask, width: usize, p: Palette) -> Vec<Line<'static>> {
     let finished = !t.is_live() && !t.is_elsewhere();
     let native = t.engine == govrun_core::EngineId::Native;
     let rows = (finished && native)
@@ -5254,7 +5255,7 @@ pub fn tile_lines(t: &ViewTask, p: Palette) -> Vec<Line<'static>> {
                     answer.push(s);
                     continue;
                 }
-                flush_answer(&mut answer, &mut out, p);
+                flush_answer(&mut answer, &mut out, width, p);
                 out.push(match r {
                     crate::history::Row::User(s) => {
                         Line::styled(format!(" {} {s}", govrun_tui::glyph("›", ">")), p.text())
@@ -5267,7 +5268,7 @@ pub fn tile_lines(t: &ViewTask, p: Palette) -> Vec<Line<'static>> {
                     crate::history::Row::Note(s) => Line::styled(format!("   {s}"), p.muted()),
                 });
             }
-            flush_answer(&mut answer, &mut out, p);
+            flush_answer(&mut answer, &mut out, width, p);
             out.push(Line::raw(""));
             out.push(Line::styled(
                 format!(" {}", crate::history::FINISHED_ROW),
@@ -5290,7 +5291,7 @@ pub fn tile_lines(t: &ViewTask, p: Palette) -> Vec<Line<'static>> {
 }
 
 /// The model's answer lines drawn as markdown, indented three columns.
-fn flush_answer(answer: &mut Vec<&str>, out: &mut Vec<Line<'static>>, p: Palette) {
+fn flush_answer(answer: &mut Vec<&str>, out: &mut Vec<Line<'static>>, width: usize, p: Palette) {
     if answer.is_empty() {
         return;
     }
@@ -5299,7 +5300,7 @@ fn flush_answer(answer: &mut Vec<&str>, out: &mut Vec<Line<'static>>, p: Palette
         secondary: p.secondary(),
         muted: p.muted(),
     };
-    for l in govrun_tui::markdown::render(&answer.join("\n"), 200, &styles) {
+    for l in govrun_tui::markdown::render(&answer.join("\n"), width.saturating_sub(3), &styles) {
         let mut spans = vec![Span::raw("   ")];
         spans.extend(l.spans);
         out.push(Line::from(spans));
@@ -5643,7 +5644,7 @@ fn draw_stage(
         }
         return None;
     }
-    let lines: Vec<Line> = tile_lines(t, p)
+    let lines: Vec<Line> = tile_lines(t, inner.width as usize, p)
         .into_iter()
         .map(|l| clip_words(l.spans, inner.width as usize))
         .collect();
@@ -6836,7 +6837,7 @@ mod tests {
         t.engine = govrun_core::EngineId::Native;
         t.cwd = dir.path().to_path_buf();
         // No log: the summary, and the dim line.
-        let texts: Vec<String> = tile_lines(&t, ON).iter().map(text).collect();
+        let texts: Vec<String> = tile_lines(&t, 200, ON).iter().map(text).collect();
         assert!(
             texts.iter().any(|l| l.trim() == crate::history::NO_HISTORY),
             "{texts:#?}"
@@ -6850,7 +6851,7 @@ mod tests {
             "{\"t\":\"user\",\"turn\":1,\"text\":\"add tests\"}\n{\"t\":\"assistant\",\"turn\":1,\"blocks\":[{\"Text\":\"added, token sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}]}\n",
         )
         .unwrap();
-        let texts: Vec<String> = tile_lines(&t, ON).iter().map(text).collect();
+        let texts: Vec<String> = tile_lines(&t, 200, ON).iter().map(text).collect();
         assert!(
             texts.iter().any(|l| l.trim() == "› add tests"),
             "{texts:#?}"
@@ -6868,7 +6869,7 @@ mod tests {
         // Another engine keeps the summary.
         t.engine = govrun_core::EngineId::ClaudeCode;
         assert!(crate::app::resume_spec(&t).is_none());
-        let texts: Vec<String> = tile_lines(&t, ON).iter().map(text).collect();
+        let texts: Vec<String> = tile_lines(&t, 200, ON).iter().map(text).collect();
         assert!(texts.iter().any(|l| l.trim() == crate::history::NO_HISTORY));
     }
 
@@ -6886,7 +6887,7 @@ mod tests {
             "{\"t\":\"assistant\",\"turn\":1,\"blocks\":[{\"Text\":\"## Done\\n- **ok** now\"}]}\n",
         )
         .unwrap();
-        let texts: Vec<String> = tile_lines(&t, ON).iter().map(text).collect();
+        let texts: Vec<String> = tile_lines(&t, 200, ON).iter().map(text).collect();
         assert!(texts.iter().any(|l| l.trim() == "Done"), "{texts:#?}");
         assert!(
             texts.iter().any(|l| l.trim() == "\u{2022} ok now"),

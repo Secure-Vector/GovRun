@@ -55,7 +55,7 @@ SURFACES = {
                        {"DEEPSEEK_API_KEY": None, "SHELL": "/bin/zsh", "GOVRUN_GLYPHS": "ascii"}),
     # A turn with three reads (one an error), quiet (the default): the model's words only, no fold line.
     "turn-calls": (["--plain"], []),
-    # The model's markdown drawn, not shown raw: a heading, bold, bullets, a code block and a quote.
+    # The model's markdown drawn, not shown raw: a heading, bold, nested bullets, a numbered list under a bold line, a code block and a quote.
     "markdown": (["--plain"], []),
     # The same turn with `[ui] transcript = "rows"` and its fold opened: Tab selects it, Enter opens its rows.
     "turn-calls-open": (["--plain"], ["\t", "\r"]),
