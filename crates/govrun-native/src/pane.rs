@@ -12507,23 +12507,25 @@ mod tests {
         assert_eq!(s.hint.as_deref(), Some(crate::voice::KEEP_HOLDING));
         assert_eq!(s.on_key_at(space(), at(590)), PaneAction::None);
         assert_eq!(s.input, "fix   ");
-        assert_eq!(s.on_key_at(space(), at(670)), PaneAction::VoiceStart);
+        assert_eq!(s.on_key_at(space(), at(670)), PaneAction::None);
+        assert_eq!(s.input, "fix    ");
+        assert_eq!(s.on_key_at(space(), at(750)), PaneAction::VoiceStart);
         assert_eq!(s.input, "fix");
         assert_eq!(s.hint.as_deref(), Some(crate::voice::LISTENING));
         assert!(s.voice.busy());
         // Held: repeats keep it going, nothing typed; a letter waits.
-        assert_eq!(s.on_key_at(space(), at(750)), PaneAction::None);
+        assert_eq!(s.on_key_at(space(), at(830)), PaneAction::None);
         assert_eq!(
-            s.on_key_at(key(KeyCode::Char('x')), at(760)),
+            s.on_key_at(key(KeyCode::Char('x')), at(840)),
             PaneAction::None
         );
         assert_eq!(s.input, "fix");
-        assert_eq!(s.voice_tick(at(900)), PaneAction::None);
-        assert_eq!(s.voice_tick(at(1060)), PaneAction::VoiceStop);
+        assert_eq!(s.voice_tick(at(980)), PaneAction::None);
+        assert_eq!(s.voice_tick(at(1140)), PaneAction::VoiceStop);
         s.voice.phase = crate::voice::Phase::Transcribing;
         // Keys typed while transcribing type; the words go after them.
-        s.on_key_at(key(KeyCode::Char(',')), at(1100));
-        s.on_key_at(space(), at(1110));
+        s.on_key_at(key(KeyCode::Char(',')), at(1180));
+        s.on_key_at(space(), at(1190));
         assert_eq!(s.input, "fix, ");
         s.voice_insert("the failing test");
         assert_eq!(s.input, "fix, the failing test");
@@ -12537,13 +12539,13 @@ mod tests {
         let mut s = PaneState::new(info(false, true));
         s.voice.on = true;
         s.input = "go".into();
-        for ms in [0, 500, 580] {
+        for ms in [0, 500, 580, 660] {
             s.on_key_at(space(), at(ms));
         }
-        assert_eq!(s.on_key_at(space(), at(660)), PaneAction::VoiceStart);
+        assert_eq!(s.on_key_at(space(), at(740)), PaneAction::VoiceStart);
         assert_eq!(s.input, "go");
         s.voice_start_failed(Some("no microphone".into()));
-        assert_eq!(s.input, "go   ");
+        assert_eq!(s.input, "go    ");
         assert!(!s.voice.busy());
         assert_eq!(s.hint.as_deref(), Some("no microphone"));
     }
@@ -12591,11 +12593,11 @@ mod tests {
             let mut s = PaneState::new(info(false, true));
             s.voice.on = true;
             s.input = "keep this".into();
-            for (i, ms) in [0, 500, 580, 660].into_iter().enumerate() {
+            for (i, ms) in [0, 500, 580, 660, 740].into_iter().enumerate() {
                 let a = s.on_key_at(space(), at(ms));
-                assert_eq!(a == PaneAction::VoiceStart, i == 3);
+                assert_eq!(a == PaneAction::VoiceStart, i == 4);
             }
-            assert_eq!(s.on_key_at(cancel, at(700)), PaneAction::VoiceCancel);
+            assert_eq!(s.on_key_at(cancel, at(780)), PaneAction::VoiceCancel);
             assert_eq!(s.input, "keep this");
             assert!(!s.voice.busy());
             assert_eq!(s.hint.as_deref(), Some(crate::voice::CANCELLED));
@@ -12673,10 +12675,10 @@ mod tests {
         let mut s = PaneState::new(info(false, true));
         s.voice.on = true;
         s.input = "please".into();
-        for ms in [0, 500, 580] {
+        for ms in [0, 500, 580, 660] {
             s.on_key_at(space(), at(ms));
         }
-        assert_eq!(s.on_key_at(space(), at(660)), PaneAction::VoiceStart);
+        assert_eq!(s.on_key_at(space(), at(740)), PaneAction::VoiceStart);
         // A partial is display only, and the next replaces it.
         s.voice.partial = Some("run the".into());
         s.voice.partial = Some("run the tests".into());

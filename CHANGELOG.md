@@ -10,7 +10,7 @@
 
 ### Keys
 
-- A wrong key is caught before the input opens: GovRun checks it with the provider's free model list and reopens the key card if it is refused. No answer in 5 seconds opens the session with a notice.
+- A wrong key is caught before the input opens: GovRun checks it with the provider's free model list and reopens the key card if it is refused (401). No answer in 5 seconds, or a 403, opens the session with a notice.
 - `govrun run` exits non-zero with the reason when a model call fails (a refused key, a provider down), and a failed child's spend is still charged to its parent.
 
 ## 0.1.0

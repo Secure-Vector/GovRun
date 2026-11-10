@@ -731,10 +731,10 @@ mod tests {
         assert!(!lines.contains('\u{2014}') && !lines.contains('\u{2013}'));
         assert!(start.pasteable() && start.quits());
         assert_eq!(start.hints(), &[("Enter", "keep"), ("Esc", "quit")]);
-        let later = KeyCard::rejected("XAI_API_KEY", "grok-4.7", "xAI", 403, false, Shell::Posix);
+        let later = KeyCard::rejected("XAI_API_KEY", "grok-4.7", "xAI", 401, false, Shell::Posix);
         assert!(
             format!("{:?}", later.lines())
-                .contains("xAI rejected this key (403). Paste another, Esc to close")
+                .contains("xAI rejected this key (401). Paste another, Esc to close")
         );
         assert!(!later.quits());
         assert_eq!(

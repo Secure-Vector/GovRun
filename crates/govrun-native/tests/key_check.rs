@@ -55,6 +55,8 @@ impl Provider for Scripted {
             KeyCheck::Unknown("no answer in 5 s".into())
         } else if self.key.contains("five") {
             KeyCheck::of_status(503)
+        } else if self.key.contains("forbid") {
+            KeyCheck::of_status(403)
         } else {
             KeyCheck::Ok
         }
@@ -474,4 +476,60 @@ fn a_headless_run_on_a_rejected_key_fails_with_the_reason() {
     assert!(err.contains("authentication failed"), "{err}");
     assert!(!err.contains("sk-test"), "{err}");
     assert_eq!(counts.checks.load(Ordering::SeqCst), 0);
+}
+
+/// A 403 on the model list is not a wrong key (a key without the scope to
+/// list models, a gateway): the session opens with a notice, never the
+/// card that only lets you quit.
+#[test]
+fn a_403_on_the_model_list_does_not_lock_you_out() {
+    let Some(mut r) = harness(
+        "qwen3.8-max",
+        "DASHSCOPE_API_KEY",
+        "sk-test-forbid-dashscope-08",
+        true,
+    ) else {
+        return;
+    };
+    r.h.check_start_key();
+    r.h.submit("hello");
+    r.h.settle(WAIT);
+    assert!(r.h.pane.key_card.is_none(), "not locked out");
+    assert!(noticed(
+        &r.h,
+        "could not check the key: the vendor does not let this key list models (403), it will be tried on the first call"
+    ));
+    assert_eq!(r.counts.calls.load(Ordering::SeqCst), 1);
+}
+
+/// A key the vendor took is not asked again; a different key set later
+/// for the same variable is checked before it is used.
+#[test]
+fn a_new_key_for_an_accepted_variable_is_checked_again() {
+    const VAR: &str = "MINIMAX_API_KEY";
+    let Some(mut r) = harness("MiniMax-M3", VAR, "sk-test-good-minimax-09", true) else {
+        return;
+    };
+    r.h.check_start_key();
+    r.h.settle(WAIT);
+    assert_eq!(r.counts.checks.load(Ordering::SeqCst), 1);
+    r.h.act(PaneAction::Slash("/model MiniMax-M3".into()));
+    r.h.settle(WAIT);
+    assert_eq!(
+        r.counts.checks.load(Ordering::SeqCst),
+        1,
+        "same key, not asked"
+    );
+    assert!(govrun_core::session_keys::set(
+        VAR,
+        &SecretText::new("sk-test-bad-minimax-10".into())
+    ));
+    r.h.act(PaneAction::Slash("/model MiniMax-M3".into()));
+    r.h.settle(WAIT);
+    assert_eq!(
+        r.counts.checks.load(Ordering::SeqCst),
+        2,
+        "a new key is checked"
+    );
+    assert!(r.h.pane.key_card.as_ref().is_some_and(|c| c.is_rejected()));
 }

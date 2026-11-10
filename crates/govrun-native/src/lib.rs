@@ -596,7 +596,9 @@ pub struct Harness {
     /// A message sent while the key check ran: it goes once the check
     /// ends, unless the key was rejected.
     key_held: Option<String>,
-    /// Key variables the vendor took this session: not asked again.
+    /// Keys the vendor took this session, by variable and a hash of the
+    /// value ([`key_seen`], never the key): the same key is not asked
+    /// again, a new key for the same variable is.
     keys_ok: std::collections::BTreeSet<String>,
     /// The start's key is not settled yet (checked and rejected, or being
     /// checked): a rejected key's card quits on Esc until one is taken.
@@ -1653,6 +1655,16 @@ type GateSlot = Arc<Mutex<Arc<govrun_govern::Gate>>>;
 const KEY_CHECKING: &str = "checking key";
 /// The line for a second message, or a pick, while a key check runs.
 const KEY_CHECK_BUSY: &str = "checking key, send after it";
+
+/// `var` and a hash of the key a provider reads under it now: what
+/// [`Harness`] remembers of a key the vendor took (the key itself is
+/// never kept), so a different key for the same variable is checked.
+fn key_seen(var: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    govrun_core::session_keys::env_var(var).hash(&mut h);
+    format!("{var}:{:016x}", h.finish())
+}
 
 /// A key check running off the UI thread.
 struct KeyCheckRun {
@@ -3813,7 +3825,7 @@ impl Harness {
         let Some(var) = keycard::key_var(info, &choice) else {
             return false;
         };
-        if self.keys_ok.contains(&var) {
+        if self.keys_ok.contains(&key_seen(&var)) {
             return false;
         }
         let Some(factory) = self.key_providers.clone() else {
@@ -3895,7 +3907,7 @@ impl Harness {
         self.key_start_open = false;
         match &answer {
             govrun_provider::KeyCheck::Ok => {
-                self.keys_ok.insert(run.var.clone());
+                self.keys_ok.insert(key_seen(&run.var));
             }
             govrun_provider::KeyCheck::Unknown(why) => {
                 self.pane.apply(PaneEvent::Notice(format!(
@@ -6765,8 +6777,6 @@ impl Harness {
             govrun_core::session_keys::set(var, key)
         };
         if kept {
-            // A new key: checked again before it is used.
-            self.keys_ok.remove(var);
             self.pane
                 .apply(PaneEvent::Notice(keycard::key_set_line(var)));
             match choices::decision_of_key(model) {

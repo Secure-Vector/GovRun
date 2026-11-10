@@ -11,9 +11,9 @@ use std::time::{Duration, Instant};
 /// macOS its slowest setting is about two seconds).
 pub const FIRST_GAP: Duration = Duration::from_millis(2100);
 /// The longest gap between two later repeats.
-pub const REPEAT_GAP: Duration = Duration::from_millis(150);
+pub const REPEAT_GAP: Duration = Duration::from_millis(120);
 /// Rapid repeats seen (after the first) before recording starts.
-pub const RAPID_REPEATS: u32 = 2;
+pub const RAPID_REPEATS: u32 = 3;
 /// No Space for this long while recording: the key was let go.
 pub const RELEASE: Duration = Duration::from_millis(300);
 
@@ -212,14 +212,15 @@ mod tests {
         assert_eq!(h.space(ms(t0, 500)), Step::Warmup);
         assert!(h.warming());
         assert_eq!(h.space(ms(t0, 580)), Step::Warmup);
-        // The warmup typed three spaces: all three come back.
-        assert_eq!(h.space(ms(t0, 660)), Step::Start { remove: 3 });
+        assert_eq!(h.space(ms(t0, 660)), Step::Warmup);
+        // The warmup typed four spaces: all four come back.
+        assert_eq!(h.space(ms(t0, 740)), Step::Start { remove: 4 });
         assert!(h.recording());
         for i in 1..20 {
-            assert_eq!(h.space(ms(t0, 660 + i * 80)), Step::Keep);
-            assert_eq!(h.tick(ms(t0, 700 + i * 80)), None);
+            assert_eq!(h.space(ms(t0, 740 + i * 80)), Step::Keep);
+            assert_eq!(h.tick(ms(t0, 780 + i * 80)), None);
         }
-        let last = ms(t0, 660 + 19 * 80);
+        let last = ms(t0, 740 + 19 * 80);
         assert_eq!(h.tick(last + Duration::from_millis(250)), None);
         assert_eq!(
             h.tick(last + Duration::from_millis(300)),
@@ -228,6 +229,18 @@ mod tests {
         assert!(!h.recording());
         // Idle again: the next press types.
         assert_eq!(h.space(last + Duration::from_secs(1)), Step::Type);
+    }
+
+    /// Spaces tapped by hand, fast (140 ms apart): never a recording.
+    #[test]
+    fn five_fast_taps_never_record() {
+        let t0 = Instant::now();
+        let mut h = HoldDetector::default();
+        for i in 0..5 {
+            let s = h.space(ms(t0, i * 140));
+            assert!(matches!(s, Step::Type | Step::Warmup), "{i}: {s:?}");
+            assert!(!h.recording(), "{i}");
+        }
     }
 
     #[test]

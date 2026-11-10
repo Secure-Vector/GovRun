@@ -326,7 +326,7 @@ pub const KEY_CHECK_DEADLINE: Duration = Duration::from_secs(5);
 pub enum KeyCheck {
     /// The vendor took the key.
     Ok,
-    /// The vendor refused the key: HTTP 401 or 403.
+    /// The vendor refused the key: HTTP 401.
     Rejected { status: u16 },
     /// No answer either way: the network, the time running out, a 5xx or
     /// a 429. The reason, never the key.
@@ -347,13 +347,17 @@ impl KeyCheck {
         }
     }
 
-    /// The check for an HTTP status: 2xx takes the key, 401 and 403
-    /// refuse it, 404 and 405 mean the endpoint has no model list, and
-    /// anything else (a 429, a 5xx) says nothing about the key.
+    /// The check for an HTTP status: 2xx takes the key, 401 refuses it,
+    /// 404 and 405 mean the endpoint has no model list, and anything else
+    /// says nothing about the key: a 403 (a valid key may lack the scope
+    /// to list models, or a gateway may refuse the list), a 429, a 5xx.
     pub fn of_status(status: u16) -> KeyCheck {
         match status {
             200..=299 => KeyCheck::Ok,
-            401 | 403 => KeyCheck::Rejected { status },
+            401 => KeyCheck::Rejected { status },
+            403 => {
+                KeyCheck::Unknown("the vendor does not let this key list models (403)".to_string())
+            }
             404 | 405 => KeyCheck::Skipped,
             429 => KeyCheck::Unknown("rate limited (HTTP 429)".to_string()),
             s => KeyCheck::Unknown(format!("HTTP {s}")),

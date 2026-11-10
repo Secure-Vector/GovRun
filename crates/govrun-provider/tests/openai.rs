@@ -999,7 +999,7 @@ fn catalog_wiring_matches_the_providers_docs() {
 }
 
 /// The key check asks `GET {base}/models` with the bearer key and never
-/// posts a generation: 200 takes the key, 401 and 403 refuse it, a 5xx
+/// posts a generation: 200 takes the key, 401 refuses it, a 403, a 5xx
 /// or a 429 says nothing, a 404 means no model list to ask.
 #[tokio::test]
 async fn the_key_check_lists_models_and_reads_the_status() {
@@ -1007,7 +1007,10 @@ async fn the_key_check_lists_models_and_reads_the_status() {
     for (status, want) in [
         (200, KeyCheck::Ok),
         (401, KeyCheck::Rejected { status: 401 }),
-        (403, KeyCheck::Rejected { status: 403 }),
+        (
+            403,
+            KeyCheck::Unknown("the vendor does not let this key list models (403)".into()),
+        ),
         (503, KeyCheck::Unknown("HTTP 503".into())),
         (429, KeyCheck::Unknown("rate limited (HTTP 429)".into())),
         (404, KeyCheck::Skipped),
