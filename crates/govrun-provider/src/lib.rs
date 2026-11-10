@@ -41,8 +41,9 @@ pub use pin::{
 };
 pub use transport::{CALL_DEADLINE, CALL_DEADLINE_MAX, call_deadline, valid_tool_id};
 pub use types::{
-    Block, Effort, Image, ImageMedia, Message, NullSink, ProviderError, Request, Response, Role,
-    StopReason, StreamEvent, StreamSink, SystemBlock, ToolSpec, Usage, VecSink,
+    Block, Effort, Image, ImageMedia, KEY_CHECK_DEADLINE, KeyCheck, Message, NullSink,
+    ProviderError, Request, Response, Role, StopReason, StreamEvent, StreamSink, SystemBlock,
+    ToolSpec, Usage, VecSink,
 };
 
 /// A model provider. One instance serves one model.
@@ -65,5 +66,19 @@ pub trait Provider: Send + Sync {
     /// providers with one fixed endpoint and one key.
     fn audit_route(&self) -> Option<String> {
         None
+    }
+
+    /// True when [`Provider::check_key`] sends a request: a provider with
+    /// a key and a free model list to ask. Cheap, no network.
+    fn checks_key(&self) -> bool {
+        false
+    }
+
+    /// Asks the vendor whether it takes the key, with a free request (a
+    /// model list, never a generation, no tokens) to the same endpoint,
+    /// pin and TLS as the provider's calls, within
+    /// [`KEY_CHECK_DEADLINE`]. [`KeyCheck::Skipped`] by default.
+    async fn check_key(&self) -> KeyCheck {
+        KeyCheck::Skipped
     }
 }

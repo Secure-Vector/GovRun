@@ -1,0 +1,35 @@
+[package]
+name = "govrun-voice"
+authors.workspace = true
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Voice input for the GovRun harness: OpenAI's Whisper base.en model run on this machine."
+repository.workspace = true
+
+[dependencies]
+govrun-core = { path = "../govrun-core" }
+sha2 = "0.10"
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "macros", "time", "fs", "io-util"] }
+reqwest = { version = "0.12", default-features = false, features = ["json"] }
+serde_json = { workspace = true }
+
+# The speech engine (whisper.cpp, built in) and the microphone: macOS only
+# in this version. Elsewhere voice reports that it is not in this build.
+[target.'cfg(target_os = "macos")'.dependencies]
+# Metal on macOS: partial words decode about twice as fast; whisper.cpp
+# falls back to the CPU where Metal is missing.
+whisper-rs = { version = "0.16", features = ["metal"] }
+cpal = "0.18"
+
+# TLS as in govrun-native: rustls except on Windows, where SChannel is used.
+[target.'cfg(not(windows))'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+
+[target.'cfg(windows)'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["native-tls"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }

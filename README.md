@@ -51,6 +51,22 @@ govrun --enforce                     # stop denied calls, ask before risky ones
 
 MCP servers: `/mcp add <name> <command…>` or `/mcp add <name> --url https://…`, each pinned to its host. Web search works without a key for instant answers and Wikipedia; `BRAVE_API_KEY` or `TAVILY_API_KEY` gives full results.
 
+## Voice
+
+Talk instead of typing. Speech becomes text on this machine; audio is never saved or sent.
+
+- `/voice on` turns it on: hold Space a moment and it starts listening; the words show dimmed as you talk, then land in the input and wait for Enter. Esc cancels.
+- `/voice tap`: tap Space to start, tap again to send. `/voice off` turns it off.
+- The first `/voice` asks before it downloads anything.
+- Model: OpenAI Whisper base.en, English only, 74 M parameters. MIT, Copyright (c) 2022 OpenAI.
+- One-time download: 148 MB (147,964,194 bytes) from `ghcr.io/secure-vector/whisper-base-en`, stored in `<data dir>/models`.
+- Running it: about 142 MiB on disk and about 388 MB of RAM while transcribing. CPU only, no GPU needed. Speed depends on the machine.
+- No Python, PyTorch or ffmpeg needed (those are for OpenAI's Python package): the engine is built into GovRun.
+- `govrun voice status` shows the model and its check; `govrun voice remove` deletes it.
+- OpenAI's specification: [github.com/openai/whisper](https://github.com/openai/whisper) (model table and requirements) and the [model card](https://github.com/openai/whisper/blob/main/model-card.md).
+- If holding Space never starts recording, use `/voice tap`, or raise Key Repeat in System Settings > Keyboard.
+- macOS for now.
+
 ## Install
 
 `npm i -g govrun`, a binary from the [GitHub Release](https://github.com/Secure-Vector/GovRun/releases) with `SHA256SUMS` beside it, or `cargo install --path crates/govrun` in a clone. macOS, Linux and Windows 10 1809+; Bedrock needs `--features bedrock` at build time.

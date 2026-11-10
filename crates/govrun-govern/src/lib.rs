@@ -3669,6 +3669,15 @@ impl Gate {
         }
     }
 
+    /// The `KeyCheck` row: the key for `provider` was checked, `outcome`
+    /// what the vendor said. Never the key.
+    pub fn key_check(&self, provider: &str, outcome: &str) {
+        self.emit(EventKind::KeyCheck {
+            provider: provider.to_string(),
+            outcome: outcome.to_string(),
+        });
+    }
+
     /// The `DecisionSlot` row: the session's decision model is now `model`
     /// (`None`: no decision model).
     pub fn decision_slot(&self, model: Option<&str>) {

@@ -32,6 +32,7 @@ govrun-team = { path = "../govrun-team" }
 govrun-provider = { path = "../govrun-provider" }
 govrun-govern = { path = "../govrun-govern" }
 govrun-mcp = { path = "../govrun-mcp" }
+govrun-voice = { path = "../govrun-voice" }
 serde_json = { workspace = true }
 clap = { workspace = true }
 uuid = { workspace = true }

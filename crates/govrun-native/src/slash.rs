@@ -152,6 +152,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "the bell and desktop notice when a turn ends or an approval waits: /notify on|off, saved to your config",
     ),
     (
+        "/voice",
+        "talk instead of typing: hold space, words land in the input (runs on this machine): /voice on|tap|off, saved to your config",
+    ),
+    (
         "/mouse",
         "release the mouse to select text with the terminal: /mouse off|on",
     ),
@@ -238,7 +242,7 @@ pub const PALETTE_GROUPS: &[(&str, &[&str])] = &[
     ),
     (
         "Leave",
-        &["/help", "/history", "/notify", "/rewind", "/quit"],
+        &["/help", "/history", "/notify", "/voice", "/rewind", "/quit"],
     ),
 ];
 
@@ -252,6 +256,18 @@ pub enum UndoArg {
     Nth(usize),
     /// `u<j>`: the j-th undo of the session, taken back.
     Undo(usize),
+}
+
+/// What `/voice` does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VoiceArg {
+    /// Bare: on when off, off when on.
+    Toggle,
+    /// On, Space held talks.
+    Hold,
+    /// On, Space tapped starts and stops.
+    Tap,
+    Off,
 }
 
 /// The palette's, `?`'s and the `/decide` card's line for `/decide`.
@@ -544,6 +560,8 @@ pub enum Slash {
     /// `/transcript quiet|rows`: `Some(true)` shows every tool call as a
     /// row; `None` shows the setting.
     Transcript(Option<bool>),
+    /// `/voice`, `/voice hold|tap|off`.
+    Voice(VoiceArg),
     /// `/help`, or `/help <command>` (`Some`, the name as typed).
     Help(Option<String>),
     Quit,
@@ -995,6 +1013,18 @@ pub fn parse(input: &str) -> Result<Slash, String> {
             Some("off") => Some(false),
             Some(other) => return Err(format!("unknown /mouse {other} · /mouse on or /mouse off")),
         }),
+        "/voice" => Slash::Voice(match arg {
+            None => VoiceArg::Toggle,
+            // `hold`: the earlier word, kept working, not listed.
+            Some("on" | "hold") => VoiceArg::Hold,
+            Some("tap") => VoiceArg::Tap,
+            Some("off") => VoiceArg::Off,
+            Some(other) => {
+                return Err(format!(
+                    "unknown /voice {other} · /voice on, /voice tap or /voice off"
+                ));
+            }
+        }),
         "/notify" => Slash::Notify(match arg {
             None => None,
             Some("on") => Some(true),
@@ -1211,6 +1241,14 @@ pub const ARGS: &[(&str, &[ArgWord])] = &[
         ],
     ),
     (
+        "/voice",
+        &[
+            ("on", "", "hold space a moment and it starts listening"),
+            ("tap", "", "tap space to start, tap again to send"),
+            ("off", "", "no voice"),
+        ],
+    ),
+    (
         "/mouse",
         &[
             ("on", "", "the harness takes the mouse"),
@@ -1295,6 +1333,7 @@ pub const HINTS: &[(&str, &str)] = &[
     ("/history", "[clear]"),
     ("/notify", "[on|off]"),
     ("/mouse", "[on|off]"),
+    ("/voice", "[on|tap|off]"),
     ("/transcript", "[quiet|rows]"),
     ("/launcher", "[on|off|status]"),
     ("/help", "[<command>|all]"),
@@ -1641,6 +1680,16 @@ mod tests {
         assert_eq!(parse("/notify on"), Ok(Slash::Notify(Some(true))));
         assert_eq!(parse("/notify off"), Ok(Slash::Notify(Some(false))));
         assert_eq!(parse("/notify"), Ok(Slash::Notify(None)));
+        assert_eq!(parse("/voice"), Ok(Slash::Voice(VoiceArg::Toggle)));
+        assert_eq!(parse("/voice on"), Ok(Slash::Voice(VoiceArg::Hold)));
+        assert_eq!(parse("/voice hold"), Ok(Slash::Voice(VoiceArg::Hold)));
+        assert_eq!(
+            arg_words("/voice").iter().map(|w| w.0).collect::<Vec<_>>(),
+            ["on", "tap", "off"]
+        );
+        assert_eq!(parse("/voice tap"), Ok(Slash::Voice(VoiceArg::Tap)));
+        assert_eq!(parse("/voice off"), Ok(Slash::Voice(VoiceArg::Off)));
+        assert!(parse("/voice loud").is_err());
         assert!(parse("/notify loud").is_err());
         assert_eq!(
             arg_words("/notify").iter().map(|w| w.0).collect::<Vec<_>>(),

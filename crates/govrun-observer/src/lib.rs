@@ -257,6 +257,7 @@ impl Observer {
             | EventKind::ModelCallStarted { .. }
             | EventKind::UsageMissing { .. }
             | EventKind::DecisionSlot { .. }
+            | EventKind::KeyCheck { .. }
             | EventKind::Interrupted { .. }
             | EventKind::Undo { .. }
             | EventKind::Rewind { .. }

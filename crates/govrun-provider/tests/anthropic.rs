@@ -1083,3 +1083,30 @@ fn the_call_ceiling_scales_with_the_requested_output() {
         Duration::from_secs(90)
     );
 }
+
+/// The key check asks `GET /v1/models` with `x-api-key` and
+/// `anthropic-version`, never `/v1/messages`.
+#[tokio::test]
+async fn the_key_check_lists_models_with_the_key_header() {
+    use govrun_provider::{KeyCheck, Provider};
+    for (status, want) in [
+        (200, KeyCheck::Ok),
+        (401, KeyCheck::Rejected { status: 401 }),
+        (500, KeyCheck::Unknown("HTTP 500".into())),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v1/models"))
+            .and(header("x-api-key", KEY))
+            .and(header("anthropic-version", "2023-06-01"))
+            .respond_with(ResponseTemplate::new(status))
+            .mount(&server)
+            .await;
+        let p = provider(&server);
+        assert!(p.checks_key());
+        assert_eq!(p.check_key().await, want, "HTTP {status}");
+        let got = server.received_requests().await.unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].url.path(), "/v1/models");
+    }
+}

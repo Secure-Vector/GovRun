@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde_json::Value;
 
 use crate::anthropic::RetryPolicy;
-use crate::types::{ProviderError, StreamEvent, StreamSink};
+use crate::types::{KEY_CHECK_DEADLINE, KeyCheck, ProviderError, StreamEvent, StreamSink};
 
 /// Wait before retry number `attempt` (0-based): the server's `retry-after`
 /// when given, else exponential backoff with a little jitter; never more
@@ -288,6 +288,17 @@ impl Lines {
             .trim()
             .to_string();
         (!s.is_empty()).then_some(s)
+    }
+}
+
+/// Sends a key check's request (a model list) within
+/// [`KEY_CHECK_DEADLINE`]: the status decides ([`KeyCheck::of_status`]);
+/// no answer is [`KeyCheck::Unknown`] with the reason, `secret` scrubbed.
+pub(crate) async fn send_key_check(rb: reqwest::RequestBuilder, secret: &str) -> KeyCheck {
+    match tokio::time::timeout(KEY_CHECK_DEADLINE, rb.send()).await {
+        Err(_) => KeyCheck::Unknown(format!("no answer in {} s", KEY_CHECK_DEADLINE.as_secs())),
+        Ok(Err(e)) => KeyCheck::Unknown(scrub(&e.to_string(), secret)),
+        Ok(Ok(resp)) => KeyCheck::of_status(resp.status().as_u16()),
     }
 }
 

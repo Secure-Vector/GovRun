@@ -102,9 +102,40 @@ pub fn is_set(name: &str) -> bool {
     get(name).is_some()
 }
 
+/// Names whose pasted key wins over the environment's: the vendor
+/// rejected the exported key and the card kept another for this session.
+static OVER_ENV: LazyLock<RwLock<BTreeSet<String>>> =
+    LazyLock::new(|| RwLock::new(BTreeSet::new()));
+
+/// Stores `value` under `name` as [`set`] does, and makes it win over the
+/// environment's value for this process (the exported key was rejected;
+/// the environment itself is never changed).
+pub fn set_over_env(name: &str, value: &SecretText) -> bool {
+    if !set(name, value) {
+        return false;
+    }
+    if let Ok(mut m) = OVER_ENV.write() {
+        m.insert(name.to_string());
+    }
+    true
+}
+
+/// The pasted key under `name` when it wins over the environment's.
+fn over_env(name: &str) -> Option<String> {
+    if !ANY.load(Ordering::Acquire) {
+        return None;
+    }
+    let over = OVER_ENV.read().is_ok_and(|m| m.contains(name));
+    if over { get(name) } else { None }
+}
+
 /// A variable as a provider reads it: the environment's value when it is
-/// set and not blank, else the key pasted for this session.
+/// set and not blank, else the key pasted for this session (a paste that
+/// replaced a rejected exported key comes first, [`set_over_env`]).
 pub fn env_var(name: &str) -> Option<String> {
+    if let Some(v) = over_env(name) {
+        return Some(v);
+    }
     std::env::var(name)
         .ok()
         .filter(|v| !v.trim().is_empty())
@@ -170,6 +201,9 @@ fn set_from_command(name: &str, value: &SecretText) -> bool {
 /// words it: `key: env`, `key: session` (pasted on the card) or
 /// `key: key_command`. `None` when there is no key.
 pub fn source(name: &str) -> Option<&'static str> {
+    if over_env(name).is_some() {
+        return Some("key: session");
+    }
     if std::env::var(name).is_ok_and(|v| !v.trim().is_empty()) {
         return Some("key: env");
     }
@@ -288,6 +322,9 @@ pub fn resolve(name: &str) -> Option<String> {
 
 /// [`resolve`] reading the environment through `env`.
 pub fn resolve_with(name: &str, env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    if let Some(v) = over_env(name) {
+        return Some(v);
+    }
     if let Some(v) = env(name).filter(|v| !v.trim().is_empty()) {
         return Some(v);
     }
@@ -483,6 +520,36 @@ mod tests {
         );
         assert!(std::env::var(VAR).is_err(), "never set_var");
         assert!(command_error(VAR).is_none());
+    }
+
+    /// A key kept on the card after the vendor rejected the exported one
+    /// wins over the environment for this process; the environment is
+    /// never changed.
+    #[test]
+    fn a_replacement_for_a_rejected_env_key_wins_over_the_env() {
+        const VAR: &str = "GOVRUN_KEYCHECK_OVER_KEY";
+        let env = |k: &str| (k == VAR).then(|| "sk-test-from-env-rejected".to_string());
+        assert!(set(VAR, &SecretText::new("sk-test-plain-paste".into())));
+        assert_eq!(
+            resolve_with(VAR, &env).as_deref(),
+            Some("sk-test-from-env-rejected"),
+            "a plain paste never beats the environment"
+        );
+        assert!(!set_over_env(
+            "PATH",
+            &SecretText::new("sk-test-nope-nope".into())
+        ));
+        assert!(set_over_env(
+            VAR,
+            &SecretText::new("sk-test-replacement".into())
+        ));
+        assert_eq!(
+            resolve_with(VAR, &env).as_deref(),
+            Some("sk-test-replacement")
+        );
+        assert_eq!(env_var(VAR).as_deref(), Some("sk-test-replacement"));
+        assert_eq!(source(VAR), Some("key: session"));
+        assert!(std::env::var(VAR).is_err(), "never in the environment");
     }
 
     #[cfg(unix)]

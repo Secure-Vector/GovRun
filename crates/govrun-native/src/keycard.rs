@@ -132,6 +132,12 @@ pub struct KeyCard {
     /// The card is for a decision model (`model` is a `[[decision]]`
     /// id): a kept key picks it into the decision slot, never the LLM's.
     pub decision: bool,
+    /// The vendor rejected the key the session had (the key check): the
+    /// line saying so, never the key.
+    rejected: Option<String>,
+    /// Esc leaves govrun rather than closing the card: a rejected key at
+    /// the start, before the input ever opened.
+    quits: bool,
 }
 
 impl std::fmt::Debug for KeyCard {
@@ -182,7 +188,42 @@ impl KeyCard {
             failure,
             note: None,
             decision: false,
+            rejected: None,
+            quits: false,
         }
+    }
+
+    /// The card for a key the vendor rejected (HTTP `status`) on the key
+    /// check: `<Provider> rejected this key (401). Paste another, Esc to
+    /// quit` (`quits`, at the start) or `..., Esc to close`.
+    pub fn rejected(
+        var: &str,
+        model: &str,
+        provider: &str,
+        status: u16,
+        quits: bool,
+        shell: Shell,
+    ) -> KeyCard {
+        let mut c = KeyCard::new(
+            Need::Key {
+                var: var.to_string(),
+            },
+            model,
+            shell,
+        );
+        c.rejected = Some(rejected_line(provider, status, quits));
+        c.quits = quits;
+        c
+    }
+
+    /// Whether the vendor rejected the session's key ([`KeyCard::rejected`]).
+    pub fn is_rejected(&self) -> bool {
+        self.rejected.is_some()
+    }
+
+    /// Esc leaves govrun ([`KeyCard::rejected`] at the start).
+    pub fn quits(&self) -> bool {
+        self.quits
     }
 
     /// The card for a decision model's key: a kept key picks `id` into
@@ -255,6 +296,9 @@ impl KeyCard {
                 govrun_provider::access::NOT_ENABLED
             );
         }
+        if self.rejected.is_some() {
+            return format!("key rejected · {}", self.var().unwrap_or_default());
+        }
         format!("key needed · {}", self.var().unwrap_or("AWS credentials"))
     }
 
@@ -315,6 +359,9 @@ impl KeyCard {
         if let Some(f) = &self.failure {
             out.push(CardLine::Warning(f.clone()));
         }
+        if let Some(r) = &self.rejected {
+            out.push(CardLine::Warning(r.clone()));
+        }
         out.push(CardLine::Blank);
         let first = if self.pasteable() {
             out.push(CardLine::Field {
@@ -348,8 +395,12 @@ impl KeyCard {
 
     /// The footer's keys.
     pub fn hints(&self) -> &'static [(&'static str, &'static str)] {
-        if self.pasteable() {
+        if self.pasteable() && self.quits {
+            &[("Enter", "keep"), ("Esc", "quit")]
+        } else if self.pasteable() {
             &[("Enter", "keep"), ("Esc", "cancel"), ("Ctrl-D", "quit")]
+        } else if self.quits {
+            &[("Esc", "quit")]
         } else {
             &[("Esc", "close"), ("Ctrl-D", "quit")]
         }
@@ -360,6 +411,10 @@ impl KeyCard {
         match &self.need {
             Need::Key { var } if self.decision => format!(
                 "{} not picked · {var} not set · the decision model stays as it was",
+                self.model
+            ),
+            Need::Key { var } if self.rejected.is_some() => format!(
+                "{} stays selected · {var} was rejected, the next call will fail",
                 self.model
             ),
             Need::Key { var } => format!("{} stays selected · {var} not set", self.model),
@@ -433,7 +488,6 @@ pub fn need(id: &str, choice: &Choice, env: &dyn Fn(&str) -> Option<String>) -> 
         return None;
     }
     let set = |v: &str| env(v).is_some_and(|x| !x.trim().is_empty());
-    let chosen = choice.key_env.clone().filter(|v| !v.trim().is_empty());
     let var = match m.api {
         ProviderKind::Ollama | ProviderKind::Google => return None,
         ProviderKind::Bedrock => {
@@ -456,18 +510,38 @@ pub fn need(id: &str, choice: &Choice, env: &dyn Fn(&str) -> Option<String>) -> 
                 .unwrap_or_else(|| ANY_REGION.to_string());
             return Some(Need::Aws { profile, region });
         }
-        ProviderKind::Openai if m.compatible_endpoint().is_some() => m.key_env.clone()?,
-        ProviderKind::Anthropic => chosen.unwrap_or_else(|| "ANTHROPIC_API_KEY".to_string()),
-        ProviderKind::Openai => chosen
-            .filter(|_| {
-                choice
-                    .provider
-                    .as_deref()
-                    .is_some_and(|p| p.starts_with("openai"))
-            })
-            .unwrap_or_else(|| "OPENAI_API_KEY".to_string()),
+        ProviderKind::Openai | ProviderKind::Anthropic => key_var(m, choice)?,
     };
     (!set(&var)).then_some(Need::Key { var })
+}
+
+/// The line a rejected key's card shows: plain words, never the key.
+pub fn rejected_line(provider: &str, status: u16, quits: bool) -> String {
+    let close = if quits { "quit" } else { "close" };
+    format!("{provider} rejected this key ({status}). Paste another, Esc to {close}")
+}
+
+/// The variable the provider for `m` reads its key from (the workspace's
+/// `key_env` for Anthropic, and for OpenAI when the configured provider
+/// is OpenAI; a catalog vendor's own variable). `None` for a model with
+/// no key variable (local, Bedrock, Google).
+pub fn key_var(m: &govrun_provider::ModelInfo, choice: &Choice) -> Option<String> {
+    let chosen = choice.key_env.clone().filter(|v| !v.trim().is_empty());
+    match m.api {
+        ProviderKind::Openai if m.compatible_endpoint().is_some() => m.key_env.clone(),
+        ProviderKind::Anthropic => Some(chosen.unwrap_or_else(|| "ANTHROPIC_API_KEY".to_string())),
+        ProviderKind::Openai => Some(
+            chosen
+                .filter(|_| {
+                    choice
+                        .provider
+                        .as_deref()
+                        .is_some_and(|p| p.starts_with("openai"))
+                })
+                .unwrap_or_else(|| "OPENAI_API_KEY".to_string()),
+        ),
+        ProviderKind::Ollama | ProviderKind::Google | ProviderKind::Bedrock => None,
+    }
 }
 
 /// A pick of `id` (from the list or `/model <id>`): when [`need`] finds
@@ -636,6 +710,36 @@ mod tests {
             } else {
                 Shell::Posix
             }
+        );
+    }
+
+    /// A rejected key's card: plain words, no dash, the status and the
+    /// way out; Esc quits at the start and closes in the session.
+    #[test]
+    fn a_rejected_key_card_says_who_refused_it_and_how_to_go_on() {
+        let start = KeyCard::rejected(
+            "DEEPSEEK_API_KEY",
+            "deepseek-v4-pro",
+            "DeepSeek",
+            401,
+            true,
+            Shell::Posix,
+        );
+        assert_eq!(start.title(), "key rejected · DEEPSEEK_API_KEY");
+        let lines = format!("{:?}", start.lines());
+        assert!(lines.contains("DeepSeek rejected this key (401). Paste another, Esc to quit"));
+        assert!(!lines.contains('\u{2014}') && !lines.contains('\u{2013}'));
+        assert!(start.pasteable() && start.quits());
+        assert_eq!(start.hints(), &[("Enter", "keep"), ("Esc", "quit")]);
+        let later = KeyCard::rejected("XAI_API_KEY", "grok-4.7", "xAI", 403, false, Shell::Posix);
+        assert!(
+            format!("{:?}", later.lines())
+                .contains("xAI rejected this key (403). Paste another, Esc to close")
+        );
+        assert!(!later.quits());
+        assert_eq!(
+            later.cancel_line(),
+            "grok-4.7 stays selected · XAI_API_KEY was rejected, the next call will fail"
         );
     }
 

@@ -316,6 +316,51 @@ impl StreamSink for VecSink {
     }
 }
 
+/// How long a key check ([`crate::Provider::check_key`]) waits for the
+/// vendor before it gives up and lets the session start.
+pub const KEY_CHECK_DEADLINE: Duration = Duration::from_secs(5);
+
+/// What a key check found: a free request (a model list, never a
+/// generation) sent with the key the provider's calls carry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeyCheck {
+    /// The vendor took the key.
+    Ok,
+    /// The vendor refused the key: HTTP 401 or 403.
+    Rejected { status: u16 },
+    /// No answer either way: the network, the time running out, a 5xx or
+    /// a 429. The reason, never the key.
+    Unknown(String),
+    /// No free check for this provider (local, Bedrock, an endpoint with
+    /// no model list, no key to check).
+    Skipped,
+}
+
+impl KeyCheck {
+    /// The word the audit records: `ok`, `rejected`, `unknown`, `skipped`.
+    pub fn outcome(&self) -> &'static str {
+        match self {
+            KeyCheck::Ok => "ok",
+            KeyCheck::Rejected { .. } => "rejected",
+            KeyCheck::Unknown(_) => "unknown",
+            KeyCheck::Skipped => "skipped",
+        }
+    }
+
+    /// The check for an HTTP status: 2xx takes the key, 401 and 403
+    /// refuse it, 404 and 405 mean the endpoint has no model list, and
+    /// anything else (a 429, a 5xx) says nothing about the key.
+    pub fn of_status(status: u16) -> KeyCheck {
+        match status {
+            200..=299 => KeyCheck::Ok,
+            401 | 403 => KeyCheck::Rejected { status },
+            404 | 405 => KeyCheck::Skipped,
+            429 => KeyCheck::Unknown("rate limited (HTTP 429)".to_string()),
+            s => KeyCheck::Unknown(format!("HTTP {s}")),
+        }
+    }
+}
+
 /// Errors any provider can return. Messages never carry credentials.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum ProviderError {

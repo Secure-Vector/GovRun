@@ -1622,6 +1622,7 @@ pub fn watch_row(ev: &Event) -> Option<WatchRow> {
         | EventKind::ModelCallStarted { .. }
         | EventKind::Decision { .. }
         | EventKind::DecisionSlot { .. }
+        | EventKind::KeyCheck { .. }
         | EventKind::Interrupted { .. } => {
             return None;
         }

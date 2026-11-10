@@ -1317,3 +1317,84 @@ async fn a_silent_subagent_with_a_call_in_flight_is_not_idle() {
     p.cancel.cancel();
     rig.team.wait(&["agent-1".to_string()], &go()).await;
 }
+
+/// A session child that spent and then failed: the runner reads its cost
+/// file on the failure path too, keeps its partial answer, and the team
+/// charges the parent what it spent, not its grant or nothing.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failing_session_child_that_spent_is_charged_to_the_parent() {
+    use govrun_team::{ProcessRunner, SessionRunner};
+    let rig = Rig::new(TeamPolicy::default());
+    let argv = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let src = rig.ws.join("spent-cost");
+    std::fs::write(&src, "1234\n").unwrap();
+    // cp writes the cost file, then the child prints a partial answer and
+    // fails (no shell expansion of the task: it is a path).
+    let runner: Arc<dyn SessionRunner> = Arc::new(
+        ProcessRunner::new(
+            argv(&[
+                "/usr/bin/env",
+                "--",
+                "/bin/sh",
+                "-c",
+                "cp \"$0\" \"$1\"; echo half an answer; echo 'error: auth failed' >&2; exit 1",
+                "{task}",
+                "{cost_file}",
+            ]),
+            &rig.ws,
+        )
+        .unwrap(),
+    );
+    let spec = govrun_team::ChildSpec {
+        id: uuid::Uuid::new_v4(),
+        parent: rig.root,
+        name: "explore-1".into(),
+        task: src.display().to_string(),
+        model: MODEL.into(),
+        tools: vec!["read".into()],
+        budget_micro_usd: Some(7_000),
+        max_turns: 1,
+        depth: 1,
+        session_log: rig.ws.join(".govrun/sessions/p.explore-1.jsonl"),
+        observer: Arc::new(NullObserver),
+        lease: None,
+        extra_tools: Vec::new(),
+        floor: None,
+    };
+    match runner.run(&spec, go()).await {
+        Err(TeamError::ChildFailed {
+            why,
+            cost_micro_usd,
+            text,
+        }) => {
+            assert!(why.contains("exited with 1: error: auth failed"), "{why}");
+            assert_eq!(cost_micro_usd, Some(1_234));
+            assert_eq!(text, "half an answer");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    // Through the team: the member is failed, keeps the partial answer,
+    // and its spend reaches the parent's ledger.
+    let on = TeamPolicy {
+        allow_session: true,
+        ..TeamPolicy::default()
+    };
+    let rig2 = Rig::with_runner(on, Some(runner));
+    let p = view(&rig2, 0, Some(1_000_000));
+    let mut i = input(&src.display().to_string());
+    i.mode = Some(govrun_team::Mode::Session);
+    rig2.team.spawn(i, &p).unwrap();
+    rig2.team.wait(&[], &go()).await;
+    let m = rig2.team.members().remove(0);
+    assert_eq!(m.status, Status::Failed);
+    assert_eq!(m.cost_micro_usd, 1_234);
+    assert_eq!(rig2.team.children_cost(), 1_234, "charged to the parent");
+    let text = m.result.unwrap().text;
+    assert!(
+        text.starts_with("[failed: agent: session child exited with 1"),
+        "{text}"
+    );
+    assert!(text.ends_with("half an answer"), "{text}");
+}

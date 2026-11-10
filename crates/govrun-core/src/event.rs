@@ -226,6 +226,13 @@ pub enum EventKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<String>,
     },
+    /// The session's key was checked with the vendor before the input
+    /// opened (a free model list, never a generation): the provider and
+    /// the outcome (`ok`, `rejected`, `unknown`, `skipped`). Never the key.
+    KeyCheck {
+        provider: String,
+        outcome: String,
+    },
     /// A model call whose stream carried no usage report: the `ModelCall`
     /// row before it has zero tokens and zero cost, which means unknown, not
     /// free. Receipts count these apart and say so.

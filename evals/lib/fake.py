@@ -391,6 +391,10 @@ BEDROCK_MODELS = [_text_model(m) for m in (
     {"modelId": "amazon.titan-embed-text-v2:0", "inputModalities": ["TEXT"], "outputModalities": ["EMBEDDING"]}]
 
 
+# A fake key holding this is refused (401) by the key check and by calls.
+WRONG_KEY_MARK = "wrongkey"
+
+
 class Fake:
     def __init__(self, turns=None, port=0):
         self.turns = turns if isinstance(turns, dict) else list(turns or [])
@@ -400,6 +404,8 @@ class Fake:
         self.page = "<html><body><p>Notes.</p></body></html>"  # served at GET /page
         self.decision = None  # decision model answer mode, see DECISION_MODES
         self.bedrock_access = {}  # base model id -> AVAILABLE | NOT_AVAILABLE | DENIED
+        self.key_checks = []  # GET /v1/models, /models: (path, refused) per key check
+        self.refused_calls = 0  # model calls refused for a wrong key
         self.bedrock_models = list(BEDROCK_MODELS)
         self.control_calls = []  # (path, credential scope) of each control-plane GET
         self.mcp_seen = []  # remote MCP route: (method, auth header present) per POST
@@ -430,7 +436,18 @@ class Fake:
                 if self.path == "/reset":
                     fake.reset()
                     return self._send(200, b"{}")
+                if self.path.split("?")[0] in ("/v1/models", "/models"):
+                    # The key check: a key with WRONG_KEY_MARK in it is
+                    # refused; any other gets 404 (no model list), as before.
+                    refused = WRONG_KEY_MARK in self.key_text()
+                    with fake.lock:
+                        fake.key_checks.append((self.path, refused))
+                    if refused:
+                        return self._send(401, b'{"error":{"type":"authentication_error","message":"invalid key"}}')
                 self._send(404)
+
+            def key_text(self):
+                return self.headers.get("x-api-key") or self.headers.get("authorization") or ""
 
             def do_POST(self):
                 n = int(self.headers.get("Content-Length") or 0)
@@ -450,6 +467,10 @@ class Fake:
                 if bedrock is None and path not in ("/v1/messages", "/v1/chat/completions", "/chat/completions",
                                                     "/api/chat"):
                     return self._send(404)
+                if WRONG_KEY_MARK in self.key_text():
+                    with fake.lock:
+                        fake.refused_calls += 1
+                    return self._send(401, b'{"error":{"type":"authentication_error","message":"invalid key"}}')
                 with fake.lock:
                     call_no = len(fake.calls)
                     turn = fake.next_turn(body)
@@ -652,6 +673,7 @@ class Fake:
         with self.lock:
             self.calls, self.bodies, self.issued, self.counters = [], [], set(), {}
             self.control_calls = []
+            self.key_checks, self.refused_calls = [], 0
             if turns is not None:
                 self.turns = turns if isinstance(turns, dict) else list(turns)
 

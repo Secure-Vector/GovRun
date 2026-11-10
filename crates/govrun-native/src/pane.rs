@@ -418,6 +418,15 @@ pub enum PaneAction {
         key: String,
         ch: char,
     },
+    /// Voice: start recording (Space held, or tapped in tap mode).
+    VoiceStart,
+    /// Voice: stop recording and transcribe.
+    VoiceStop,
+    /// Voice: Esc or Ctrl-C while recording or transcribing: the audio
+    /// is dropped and the input is back as it was.
+    VoiceCancel,
+    /// Voice: `y` to the model download ask.
+    VoiceInstall,
 }
 
 /// `/model`'s picker: every catalog model, one selected.
@@ -808,6 +817,8 @@ pub struct PaneState {
     ctrl_c_cut: bool,
     /// A one-line hint over the input box.
     pub hint: Option<String>,
+    /// `/voice`: hold Space to talk (see [`crate::voice`]).
+    pub voice: crate::voice::VoiceUi,
     /// When the first Ctrl-C of a pair came: its hint shows for
     /// [`DOUBLE_CTRL_C`] and never over an open drawer's keys.
     pub ctrl_c_at: Option<Instant>,
@@ -1165,6 +1176,7 @@ impl PaneState {
             last_ctrl_c: None,
             ctrl_c_cut: false,
             hint: None,
+            voice: crate::voice::VoiceUi::default(),
             ctrl_c_at: None,
             resolved: Vec::new(),
             decision: None,
@@ -2926,6 +2938,11 @@ impl PaneState {
         if matches!(k.kind, KeyEventKind::Release | KeyEventKind::Repeat) {
             return PaneAction::None;
         }
+        // Voice first: while it records or transcribes, Esc and Ctrl-C
+        // cancel it and do nothing else; the download ask takes its key.
+        if let Some(a) = self.voice_key(&k, now) {
+            return a;
+        }
         // A key lets a held block's face go.
         if self.blocked_held() {
             self.reaction = None;
@@ -3267,6 +3284,15 @@ impl PaneState {
             // Ctrl+V: an image on the clipboard becomes an attachment
             // (text arrives as a paste, not as this key).
             KeyCode::Char('v') if ctrl => return PaneAction::PasteImage,
+            // Voice on: Space held (or tapped, in tap mode) talks.
+            KeyCode::Char(' ')
+                if k.modifiers.is_empty()
+                    && self.voice.on
+                    && self.list.is_none()
+                    && !self.input.starts_with('/') =>
+            {
+                return self.voice_space(now);
+            }
             KeyCode::Char(c) if !ctrl => {
                 self.input.push(c);
                 self.history_pos = None;
@@ -3278,6 +3304,213 @@ impl PaneState {
             _ => {}
         }
         PaneAction::None
+    }
+
+    /// Something else waits for a key (an ask, a list, a card): the
+    /// voice download ask is not shown over it.
+    pub fn voice_modal_open(&self) -> bool {
+        self.ask.is_some()
+            || self.list.is_some()
+            || self.picker.is_some()
+            || self.key_card.is_some()
+            || self.deleg_card.is_some()
+            || self.decide_card.is_some()
+            || self.decision_pick.is_some()
+    }
+
+    /// Voice's keys ahead of every other: the download ask's `y`, `n` or
+    /// Esc (other keys are ignored while it waits; Ctrl keys go on); Esc
+    /// during the download cancels it; while recording, Space, Esc and
+    /// Ctrl-C (other keys are ignored); while transcribing, Esc and Ctrl-C
+    /// (other keys type as usual, the words go after them). `None` lets
+    /// the key go on as usual.
+    fn voice_key(&mut self, k: &KeyEvent, now: Instant) -> Option<PaneAction> {
+        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+        if self.voice.offer {
+            // Another ask or card opened since: the offer is gone.
+            if self.voice_modal_open() {
+                self.voice.offer = false;
+                return None;
+            }
+            let plain = k.modifiers.difference(KeyModifiers::SHIFT).is_empty();
+            match k.code {
+                KeyCode::Char('y' | 'Y') if plain => {
+                    self.voice.offer = false;
+                    self.hint = None;
+                    return Some(PaneAction::VoiceInstall);
+                }
+                KeyCode::Char('n' | 'N') | KeyCode::Esc if plain => {
+                    self.voice.offer = false;
+                    self.hint = Some(crate::voice::DECLINED.to_string());
+                    return Some(PaneAction::None);
+                }
+                _ if ctrl => return None,
+                _ => return Some(PaneAction::None),
+            }
+        }
+        if self.voice.downloading && k.code == KeyCode::Esc && !self.voice.busy() {
+            self.voice.downloading = false;
+            return Some(PaneAction::VoiceCancel);
+        }
+        // Another key ends a hold that was only starting: its spaces stay.
+        if k.code != KeyCode::Char(' ') {
+            self.voice.hold.other();
+            if self.hint.as_deref() == Some(crate::voice::KEEP_HOLDING) {
+                self.hint = None;
+            }
+        }
+        if !self.voice.busy() {
+            return None;
+        }
+        let cancel = k.code == KeyCode::Esc || (ctrl && k.code == KeyCode::Char('c'));
+        if cancel {
+            self.voice_cancel();
+            return Some(PaneAction::VoiceCancel);
+        }
+        if self.voice.phase == crate::voice::Phase::Transcribing {
+            return None;
+        }
+        if k.code == KeyCode::Char(' ')
+            && k.modifiers.is_empty()
+            && self.voice.phase == crate::voice::Phase::Recording
+        {
+            if !self.voice.tap {
+                self.voice.hold.space(now);
+                return Some(PaneAction::None);
+            }
+            let early = self
+                .voice
+                .started
+                .is_some_and(|t| now.saturating_duration_since(t) < crate::voice::TAP_DEBOUNCE);
+            if !early {
+                return Some(PaneAction::VoiceStop);
+            }
+        }
+        Some(PaneAction::None)
+    }
+
+    /// A plain Space with voice on.
+    fn voice_space(&mut self, now: Instant) -> PaneAction {
+        use govrun_voice::hold::Step;
+        // Transcribing: a space typed meanwhile is a space.
+        if self.voice.busy() {
+            self.input.push(' ');
+            return PaneAction::None;
+        }
+        if self.voice.tap {
+            if self.input.is_empty() && self.chips.is_empty() {
+                return self.voice_begin(now, crate::voice::REC_TAP);
+            }
+            self.voice_type_space(None);
+            return PaneAction::None;
+        }
+        match self.voice.hold.space(now) {
+            Step::Type => self.voice_type_space(None),
+            Step::Warmup => self.voice_type_space(Some(crate::voice::KEEP_HOLDING)),
+            Step::Start { remove } => {
+                let mut taken = 0;
+                for _ in 0..remove {
+                    if self.input.ends_with(' ') {
+                        self.input.pop();
+                        taken += 1;
+                    }
+                }
+                let a = self.voice_begin(now, crate::voice::LISTENING);
+                self.voice.spaces = taken;
+                return a;
+            }
+            Step::Keep => {}
+        }
+        PaneAction::None
+    }
+
+    /// Types a space as the plain character arm does, with `hint` (or the
+    /// voice hint cleared).
+    fn voice_type_space(&mut self, hint: Option<&str>) {
+        self.input.push(' ');
+        self.history_pos = None;
+        self.history_draft = None;
+        self.hint = hint.map(str::to_string);
+    }
+
+    fn voice_begin(&mut self, now: Instant, hint: &str) -> PaneAction {
+        self.voice.spaces = 0;
+        self.voice.phase = crate::voice::Phase::Recording;
+        self.voice.saved = Some(self.input.clone());
+        self.voice.started = Some(now);
+        self.hint = Some(hint.to_string());
+        PaneAction::VoiceStart
+    }
+
+    /// Time passing: a released hold stops the recording; a warmup that
+    /// came to nothing clears its hint.
+    pub fn voice_tick(&mut self, now: Instant) -> PaneAction {
+        use govrun_voice::hold::Tick;
+        match self.voice.hold.tick(now) {
+            Some(Tick::Released)
+                if !self.voice.tap && self.voice.phase == crate::voice::Phase::Recording =>
+            {
+                PaneAction::VoiceStop
+            }
+            Some(Tick::Settled) => {
+                if self.hint.as_deref() == Some(crate::voice::KEEP_HOLDING) {
+                    self.hint = None;
+                }
+                PaneAction::None
+            }
+            _ => PaneAction::None,
+        }
+    }
+
+    /// Cancelled: the input as it was, voice idle.
+    pub fn voice_cancel(&mut self) {
+        self.voice_idle();
+        self.hint = Some(crate::voice::CANCELLED.to_string());
+    }
+
+    /// Voice could not go on: the input as it was, `why` in the footer.
+    pub fn voice_abort(&mut self, why: Option<String>) {
+        self.voice_idle();
+        self.hint = why;
+    }
+
+    /// The recording never started: the input as it was before the hold,
+    /// its spaces included, `why` in the footer.
+    pub fn voice_start_failed(&mut self, why: Option<String>) {
+        let spaces = std::mem::take(&mut self.voice.spaces);
+        self.voice_idle();
+        self.input.push_str(&" ".repeat(spaces));
+        self.hint = why;
+    }
+
+    fn voice_idle(&mut self) {
+        self.version += 1;
+        if let Some(saved) = self.voice.saved.take() {
+            self.input = saved;
+        }
+        self.voice.phase = crate::voice::Phase::Idle;
+        self.voice.started = None;
+        self.voice.partial = None;
+        self.voice.hold.reset();
+    }
+
+    /// The words heard, added at the end of the input (after anything
+    /// typed while they were worked out).
+    pub fn voice_insert(&mut self, said: &str) {
+        self.voice.saved = None;
+        self.voice_idle();
+        if !said.is_empty() {
+            self.input = govrun_voice::text::append(&self.input, said);
+        }
+        self.hint = None;
+    }
+
+    /// A piece of a long take decoded for good: into the input now, in
+    /// the normal style; the dim partial goes. A cancel still takes it out.
+    pub fn voice_commit(&mut self, said: &str) {
+        self.version += 1;
+        self.input = govrun_voice::text::append(&self.input, said);
+        self.voice.partial = None;
     }
 
     /// Full screen: the picker and the keys overlay (`?`) take their keys
@@ -3600,6 +3833,19 @@ impl PaneState {
         self.notices_said += 1;
         while self.notices.len() > NOTICE_KEEP {
             self.notices.pop_front();
+        }
+    }
+
+    /// Takes back the last notices while they start with `prefix`: a
+    /// "checking" line whose check ended with nothing to say.
+    pub fn withdraw_notice(&mut self, prefix: &str) {
+        while self
+            .notices
+            .back()
+            .is_some_and(|n| n.text.starts_with(prefix))
+        {
+            self.notices.pop_back();
+            self.notices_said = self.notices_said.saturating_sub(1);
         }
     }
 
@@ -4316,10 +4562,28 @@ impl PaneState {
         };
         match card.on_key(k) {
             CardKey::Stay => PaneAction::None,
+            // A key rejected at the start: Esc leaves, the input never
+            // opens on a key the vendor refused.
+            CardKey::Close if card.quits() => {
+                self.key_card = None;
+                PaneAction::Exit { interrupted: false }
+            }
             CardKey::Close => {
                 let line = card.cancel_line();
                 self.key_card = None;
                 self.items.push(Item::Info(line));
+                PaneAction::None
+            }
+            // A rejected key's card stays until a key long enough to be
+            // one is kept: the input never opens on the refused key.
+            CardKey::Keep(key)
+                if card.is_rejected()
+                    && key.expose().trim().len() < govrun_core::session_keys::MIN_REDACT_LEN =>
+            {
+                self.items.push(Item::Info(format!(
+                    "not kept · a key is at least {} characters",
+                    govrun_core::session_keys::MIN_REDACT_LEN
+                )));
                 PaneAction::None
             }
             CardKey::Keep(key) => {
@@ -6133,10 +6397,15 @@ fn render_depth(f: &mut Frame, area: Rect, s: &PaneState) {
     let last = s.input.rsplit('\n').next().unwrap_or("");
     let more = s.input.matches('\n').count();
     let inner = area.width.saturating_sub(4) as usize;
-    let shown = tail_to_width(last, inner.saturating_sub(if more > 0 { 6 } else { 0 }));
+    let (shown, partial) = with_partial(
+        last,
+        s.voice.partial.as_deref(),
+        inner.saturating_sub(if more > 0 { 6 } else { 0 }),
+    );
     let mut spans = vec![
         Span::styled(govrun_tui::glyph("› ", "> "), p.fg(TEXT)),
         Span::raw(shown),
+        Span::styled(partial, p.fg(MUTED)),
     ];
     if more > 0 {
         spans.push(Span::styled(
@@ -8041,6 +8310,27 @@ pub(crate) fn fit(s: &str, width: usize) -> String {
 }
 
 /// The end of `s` that fits in `width` columns (the input box scrolls).
+/// The input's last line with voice's dim partial after it, cut to
+/// `room` columns from the end: (the typed part, the partial part).
+pub(crate) fn with_partial(last: &str, partial: Option<&str>, room: usize) -> (String, String) {
+    let tail = partial.filter(|p| !p.is_empty()).map(|p| {
+        if last.is_empty() || last.ends_with(char::is_whitespace) {
+            p.to_string()
+        } else {
+            format!(" {p}")
+        }
+    });
+    let Some(tail) = tail else {
+        return (tail_to_width(last, room), String::new());
+    };
+    let shown: Vec<char> = tail_to_width(&format!("{last}{tail}"), room)
+        .chars()
+        .collect();
+    let k = tail.chars().count().min(shown.len());
+    let cut = shown.len() - k;
+    (shown[..cut].iter().collect(), shown[cut..].iter().collect())
+}
+
 pub(crate) fn tail_to_width(s: &str, width: usize) -> String {
     let mut out: Vec<char> = Vec::new();
     let mut w = 0;
@@ -12196,5 +12486,229 @@ mod tests {
             "{rows:#?}"
         );
         assert!(!rows.iter().any(|l| l.contains("│ key ")), "{rows:#?}");
+    }
+
+    fn space() -> KeyEvent {
+        key(KeyCode::Char(' '))
+    }
+
+    #[test]
+    fn voice_hold_records_after_the_repeats_and_takes_back_its_spaces() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut s = PaneState::new(info(false, true));
+        s.voice.on = true;
+        for c in "fix".chars() {
+            s.on_key_at(key(KeyCode::Char(c)), at(0));
+        }
+        assert_eq!(s.on_key_at(space(), at(10)), PaneAction::None);
+        assert_eq!(s.input, "fix ");
+        assert_eq!(s.on_key_at(space(), at(510)), PaneAction::None);
+        assert_eq!(s.hint.as_deref(), Some(crate::voice::KEEP_HOLDING));
+        assert_eq!(s.on_key_at(space(), at(590)), PaneAction::None);
+        assert_eq!(s.input, "fix   ");
+        assert_eq!(s.on_key_at(space(), at(670)), PaneAction::VoiceStart);
+        assert_eq!(s.input, "fix");
+        assert_eq!(s.hint.as_deref(), Some(crate::voice::LISTENING));
+        assert!(s.voice.busy());
+        // Held: repeats keep it going, nothing typed; a letter waits.
+        assert_eq!(s.on_key_at(space(), at(750)), PaneAction::None);
+        assert_eq!(
+            s.on_key_at(key(KeyCode::Char('x')), at(760)),
+            PaneAction::None
+        );
+        assert_eq!(s.input, "fix");
+        assert_eq!(s.voice_tick(at(900)), PaneAction::None);
+        assert_eq!(s.voice_tick(at(1060)), PaneAction::VoiceStop);
+        s.voice.phase = crate::voice::Phase::Transcribing;
+        // Keys typed while transcribing type; the words go after them.
+        s.on_key_at(key(KeyCode::Char(',')), at(1100));
+        s.on_key_at(space(), at(1110));
+        assert_eq!(s.input, "fix, ");
+        s.voice_insert("the failing test");
+        assert_eq!(s.input, "fix, the failing test");
+        assert!(!s.voice.busy() && s.hint.is_none());
+    }
+
+    #[test]
+    fn a_failed_voice_start_gives_back_the_held_spaces() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut s = PaneState::new(info(false, true));
+        s.voice.on = true;
+        s.input = "go".into();
+        for ms in [0, 500, 580] {
+            s.on_key_at(space(), at(ms));
+        }
+        assert_eq!(s.on_key_at(space(), at(660)), PaneAction::VoiceStart);
+        assert_eq!(s.input, "go");
+        s.voice_start_failed(Some("no microphone".into()));
+        assert_eq!(s.input, "go   ");
+        assert!(!s.voice.busy());
+        assert_eq!(s.hint.as_deref(), Some("no microphone"));
+    }
+
+    #[test]
+    fn voice_never_starts_from_typing_or_a_tap() {
+        let t0 = Instant::now();
+        let mut s = PaneState::new(info(false, true));
+        s.voice.on = true;
+        for (i, c) in "a b c  d e".chars().enumerate() {
+            let a = s.on_key_at(
+                key(KeyCode::Char(c)),
+                t0 + Duration::from_millis(i as u64 * 70),
+            );
+            assert_eq!(a, PaneAction::None, "{i}");
+        }
+        assert_eq!(s.input, "a b c  d e");
+        assert!(!s.voice.busy());
+        // One space between words never even shows the warmup.
+        let mut s = PaneState::new(info(false, true));
+        s.voice.on = true;
+        for (i, c) in "a b c d".chars().enumerate() {
+            s.on_key_at(
+                key(KeyCode::Char(c)),
+                t0 + Duration::from_millis(i as u64 * 70),
+            );
+            assert!(s.hint.is_none(), "{i}");
+        }
+        // Voice off: Space is a space, however it comes.
+        let mut s = PaneState::new(info(false, true));
+        for i in 0..10 {
+            s.on_key_at(space(), t0 + Duration::from_millis(500 + i * 50));
+        }
+        assert_eq!(s.input, " ".repeat(10));
+    }
+
+    #[test]
+    fn esc_or_ctrl_c_cancels_voice_and_restores_the_input() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        for cancel in [
+            key(KeyCode::Esc),
+            KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+        ] {
+            let mut s = PaneState::new(info(false, true));
+            s.voice.on = true;
+            s.input = "keep this".into();
+            for (i, ms) in [0, 500, 580, 660].into_iter().enumerate() {
+                let a = s.on_key_at(space(), at(ms));
+                assert_eq!(a == PaneAction::VoiceStart, i == 3);
+            }
+            assert_eq!(s.on_key_at(cancel, at(700)), PaneAction::VoiceCancel);
+            assert_eq!(s.input, "keep this");
+            assert!(!s.voice.busy());
+            assert_eq!(s.hint.as_deref(), Some(crate::voice::CANCELLED));
+            // That Ctrl-C was not the first of a pair.
+            assert!(s.last_ctrl_c.is_none());
+        }
+    }
+
+    #[test]
+    fn voice_tap_mode_starts_on_an_empty_input_and_stops_on_the_next_tap() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut s = PaneState::new(info(false, true));
+        s.voice.on = true;
+        s.voice.tap = true;
+        assert_eq!(s.on_key_at(space(), at(0)), PaneAction::VoiceStart);
+        assert_eq!(s.hint.as_deref(), Some(crate::voice::REC_TAP));
+        // The same tap repeating is not the stop.
+        assert_eq!(s.on_key_at(space(), at(100)), PaneAction::None);
+        assert_eq!(s.on_key_at(space(), at(2000)), PaneAction::VoiceStop);
+        s.voice_abort(Some(crate::voice::NO_SPEECH.into()));
+        assert_eq!(s.input, "");
+        // With text typed, Space is a space.
+        s.input = "hi".into();
+        assert_eq!(s.on_key_at(space(), at(3000)), PaneAction::None);
+        assert_eq!(s.input, "hi ");
+    }
+
+    #[test]
+    fn the_voice_download_ask_takes_y_or_declines() {
+        let mut s = PaneState::new(info(false, true));
+        s.voice.offer = true;
+        assert_eq!(s.on_key(key(KeyCode::Char('y'))), PaneAction::VoiceInstall);
+        assert!(!s.voice.offer && s.input.is_empty());
+        s.voice.offer = true;
+        // Other keys are ignored while it waits.
+        assert_eq!(s.on_key(key(KeyCode::Char('x'))), PaneAction::None);
+        assert!(s.voice.offer && s.input.is_empty());
+        assert_eq!(s.on_key(key(KeyCode::Char('n'))), PaneAction::None);
+        assert_eq!(s.hint.as_deref(), Some(crate::voice::DECLINED));
+        assert!(s.input.is_empty() && !s.voice.offer);
+        s.voice.offer = true;
+        assert_eq!(s.on_key(key(KeyCode::Esc)), PaneAction::None);
+        assert!(!s.voice.offer);
+        // Esc while the model downloads cancels it.
+        s.voice.downloading = true;
+        assert_eq!(s.on_key(key(KeyCode::Esc)), PaneAction::VoiceCancel);
+        assert!(!s.voice.downloading);
+    }
+
+    #[test]
+    fn the_footer_shows_the_talk_key_when_voice_is_on() {
+        let mut s = PaneState::new(info(false, true));
+        let text = |s: &PaneState| {
+            crate::full::footer_spans(s, Pal(false))
+                .iter()
+                .map(|x| x.content.to_string())
+                .collect::<String>()
+        };
+        assert!(!text(&s).contains(crate::voice::HOLD_TO_TALK));
+        s.voice.on = true;
+        assert!(
+            text(&s).contains(crate::voice::HOLD_TO_TALK),
+            "{}",
+            text(&s)
+        );
+        s.input = "x".into();
+        assert!(!text(&s).contains(crate::voice::HOLD_TO_TALK));
+    }
+
+    #[test]
+    fn voice_partials_show_dimmed_commits_type_and_esc_discards_both() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut s = PaneState::new(info(false, true));
+        s.voice.on = true;
+        s.input = "please".into();
+        for ms in [0, 500, 580] {
+            s.on_key_at(space(), at(ms));
+        }
+        assert_eq!(s.on_key_at(space(), at(660)), PaneAction::VoiceStart);
+        // A partial is display only, and the next replaces it.
+        s.voice.partial = Some("run the".into());
+        s.voice.partial = Some("run the tests".into());
+        assert_eq!(s.input, "please");
+        assert_eq!(
+            with_partial(&s.input, s.voice.partial.as_deref(), 80),
+            ("please".to_string(), " run the tests".to_string())
+        );
+        // Cut to the width from the end, the partial kept whole.
+        assert_eq!(
+            with_partial("please", Some("run"), 6),
+            ("se".to_string(), " run".to_string())
+        );
+        // A commit goes into the input in the normal style.
+        s.voice_commit("run the tests,");
+        assert_eq!(s.input, "please run the tests,");
+        assert!(s.voice.partial.is_none());
+        s.voice.partial = Some("then fix".into());
+        // Esc: the input as it was before the hold, partial gone.
+        assert_eq!(
+            s.on_key_at(key(KeyCode::Esc), at(900)),
+            PaneAction::VoiceCancel
+        );
+        assert_eq!(s.input, "please");
+        assert!(s.voice.partial.is_none());
+        // The final replaces the partial.
+        let mut s = PaneState::new(info(false, true));
+        s.voice.phase = crate::voice::Phase::Transcribing;
+        s.voice.saved = Some(String::new());
+        s.voice.partial = Some("fix the tst".into());
+        s.voice_insert("fix the test");
+        assert_eq!(s.input, "fix the test");
+        assert!(s.voice.partial.is_none());
     }
 }

@@ -51,6 +51,7 @@ pub mod strip;
 pub mod term;
 pub mod timeline;
 pub mod undo;
+pub mod voice;
 /// The one waiting indicator, from govrun-tui (shared with the launcher).
 pub use govrun_tui::waiting;
 pub mod wiring;
@@ -526,6 +527,8 @@ pub struct Harness {
     unattended: bool,
     /// The bell and the desktop notification (`[notify]`); off in a tile.
     notify: notify::Notify,
+    /// `/voice`: the microphone, the model, the jobs ([`voice`]).
+    voice: voice::VoiceRt,
     /// `[limits] idle_minutes`: the idle limit for unattended tasks.
     idle_cfg: Option<Duration>,
     /// `/limit idle`: this session's own idle limit (`Some(None)` is off),
@@ -583,6 +586,21 @@ pub struct Harness {
     /// The availability check; `None` is the real one
     /// ([`wiring::bedrock_access`]).
     pub access_check: Option<access::AccessCheck>,
+    /// The factory the session's calls are built with: the key check
+    /// builds its provider from it (same endpoint, pin, TLS and key).
+    key_providers: Option<ProviderFactory>,
+    /// The start model's entry: the first key check's target.
+    key_start: Option<govrun_provider::ModelInfo>,
+    /// A key check running off the UI thread ([`Harness::start_key_check`]).
+    key_check_run: Option<KeyCheckRun>,
+    /// A message sent while the key check ran: it goes once the check
+    /// ends, unless the key was rejected.
+    key_held: Option<String>,
+    /// Key variables the vendor took this session: not asked again.
+    keys_ok: std::collections::BTreeSet<String>,
+    /// The start's key is not settled yet (checked and rejected, or being
+    /// checked): a rejected key's card quits on Esc until one is taken.
+    key_start_open: bool,
     /// `/add-dir`'s folder (canonical), waiting for y or n.
     add_dir_pending: Option<PathBuf>,
     /// `/cd`'s path as typed and the folder it resolved to (canonical),
@@ -921,6 +939,7 @@ pub fn prepare(setup: Setup) -> Result<Harness, String> {
         jobs: Default::default(),
         remember: None,
     };
+    let key_providers = input.providers.clone();
     let routing = input.decision.clone();
     let goal_board = input.goal.clone();
     let jobs = input.jobs.clone();
@@ -1247,6 +1266,20 @@ pub fn prepare(setup: Setup) -> Result<Harness, String> {
     } else {
         notify::Notify::off()
     };
+    // `[voice]`: on as the user left it (the model must be there).
+    let voice_rt = {
+        let text = match &setup.user_config {
+            Some(p) => std::fs::read_to_string(p).unwrap_or_default(),
+            None => govrun_core::config::user_config_text(),
+        };
+        let v = govrun_core::config::voice_from(&text);
+        pane.voice.on = v.enabled && govrun_voice::AVAILABLE && standalone;
+        pane.voice.tap = v.tap();
+        let mut rt = voice::VoiceRt::default();
+        rt.auto_submit = v.auto_submit;
+        rt
+    };
+    let key_start = info.clone();
     Ok(Harness {
         link: link.clone(),
         app_checked: std::time::Instant::now(),
@@ -1292,6 +1325,7 @@ pub fn prepare(setup: Setup) -> Result<Harness, String> {
         adopted: false,
         unattended: false,
         notify,
+        voice: voice_rt,
         idle_cfg,
         idle_session: None,
         last_activity: std::time::Instant::now(),
@@ -1312,6 +1346,12 @@ pub fn prepare(setup: Setup) -> Result<Harness, String> {
         key_run: None,
         access_run: None,
         access_check: None,
+        key_providers: Some(key_providers),
+        key_start: Some(key_start),
+        key_check_run: None,
+        key_held: None,
+        keys_ok: Default::default(),
+        key_start_open: false,
         add_dir_pending: None,
         cd_pending: None,
         scripted: false,
@@ -1608,6 +1648,25 @@ fn working_diff(ws: &Path) -> Result<String, String> {
 
 /// The gate of the agent now running, shared with the worker.
 type GateSlot = Arc<Mutex<Arc<govrun_govern::Gate>>>;
+
+/// The notice while a key check runs (taken back when it ends).
+const KEY_CHECKING: &str = "checking key";
+/// The line for a second message, or a pick, while a key check runs.
+const KEY_CHECK_BUSY: &str = "checking key, send after it";
+
+/// A key check running off the UI thread.
+struct KeyCheckRun {
+    /// The model whose key is checked.
+    model: String,
+    /// The vendor's name, as the card and the audit say it.
+    provider: String,
+    /// The key's variable.
+    var: String,
+    /// An answer that lets the key through switches to `model` (a pick);
+    /// false for the session's start, already on it.
+    switch: bool,
+    rx: std::sync::mpsc::Receiver<govrun_provider::KeyCheck>,
+}
 
 struct Worker {
     agent: Agent,
@@ -3688,7 +3747,7 @@ impl Harness {
     /// A `key_command` started for a pick finished: the pick goes on, as
     /// `/model` would (the switch, or the card with why there is no key).
     fn poll_key_run(&mut self) -> bool {
-        let access = self.poll_access_run();
+        let access = self.poll_access_run() | self.poll_key_check();
         let done = match &self.key_run {
             Some((_, rx)) => !matches!(rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)),
             None => return access,
@@ -3725,6 +3784,140 @@ impl Harness {
         });
         self.access_run = Some((id.to_string(), switch, rx));
         self.awaiting += 1;
+    }
+
+    /// The session's start model: its key is checked with the vendor
+    /// once, before the first message goes (a free model list, never a
+    /// generation). A rejected key opens the card; no answer lets the
+    /// session go on with a notice.
+    pub fn check_start_key(&mut self) {
+        if let Some(info) = self.key_start.clone() {
+            self.key_start_open = self.start_key_check(&info, false);
+        }
+    }
+
+    /// Starts the key check for `info` off the UI thread when its
+    /// provider has one (Anthropic, OpenAI and compatible endpoints with
+    /// a key; never local, Bedrock or a key the vendor already took this
+    /// session). The provider is built by the session's own factory, so
+    /// the check goes where the calls go. True when one started.
+    fn start_key_check(&mut self, info: &govrun_provider::ModelInfo, switch: bool) -> bool {
+        if !self.full_ui() || self.key_check_run.is_some() {
+            return false;
+        }
+        use govrun_provider::ProviderKind;
+        if !matches!(info.api, ProviderKind::Anthropic | ProviderKind::Openai) {
+            return false;
+        }
+        let choice = setup::Choice::load(&self.workspace);
+        let Some(var) = keycard::key_var(info, &choice) else {
+            return false;
+        };
+        if self.keys_ok.contains(&var) {
+            return false;
+        }
+        let Some(factory) = self.key_providers.clone() else {
+            return false;
+        };
+        // A build that fails meets the call's (or the switch's) own line.
+        let Ok(provider) = factory(info) else {
+            return false;
+        };
+        if !provider.checks_key() {
+            return false;
+        }
+        let name = govrun_provider::vendor(&info.provider)
+            .map(|v| v.name.to_string())
+            .unwrap_or_else(|| match info.api {
+                ProviderKind::Anthropic => "Anthropic".to_string(),
+                _ => "OpenAI".to_string(),
+            });
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(wiring::run_key_check(&provider));
+        });
+        self.pane.apply(PaneEvent::Notice(format!(
+            "{KEY_CHECKING} {}",
+            govrun_tui::glyph("…", "...")
+        )));
+        self.key_check_run = Some(KeyCheckRun {
+            model: info.id.clone(),
+            provider: name,
+            var,
+            switch,
+            rx,
+        });
+        self.awaiting += 1;
+        true
+    }
+
+    /// A finished key check: recorded (provider and outcome, never the
+    /// key); a key the vendor took lets the pick or the held message go;
+    /// a rejected one opens the card; no answer goes on with a notice.
+    fn poll_key_check(&mut self) -> bool {
+        let answer = match &self.key_check_run {
+            Some(r) => match r.rx.try_recv() {
+                Ok(a) => a,
+                Err(std::sync::mpsc::TryRecvError::Empty) => return false,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    govrun_provider::KeyCheck::Unknown("the check stopped".to_string())
+                }
+            },
+            None => return false,
+        };
+        let Some(run) = self.key_check_run.take() else {
+            return false;
+        };
+        self.awaiting = self.awaiting.saturating_sub(1);
+        self.pane.withdraw_notice(KEY_CHECKING);
+        if let Ok(g) = self.gate.lock() {
+            g.key_check(&run.provider, answer.outcome());
+        }
+        if let govrun_provider::KeyCheck::Rejected { status } = answer {
+            let shell = keycard::Shell::detect(&|k: &str| std::env::var(k).ok());
+            // At the start, until a key is taken: Esc leaves.
+            let quits = self.key_start_open;
+            if self.key_held.take().is_some() {
+                self.pane.apply(PaneEvent::Info(
+                    "not sent: the key was rejected".to_string(),
+                ));
+            }
+            self.pane.open_key_card(keycard::KeyCard::rejected(
+                &run.var,
+                &run.model,
+                &run.provider,
+                status,
+                quits,
+                shell,
+            ));
+            return true;
+        }
+        self.key_start_open = false;
+        match &answer {
+            govrun_provider::KeyCheck::Ok => {
+                self.keys_ok.insert(run.var.clone());
+            }
+            govrun_provider::KeyCheck::Unknown(why) => {
+                self.pane.apply(PaneEvent::Notice(format!(
+                    "could not check the key: {}, it will be tried on the first call",
+                    pane::shown(why)
+                )));
+            }
+            _ => {}
+        }
+        if run.switch {
+            if self.pane.running {
+                self.pane.apply(PaneEvent::Info(
+                    "a turn is running · switch after it".to_string(),
+                ));
+            } else if self.cmds.send(Cmd::Model(run.model)).is_ok() {
+                self.awaiting += 1;
+            }
+        }
+        if let Some(text) = self.key_held.take() {
+            self.submit_plain(&text);
+        }
+        true
     }
 
     /// The session starts on a Bedrock model: its availability is checked
@@ -3807,6 +4000,22 @@ impl Harness {
     /// chips go to the agent with the message.
     pub(crate) fn submit_plain(&mut self, text: &str) {
         if self.cd_modal() {
+            return;
+        }
+        // The key is being checked: the message waits for the answer
+        // (at most the check's 5 s), never goes on a key not yet known.
+        if self.key_check_run.is_some() {
+            // One message waits; another is refused, never replaces it.
+            if self.key_held.is_some() {
+                self.pane
+                    .apply(PaneEvent::Notice(KEY_CHECK_BUSY.to_string()));
+                return;
+            }
+            self.key_held = Some(text.to_string());
+            self.pane.apply(PaneEvent::Notice(format!(
+                "{KEY_CHECKING} {} · the message goes after it",
+                govrun_tui::glyph("…", "...")
+            )));
             return;
         }
         // A reached budget makes no model call: the row says how to go
@@ -4649,6 +4858,7 @@ impl Harness {
             Ok(slash::Slash::Mouse(Some(on))) => self.mouse(on),
             Ok(slash::Slash::Transcript(rows)) => self.transcript(rows),
             Ok(slash::Slash::Notify(on)) => self.notify_slash(on),
+            Ok(slash::Slash::Voice(arg)) => self.voice_slash(arg),
             Ok(slash::Slash::Mouse(None)) => {
                 let line = if self.pane.mouse_off {
                     "mouse released · the terminal selects text · /mouse on takes it back"
@@ -5378,6 +5588,13 @@ impl Harness {
             }
             PaneAction::PasteImage => {
                 self.paste_image();
+                None
+            }
+            a @ (PaneAction::VoiceStart
+            | PaneAction::VoiceStop
+            | PaneAction::VoiceCancel
+            | PaneAction::VoiceInstall) => {
+                self.voice_act(a);
                 None
             }
             PaneAction::Attach(path) => {
@@ -6466,6 +6683,13 @@ impl Harness {
             ));
             return true;
         }
+        // A pick while a key check runs is refused, never let through
+        // unchecked.
+        if self.key_check_run.is_some() {
+            self.pane
+                .apply(PaneEvent::Notice(KEY_CHECK_BUSY.to_string()));
+            return true;
+        }
         let choice = setup::Choice::load(&self.workspace);
         // The user's `key_command`, when the picked model's key is in
         // neither the environment nor the session store: run off the UI
@@ -6507,7 +6731,14 @@ impl Harness {
                 }
                 return true;
             }
-            return false;
+            // The key is there: checked with the vendor first when it
+            // has not been this session (a new provider, a new key); the
+            // switch follows an answer that lets it through.
+            let info = govrun_provider::Catalog::for_user()
+                .get(id)
+                .cloned()
+                .or_else(|| self.key_start.clone().filter(|m| m.id == id));
+            return info.is_some_and(|m| self.start_key_check(&m, true));
         };
         if let Err(e) = saved {
             self.pane.apply(PaneEvent::Info(format!("not saved: {e}")));
@@ -6525,7 +6756,17 @@ impl Harness {
         model: &str,
         key: &govrun_core::session_keys::SecretText,
     ) {
-        if govrun_core::session_keys::set(var, key) {
+        // A paste replacing an exported key the vendor rejected wins
+        // over it for this process (the environment is never changed).
+        let exported = std::env::var(var).is_ok_and(|v| !v.trim().is_empty());
+        let kept = if exported {
+            govrun_core::session_keys::set_over_env(var, key)
+        } else {
+            govrun_core::session_keys::set(var, key)
+        };
+        if kept {
+            // A new key: checked again before it is used.
+            self.keys_ok.remove(var);
             self.pane
                 .apply(PaneEvent::Notice(keycard::key_set_line(var)));
             match choices::decision_of_key(model) {
@@ -7170,6 +7411,8 @@ pub fn run_terminal(mut setup: Setup) -> i32 {
     let task_id = h.task_id;
     // A session that starts on a Bedrock model checks its access once.
     h.check_start_access();
+    // The start model's key is checked before the first message goes.
+    h.check_start_key();
     let finish = match drive(&mut h, prompt) {
         Ok(f) => f,
         Err(e) => {
@@ -7774,6 +8017,10 @@ fn drive(h: &mut Harness, prompt: Option<String>) -> std::io::Result<Finish> {
     if let Ok(size) = term.size() {
         h.pane.open_drawer_at_start(size.width, open);
     }
+    // Voice on from the last session: the engine warms in the background.
+    if h.pane.voice.on {
+        h.voice_warm();
+    }
     if let Some(p) = prompt {
         h.submit(&p);
     }
@@ -7801,6 +8048,9 @@ fn drive(h: &mut Harness, prompt: Option<String>) -> std::io::Result<Finish> {
             watch.set_socket(h.screens.as_ref().map(|s| s.path()));
             watch.set_others(term.backend().attached());
             if h.pump() {
+                redraw.touch();
+            }
+            if h.voice_tick() {
                 redraw.touch();
             }
             h.remember_drawer();
@@ -8258,6 +8508,11 @@ pub fn attached_refusal(a: &PaneAction) -> Option<String> {
         PaneAction::PasteImage | PaneAction::Attach(_) => {
             Some("images are attached on the first screen only".into())
         }
+        // The microphone is the first screen's machine's.
+        PaneAction::VoiceStart | PaneAction::VoiceStop | PaneAction::VoiceInstall => {
+            Some("voice runs on the first screen only".into())
+        }
+        PaneAction::VoiceCancel => None,
         PaneAction::None => None,
     }
 }
@@ -8291,6 +8546,11 @@ fn on_attached_input(h: &mut Harness, ev: crossterm::event::Event) -> Option<Fin
     match attached_refusal(&a) {
         None => h.act(a),
         Some(why) => {
+            if a == PaneAction::VoiceStart {
+                // The pane began a recording the first screen never opened.
+                h.pane.voice_start_failed(Some(why));
+                return None;
+            }
             if matches!(a, PaneAction::Answer { .. } | PaneAction::Reply { .. }) {
                 h.pane.hint = Some(why);
             } else {
@@ -8400,10 +8660,10 @@ pub fn child_limit_wait(
     w
 }
 
-/// Keeps the text after the last tool call (the child's answer) and the
-/// spend so far.
+/// Keeps the text after the last tool call (the child's answer), the
+/// spend so far, and the last error note (a model call that failed).
 #[derive(Default)]
-struct AnswerObserver(Mutex<String>, Arc<AtomicU64>);
+struct AnswerObserver(Mutex<String>, Arc<AtomicU64>, Mutex<Option<String>>);
 
 impl govrun_agent::TurnObserver for AnswerObserver {
     fn text_delta(&self, s: &str) {
@@ -8422,7 +8682,13 @@ impl govrun_agent::TurnObserver for AnswerObserver {
     }
     fn context_line(&self, _l: &str) {}
     fn ask(&self, _a: govrun_agent::AskView) {}
-    fn note(&self, _k: govrun_agent::NoteKind, _t: &str) {}
+    fn note(&self, k: govrun_agent::NoteKind, t: &str) {
+        if matches!(k, govrun_agent::NoteKind::Error)
+            && let Ok(mut e) = self.2.lock()
+        {
+            *e = Some(t.to_string());
+        }
+    }
     /// The parent's runner reads these stderr lines and counts this child
     /// as waiting for a limit.
     fn limit_wait(&self, line: Option<&str>) {
@@ -8530,7 +8796,11 @@ pub fn run_headless(h: HeadlessArgs) -> Result<(String, u64), String> {
     } else {
         govrun_govern::Mode::Enforce
     };
-    let observer = Arc::new(AnswerObserver(Mutex::new(String::new()), h.spent.clone()));
+    let observer = Arc::new(AnswerObserver(
+        Mutex::new(String::new()),
+        h.spent.clone(),
+        Mutex::new(None),
+    ));
     let input = wiring::BuildInput {
         workspace: h.cwd.clone(),
         user_config: None,
@@ -8627,6 +8897,17 @@ pub fn run_headless(h: HeadlessArgs) -> Result<(String, u64), String> {
             .lock()
             .map(|t| t.trim().to_string())
             .unwrap_or_default();
+        // A model call that failed (a rejected key, a provider down) is
+        // a failed run with its reason, never an empty answer and exit 0;
+        // the answer given before it stays on stdout for the parent.
+        if report.stop == govrun_agent::StopCause::ProviderError {
+            if !answer.is_empty() {
+                use std::io::Write;
+                let _ = writeln!(std::io::stdout(), "{answer}");
+            }
+            let why = observer.2.lock().ok().and_then(|e| e.clone());
+            return Err(why.unwrap_or_else(|| "model call failed".to_string()));
+        }
         Ok((answer, cost))
     })
 }

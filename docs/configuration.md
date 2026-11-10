@@ -265,6 +265,18 @@ desktop = false
 after_seconds = 30
 ```
 
+## `[voice]`
+
+Speech to text in the harness (`/voice`), run on this machine. Only your user config sets it.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `enabled` | true or false | `false` | Voice on. `/voice` writes it. |
+| `mode` | `"hold"` or `"tap"` | `"hold"` | `"hold"` (`/voice on`): hold Space a moment and it starts listening. `"tap"`: tap Space to start, tap again to send. |
+| `auto_submit` | true or false | `false` | Hold mode: send what was said on its own when it has three words or more. |
+
+The model, OpenAI's Whisper base.en, is downloaded once after you say yes and kept in `<data dir>/models`; `govrun voice remove` deletes it.
+
 ## `[gate]`
 
 | Key | Type | Default | Meaning |

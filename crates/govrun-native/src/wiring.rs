@@ -144,6 +144,14 @@ impl Provider for KeySourced {
         self.inner.complete(req, sink).await
     }
 
+    fn checks_key(&self) -> bool {
+        self.inner.checks_key()
+    }
+
+    async fn check_key(&self) -> govrun_provider::KeyCheck {
+        self.inner.check_key().await
+    }
+
     fn audit_route(&self) -> Option<String> {
         let inner = self.inner.audit_route();
         if self.said.swap(true, Ordering::Relaxed) {
@@ -167,6 +175,23 @@ fn with_key_source(p: Arc<dyn Provider>, var: &str) -> Arc<dyn Provider> {
             said: std::sync::atomic::AtomicBool::new(false),
         }),
         None => p,
+    }
+}
+
+/// Runs `p`'s key check ([`Provider::check_key`]) to the end from sync
+/// code (a thread of its own), within
+/// [`govrun_provider::KEY_CHECK_DEADLINE`]: the provider's own endpoint,
+/// pin, TLS and key, a free model list, never a generation.
+pub fn run_key_check(p: &Arc<dyn Provider>) -> govrun_provider::KeyCheck {
+    let deadline = govrun_provider::KEY_CHECK_DEADLINE + Duration::from_secs(1);
+    let check = async { tokio::time::timeout(deadline, p.check_key()).await };
+    match block_on(check) {
+        Ok(Ok(c)) => c,
+        Ok(Err(_)) => govrun_provider::KeyCheck::Unknown(format!(
+            "no answer in {} s",
+            govrun_provider::KEY_CHECK_DEADLINE.as_secs()
+        )),
+        Err(e) => govrun_provider::KeyCheck::Unknown(e),
     }
 }
 
@@ -1742,6 +1767,86 @@ mod pin_tests {
             assert!(!err.contains("sk-"), "{id}: {err}");
         }
         assert!(untouched(&l));
+    }
+
+    /// Serves one request on `l` with `status` (`None`: holds it with no
+    /// answer); returns the request's head, lowercased.
+    fn answer_once(
+        l: std::net::TcpListener,
+        status: Option<&'static str>,
+    ) -> std::thread::JoinHandle<String> {
+        use std::io::{Read, Write};
+        std::thread::spawn(move || {
+            let (mut c, _) = l.accept().unwrap();
+            c.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            let mut head = Vec::new();
+            let mut b = [0u8; 4096];
+            while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = c.read(&mut b).unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                head.extend_from_slice(&b[..n]);
+            }
+            match status {
+                Some(st) => {
+                    let reply = format!(
+                        "HTTP/1.1 {st}\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{{}}"
+                    );
+                    let _ = c.write_all(reply.as_bytes());
+                }
+                None => std::thread::sleep(Duration::from_secs(8)),
+            }
+            String::from_utf8_lossy(&head).to_ascii_lowercase()
+        })
+    }
+
+    /// The key check through the real factory, at the pinned loopback
+    /// base URL with the key the calls carry: one `GET` of the model
+    /// list, never a generation. 401 is rejected; a 503 and a server that
+    /// never answers are unknown (the session is not blocked); no reason
+    /// carries the key.
+    #[test]
+    fn the_key_check_goes_where_the_calls_go_and_reads_the_answer() {
+        const SENTINEL: &str = "sk-test-SENTINEL-keycheck-71";
+        let cases: [(Option<&'static str>, &str); 3] = [
+            (Some("401 Unauthorized"), "rejected"),
+            (Some("503 Service Unavailable"), "unknown"),
+            (None, "unknown"),
+        ];
+        for (status, want) in cases {
+            let (l, port) = listener();
+            l.set_nonblocking(false).unwrap();
+            let base = format!("http://127.0.0.1:{port}");
+            let factory = provider_factory_in(
+                None,
+                Some("anthropic".to_string()),
+                env(&[
+                    ("ANTHROPIC_API_KEY", SENTINEL.to_string()),
+                    ("ANTHROPIC_BASE_URL", base),
+                ]),
+                govrun_provider::UserEgressAllow::none(),
+            );
+            let server = answer_once(l, status);
+            let p = factory(&model("claude-haiku-4-5")).expect("built");
+            assert!(p.checks_key());
+            let started = Instant::now();
+            let got = run_key_check(&p);
+            assert!(started.elapsed() < Duration::from_secs(7), "{status:?}");
+            assert_eq!(got.outcome(), want, "{status:?}: {got:?}");
+            assert!(!format!("{got:?}").contains("SENTINEL"));
+            if status.is_none() {
+                assert!(
+                    matches!(&got, govrun_provider::KeyCheck::Unknown(w) if w.contains("no answer"))
+                );
+            }
+            let head = server.join().unwrap();
+            assert!(head.starts_with("get /v1/models "), "{head}");
+            assert!(
+                head.contains(&format!("x-api-key: {}", SENTINEL.to_ascii_lowercase())),
+                "{head}"
+            );
+        }
     }
 
     /// A key typed on the "key needed" card is masked there, then built

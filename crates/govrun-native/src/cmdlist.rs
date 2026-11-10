@@ -386,6 +386,7 @@ mod tests {
             "/transcript",
             "/auto",
             "/notify",
+            "/voice",
             "/permissions",
             "/mcp",
             "/remote",

@@ -282,23 +282,29 @@ impl SessionRunner for ProcessRunner {
                 return Err(TeamError::Stopped);
             }
         };
-        if !status.success() {
-            let why = err.lines().next().unwrap_or("").trim().to_string();
-            return Err(TeamError::Agent(format!(
-                "session child exited with {}{}{}",
-                status
-                    .code()
-                    .map_or("a signal".to_string(), |c| c.to_string()),
-                if why.is_empty() { "" } else { ": " },
-                why
-            )));
-        }
+        // The cost file is read on every way out: a child that failed
+        // after spending is charged what it spent.
         let reported = tokio::select! {
             r = tokio::time::timeout(COST_READ_TIMEOUT, read_cost(cost_file.clone())) => {
                 r.ok().flatten()
             }
             _ = cancel.cancelled() => None,
         };
+        if !status.success() {
+            let why = err.lines().next().unwrap_or("").trim().to_string();
+            return Err(TeamError::ChildFailed {
+                why: format!(
+                    "session child exited with {}{}{}",
+                    status
+                        .code()
+                        .map_or("a signal".to_string(), |c| c.to_string()),
+                    if why.is_empty() { "" } else { ": " },
+                    why
+                ),
+                cost_micro_usd: charge(reported.as_deref(), spec.budget_micro_usd),
+                text: answer(&out).text,
+            });
+        }
         let mut r = answer(&out);
         r.cost_micro_usd = charge(reported.as_deref(), spec.budget_micro_usd);
         r.session_log = tokio::fs::try_exists(&spec.session_log)

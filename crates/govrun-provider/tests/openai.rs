@@ -997,3 +997,68 @@ fn catalog_wiring_matches_the_providers_docs() {
                 .contains("preview")
     );
 }
+
+/// The key check asks `GET {base}/models` with the bearer key and never
+/// posts a generation: 200 takes the key, 401 and 403 refuse it, a 5xx
+/// or a 429 says nothing, a 404 means no model list to ask.
+#[tokio::test]
+async fn the_key_check_lists_models_and_reads_the_status() {
+    use govrun_provider::KeyCheck;
+    for (status, want) in [
+        (200, KeyCheck::Ok),
+        (401, KeyCheck::Rejected { status: 401 }),
+        (403, KeyCheck::Rejected { status: 403 }),
+        (503, KeyCheck::Unknown("HTTP 503".into())),
+        (429, KeyCheck::Unknown("rate limited (HTTP 429)".into())),
+        (404, KeyCheck::Skipped),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/models"))
+            .and(header("authorization", format!("Bearer {KEY}").as_str()))
+            .respond_with(ResponseTemplate::new(status))
+            .mount(&server)
+            .await;
+        let p = provider(&server);
+        assert!(p.checks_key());
+        assert_eq!(p.check_key().await, want, "HTTP {status}");
+        let got = server.received_requests().await.unwrap();
+        assert_eq!(got.len(), 1, "one request");
+        assert_eq!(got[0].method.as_str(), "GET", "never a generation");
+    }
+}
+
+/// A compatible endpoint with no key has nothing to check.
+#[tokio::test]
+async fn no_key_no_check() {
+    let server = MockServer::start().await;
+    let p = OpenAiProvider::new(
+        OpenAiConfig::new("").with_base_url(server.uri()),
+        plain_model(),
+    )
+    .unwrap();
+    assert!(!p.checks_key());
+    assert_eq!(p.check_key().await, govrun_provider::KeyCheck::Skipped);
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+/// An endpoint that never answers: the check gives up and says so, the
+/// key never in the reason.
+#[tokio::test]
+async fn a_silent_endpoint_is_unknown_not_rejected() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(30)))
+        .mount(&server)
+        .await;
+    let started = std::time::Instant::now();
+    let got = provider(&server).check_key().await;
+    assert!(started.elapsed() < Duration::from_secs(10));
+    match got {
+        govrun_provider::KeyCheck::Unknown(why) => {
+            assert!(why.contains("no answer"), "{why}");
+            assert!(!why.contains(KEY));
+        }
+        other => panic!("{other:?}"),
+    }
+}

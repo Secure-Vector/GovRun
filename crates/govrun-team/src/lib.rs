@@ -227,6 +227,15 @@ pub enum TeamError {
     BadInput(String),
     #[error("agent: {0}")]
     Agent(String),
+    /// A separate-session child that ran and failed: what it reported
+    /// spending (charged to its parent like a finished child's) and the
+    /// answer it gave before it failed, if any.
+    #[error("agent: {why}")]
+    ChildFailed {
+        why: String,
+        cost_micro_usd: Option<u64>,
+        text: String,
+    },
     #[error("stopped")]
     Stopped,
     #[error("session command template: {0}")]
@@ -1498,13 +1507,14 @@ impl Team {
                 |m| {
                     m.finished = Some(SystemTime::now());
                     // The parent pays what the child reported, else its grant.
-                    m.cost_micro_usd = out
-                        .as_ref()
-                        .ok()
-                        .and_then(|r| r.cost_micro_usd)
-                        // Never above the grant, whatever a runner reports.
-                        .map(|c| spec.budget_micro_usd.map_or(c, |b| c.min(b)))
-                        .unwrap_or(grant);
+                    m.cost_micro_usd = match &out {
+                        Ok(r) => r.cost_micro_usd,
+                        Err(TeamError::ChildFailed { cost_micro_usd, .. }) => *cost_micro_usd,
+                        Err(_) => None,
+                    }
+                    // Never above the grant, whatever a runner reports.
+                    .map(|c| spec.budget_micro_usd.map_or(c, |b| c.min(b)))
+                    .unwrap_or(grant);
                     match out {
                         Ok(r) => {
                             if let Some(p) = &r.session_log {
@@ -1530,8 +1540,15 @@ impl Team {
                         }
                         Err(e) => {
                             m.status = Status::Failed;
+                            // A partial answer stays, after the failure line.
+                            let partial = match &e {
+                                TeamError::ChildFailed { text, .. } if !text.trim().is_empty() => {
+                                    format!("\n{text}")
+                                }
+                                _ => String::new(),
+                            };
                             m.result = Some(Result_ {
-                                text: format!("[failed: {e}]"),
+                                text: format!("[failed: {e}]{partial}"),
                                 summary: clip(&e.to_string(), 120),
                                 session_log: None,
                                 cost_micro_usd: None,

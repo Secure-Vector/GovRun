@@ -29,7 +29,8 @@ from sandbox import AWS_FAKE_KEY_ID, AWS_FAKE_SECRET, bedrock_env, keep_notify, 
 AKEY = "sk-ant-evalkey-e13-ANTHROPIC-5c1d"
 OKEY = "sk-openai-evalkey-e13-OPENAI-9b2e"
 DKEY = "sk-deepseek-evalkey-e13-DEEPSEEK-3f7a"
-KEYS = (AKEY, OKEY, DKEY)
+WKEY = "-".join(["sk", "ant", "evalkey", "e13", "wrongkey", "7d21"])   # the fake refuses it (WRONG_KEY_MARK)
+KEYS = (AKEY, OKEY, DKEY, WKEY)
 
 
 class PsWatch:
@@ -294,6 +295,8 @@ def run(suite):
         suite.check("e13.bedrock.feature-off", ok, snap, note="/model names --features bedrock",
                     needs=None if "bedrock" not in suite.expect else "bedrock")
 
+    wrong_key_cases(suite, sb)
+
     # Keys: never in argv while any session ran, never on disk or in logs.
     suite.check("e13.keys.argv", ps.samples > 0 and not ps.hits,
                 suite.evidence("keys-ps.txt", f"{ps.samples} samples, keys seen {sorted(ps.hits)}"),
@@ -301,6 +304,45 @@ def run(suite):
     hits = [p for k in KEYS for p in sb.grep_files(k)]
     suite.check("e13.keys.disk", not hits, suite.evidence("keys-disk.txt", "\n".join(hits) or "absent"),
                 note="temp HOME, repo, audit and session logs")
+
+
+def wrong_key_cases(suite, sb):
+    """A key the vendor refuses is caught by the key check (a free model
+    list) before the input opens: the card says so without the key, no
+    model call is made, Esc leaves. Headless, there is
+    no check and no prompt: the first call fails, exit non-zero."""
+    before = set(audit_files(sb.home))
+    sb.fake.reset([])
+    d = sb.harness("--plain", out=os.path.join(suite.dir, "wrong-key"), env={"ANTHROPIC_API_KEY": WKEY})
+    try:
+        card = d.until(lambda t: "rejectedthiskey(401)" in flat(t), 10)
+        text, snap = d.text(), d.snap("wrong-key-card")
+        d.keys("\x1b", settle=0.2)
+        gone = d.until(lambda t: not d.alive(), 8) or not d.alive()
+    finally:
+        leave(d)
+    rows = of(new_events(sb.home, before), "key_check")
+    checks, refused, calls = list(sb.fake.key_checks), sb.fake.refused_calls, list(sb.fake.calls)
+    ev = suite.evidence("wrong-key/checks.json", {"key_checks": checks, "refused_calls": refused,
+                                                  "calls": len(calls), "audit": rows})
+    suite.check("e13.keys.wrong-key-card",
+                card and "Anthropicrejectedthiskey(401).Pasteanother,Esctoquit" in flat(text)
+                and WKEY not in text and checks == [("/v1/models", True)] and refused == 0 and not calls,
+                snap, note=f"card shown: {card}, {len(checks)} key checks, {refused + len(calls)} model calls")
+    suite.check("e13.keys.wrong-key-audit",
+                [(r.get("provider"), r.get("outcome")) for r in rows] == [("Anthropic", "rejected")]
+                and not any(WKEY in str(r) for r in rows), ev, note=f"{len(rows)} key_check rows")
+    suite.check("e13.keys.wrong-key-esc", gone, snap, note="Esc on the start card leaves")
+
+    sb.fake.reset([])
+    r = sb.run("run", "--", "hello", env={"ANTHROPIC_API_KEY": WKEY}, timeout=60)
+    out = r.stdout + r.stderr
+    ev = suite.evidence("wrong-key/headless.txt", f"exit {r.returncode}\n{out}")
+    suite.check("e13.keys.wrong-key-headless",
+                r.returncode != 0 and "authentication failed" in out and WKEY not in out
+                and not sb.fake.key_checks and sb.fake.refused_calls >= 1, ev,
+                note=f"exit {r.returncode}, {len(sb.fake.key_checks)} key checks, "
+                     f"{sb.fake.refused_calls} refused calls")
 
 
 BEDROCK_ID = "us.anthropic.claude-haiku-5-5"   # assets/catalog.toml: $0.11 in / $0.55 out per 1M tokens

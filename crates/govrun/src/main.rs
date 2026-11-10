@@ -3,6 +3,7 @@ mod bench;
 mod doctor;
 mod ext_cli;
 mod report;
+mod voice_cli;
 
 use std::io::{IsTerminal, Read, Write};
 use std::process::ExitCode;
@@ -297,6 +298,10 @@ enum Command {
     /// remove, test, approve).
     #[command(subcommand)]
     Mcp(ext_cli::McpCmd),
+    /// Voice input for /voice: OpenAI's Whisper base.en, run on this
+    /// machine (install, remove, status).
+    #[command(subcommand)]
+    Voice(voice_cli::VoiceCmd),
     /// Show GovRun's settings, or change one: `govrun config <key> <value>`.
     Config {
         /// The setting.
@@ -635,6 +640,7 @@ fn main() -> ExitCode {
         Some(Command::Config { key, value }) => cmd_config(key.as_deref(), value.as_deref()),
         Some(Command::Hook(c)) => ext_cli::cmd_hook(c),
         Some(Command::Mcp(c)) => ext_cli::cmd_mcp(c),
+        Some(Command::Voice(c)) => voice_cli::cmd_voice(c),
         Some(Command::Models { live: true, .. }) => match govrun_native::wiring::bedrock_live() {
             Ok(lines) => {
                 for l in lines {

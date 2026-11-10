@@ -145,6 +145,11 @@ impl OpenAiConfig {
     fn endpoint(&self) -> String {
         format!("{}/chat/completions", self.base_url.trim_end_matches('/'))
     }
+
+    /// The model list a key check asks.
+    fn models_endpoint(&self) -> String {
+        format!("{}/models", self.base_url.trim_end_matches('/'))
+    }
 }
 
 /// Refuses a base URL that would send the key in clear text: `http://` is
@@ -310,6 +315,25 @@ fn status_error(status: u16, ra: Option<Duration>, body: &str, model: &str) -> P
 impl Provider for OpenAiProvider {
     fn model(&self) -> &ModelInfo {
         &self.model
+    }
+
+    fn checks_key(&self) -> bool {
+        !self.cfg.api_key.is_empty()
+    }
+
+    /// `GET {base}/models` with the call's bearer key: free, no tokens.
+    async fn check_key(&self) -> crate::KeyCheck {
+        if !self.checks_key() {
+            return crate::KeyCheck::Skipped;
+        }
+        let mut rb = self
+            .client
+            .get(self.cfg.models_endpoint())
+            .bearer_auth(&self.cfg.api_key);
+        if let Some(org) = &self.cfg.org {
+            rb = rb.header("OpenAI-Organization", org);
+        }
+        crate::transport::send_key_check(rb, &self.cfg.api_key).await
     }
 
     async fn complete(

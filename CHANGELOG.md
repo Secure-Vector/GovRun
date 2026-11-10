@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Voice
+
+- `/voice on`: hold Space a moment and speak; the words show dimmed as you talk, then land in the input and wait for Enter. `/voice tap` taps instead; Esc cancels. macOS for now.
+- Speech becomes text on this machine with OpenAI's Whisper base.en (MIT), built in through whisper.cpp. Audio stays in memory and is dropped after each take.
+- The model (148 MB) downloads only after you say yes, is checked against a pinned SHA-256, and lives in the data folder. `govrun voice install|remove|status` manage it.
+
+### Keys
+
+- A wrong key is caught before the input opens: GovRun checks it with the provider's free model list and reopens the key card if it is refused. No answer in 5 seconds opens the session with a notice.
+- `govrun run` exits non-zero with the reason when a model call fails (a refused key, a provider down), and a failed child's spend is still charged to its parent.
+
 ## 0.1.0
 
 The first public release.

@@ -16,7 +16,7 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::pane::{
     ACCENT, BG_CARD, BORDER, DANGER, Item, MUTED, Pal, PaneState, SECONDARY, SUCCESS, Sec, Stop,
-    TEXT, WARNING, context_band, context_pct_of, fit, tail_to_width,
+    TEXT, WARNING, context_band, context_pct_of, fit,
 };
 
 /// Empty columns on each side of every region.
@@ -1245,6 +1245,13 @@ pub(crate) fn footer_spans(s: &PaneState, p: Pal) -> Vec<Span<'static>> {
         v.push(Span::styled(key_text(k), p.bold(TEXT)));
         v.push(Span::styled(format!(" {what}"), p.fg(MUTED)));
     }
+    // Voice on, the input empty, the plain row: the talk key, dim.
+    let plain_row =
+        std::ptr::eq(hints, &FOOTER_HINTS[..]) || std::ptr::eq(hints, &PINNED_HINTS[..]);
+    if plain_row && s.voice.on && s.input.is_empty() && !s.voice.busy() {
+        v.push(Span::raw(HINT_GAP));
+        v.push(Span::styled(s.voice.talk_hint(), p.fg(MUTED)));
+    }
     v
 }
 
@@ -1917,15 +1924,22 @@ pub fn render(f: &mut Frame, area: Rect, s: &PaneState) {
     let last = s.input.rsplit('\n').next().unwrap_or("");
     let more = s.input.matches('\n').count();
     let room = (inner.width as usize).saturating_sub(if more > 0 { 6 } else { 0 });
-    let shown = tail_to_width(last, room);
-    let mut spans = vec![Span::styled(shown.clone(), p.fg(TEXT))];
+    // Voice's words so far, dimmed after the input until they are final.
+    let (typed, partial) = crate::pane::with_partial(last, s.voice.partial.as_deref(), room);
+    let shown = format!("{typed}{partial}");
+    let mut spans = vec![Span::styled(typed, p.fg(TEXT))];
+    if !partial.is_empty() {
+        spans.push(Span::styled(partial, p.fg(MUTED)));
+    }
     if more > 0 {
         spans.push(Span::styled(
             format!("  +{more}{}", govrun_tui::glyph("↵", "")),
             p.fg(MUTED),
         ));
     }
-    if s.input.is_empty()
+    if !shown.is_empty() {
+        // Typed text or voice's words: no placeholder.
+    } else if s.input.is_empty()
         && s.ask
             .as_ref()
             .is_some_and(govrun_agent::question::is_question)

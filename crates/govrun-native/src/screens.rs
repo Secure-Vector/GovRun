@@ -754,6 +754,7 @@ pub const FIRST_SCREEN_ONLY: &[&str] = &[
     "/auto",
     "/manual",
     "/mouse",
+    "/voice",
     "/gc",
     "/permissions",
     "/remote",

@@ -105,6 +105,11 @@ impl AnthropicConfig {
         format!("{}/v1/messages", self.base_url.trim_end_matches('/'))
     }
 
+    /// The model list a key check asks.
+    fn models_endpoint(&self) -> String {
+        format!("{}/v1/models", self.base_url.trim_end_matches('/'))
+    }
+
     /// Remove the key from any text that might leave this module.
     fn scrub(&self, text: &str) -> String {
         if self.api_key.is_empty() {
@@ -359,6 +364,23 @@ fn api_message(body: &str) -> String {
 impl Provider for AnthropicProvider {
     fn model(&self) -> &ModelInfo {
         &self.model
+    }
+
+    fn checks_key(&self) -> bool {
+        !self.cfg.api_key.is_empty()
+    }
+
+    /// `GET /v1/models` with the call's headers: free, no tokens.
+    async fn check_key(&self) -> crate::KeyCheck {
+        if !self.checks_key() {
+            return crate::KeyCheck::Skipped;
+        }
+        let rb = self
+            .client
+            .get(self.cfg.models_endpoint())
+            .header("x-api-key", &self.cfg.api_key)
+            .header("anthropic-version", &self.cfg.version);
+        crate::transport::send_key_check(rb, &self.cfg.api_key).await
     }
 
     async fn complete(

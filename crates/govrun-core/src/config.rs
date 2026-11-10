@@ -105,6 +105,60 @@ pub struct Config {
     /// policy does not set it (`govrun config auto on|off`); unset is on.
     #[serde(default, skip_serializing_if = "GateConfig::is_unset")]
     pub gate: GateConfig,
+    /// `[voice]`: speech to text in the harness (`enabled`, `mode`,
+    /// `auto_submit`). Only this user config sets it.
+    #[serde(default, skip_serializing_if = "VoiceConfig::is_unset")]
+    pub voice: VoiceConfig,
+}
+
+/// `[voice]` in the user config (unset: off, hold mode, never sent on its
+/// own).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct VoiceConfig {
+    /// `/voice` turned it on.
+    pub enabled: bool,
+    /// `"hold"` (the default: hold Space to talk) or `"tap"` (Space
+    /// starts, Space again stops and sends).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    /// Hold mode: send what was said on its own when it has three words
+    /// or more, instead of waiting for Enter.
+    pub auto_submit: bool,
+}
+
+impl VoiceConfig {
+    fn is_unset(&self) -> bool {
+        *self == VoiceConfig::default()
+    }
+
+    /// Tap mode (`mode = "tap"`); anything else is hold.
+    pub fn tap(&self) -> bool {
+        self.mode
+            .as_deref()
+            .is_some_and(|m| m.trim().eq_ignore_ascii_case("tap"))
+    }
+}
+
+/// The user's `[voice]` from the config text; the defaults (off) when it
+/// is unset or does not read. Only the `[voice]` table is read.
+pub fn voice_from(text: &str) -> VoiceConfig {
+    #[derive(Deserialize, Default)]
+    struct Only {
+        #[serde(default)]
+        voice: VoiceConfig,
+    }
+    let Ok(table) = text.parse::<toml::Table>() else {
+        return VoiceConfig::default();
+    };
+    let Some(v) = table.get("voice") else {
+        return VoiceConfig::default();
+    };
+    let mut only = toml::Table::new();
+    only.insert("voice".to_string(), v.clone());
+    toml::from_str::<Only>(&only.to_string())
+        .map(|o| o.voice)
+        .unwrap_or_default()
 }
 
 /// `[gate]` in the user config.
@@ -1453,6 +1507,18 @@ impl Config {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn voice_section_parses_and_defaults_off() {
+        let c = Config::from_toml_str("[voice]\nenabled = true\nmode = \"tap\"\n").unwrap();
+        assert!(c.voice.enabled && c.voice.tap() && !c.voice.auto_submit);
+        let d = super::voice_from("");
+        assert!(!d.enabled && !d.tap());
+        assert!(super::voice_from("[voice]\nenabled = true\n").enabled);
+        // Another table's error is not this one's.
+        assert!(super::voice_from("[voice]\nenabled = true\n[ui]\nmouse = 3\n").enabled);
+        assert!(Config::from_toml_str("[voice]\nloud = true\n").is_err());
+    }
 
     #[test]
     fn bedrock_section_parses_and_rejects_unknown_keys() {

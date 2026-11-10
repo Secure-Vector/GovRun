@@ -25,6 +25,7 @@
 | `govrun config auto on\|off` | Auto-approve (`[gate] auto_approve`, on by default): off holds in every repository, on where its policy does not set it; alone, prints the state and the config path. |
 | `govrun --manual` / `govrun --auto` | Auto-approve off, or on, for this run. `--manual` wins over `--auto` and every config. |
 | `govrun hook add\|list\|remove\|test\|approve` | Hooks: programs run before or after tool calls and at task start and end. A hook can deny or ask, never allow past the safety floor or a policy deny; one that fails before a call asks. A repository's own hooks run only after `govrun hook approve`. |
+| `govrun voice install\|remove\|status` | The voice model for `/voice`: OpenAI's Whisper base.en (148 MB, MIT). `install` asks before it downloads (`--yes` skips the ask, `--from <file>` copies a file you have, checked against the pinned SHA-256); `remove` deletes it; `status` shows the path, size, check and whether voice is on. Not from inside a session. |
 | `govrun mcp add\|list\|remove\|test\|approve` | MCP servers over stdio. Their tools reach the model as `mcp__<server>__<tool>`, every call passes the gate as tool `mcp` (a call no rule allows asks), and what a server returns is fenced as untrusted text. |
 
 ## In the pane
@@ -109,6 +110,7 @@
 | `/help` | What GovRun does for you; `/help all` every command by group. |
 | `/history clear` | Empty the saved input history (`.govrun/history`) and the `↑` list: `history cleared`. |
 | `/notify on\|off` | Bell and desktop notice on or off now, saved to your config; `/notify` alone shows the state. |
+| `/voice [on\|tap\|off]` | Talk instead of typing. `on`: hold Space a moment and it starts listening; the words show dimmed as you talk, then land in the input and wait for Enter. `tap`: tap Space to start, tap again to send. Runs on this machine with OpenAI's Whisper base.en; the first `/voice` asks before downloading it. Esc cancels. Saved as `[voice]` in your user config. If holding Space never starts recording, use `/voice tap`, or raise Key Repeat in System Settings > Keyboard. macOS for now. |
 | `/rewind` | Lists the last 8 turns of this run: `12  fix the failing tests`. |
 | `/rewind <n>` | Go back to before turn n: the agent's file changes since it began are put back (one `/undo u<j>` brings them all back), the transcript is cut to before its message, and the model forgets turn n onwards, after a resume too. Changes made by shell commands are not undone. Reaches only turns of this run, not ones a compaction folded. Refused while a turn runs. First screen only, recorded in the audit. |
 | `/quit` | End the session. |

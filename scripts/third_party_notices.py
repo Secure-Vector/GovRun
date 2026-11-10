@@ -25,7 +25,27 @@ OUT = ROOT / "THIRD-PARTY-NOTICES.md"
 ALLOWED_EXCEPTIONS = {
     # Mozilla's root certificate list, via rustls; reviewed.
     ("webpki-roots", "CDLA-Permissive-2.0"),
+    # The Rust bindings to whisper.cpp for /voice (public-domain
+    # dedication); the speech engine behind /voice.
+    ("whisper-rs", "Unlicense"),
+    ("whisper-rs-sys", "Unlicense"),
 }
+
+# Code and model weights that are not a crate: compiled in, or downloaded
+# on the user's yes. (name, licence, copyright, source, how GovRun uses it)
+OTHER = [
+    (
+        "whisper.cpp and ggml", "MIT", "Copyright (c) 2023-2024 The ggml authors",
+        "https://github.com/ggml-org/whisper.cpp",
+        "the speech engine for /voice, compiled in through whisper-rs-sys",
+    ),
+    (
+        "OpenAI Whisper base.en model weights", "MIT", "Copyright (c) 2022 OpenAI",
+        "https://github.com/openai/whisper",
+        "downloaded only after the user's yes, converted to whisper.cpp's format "
+        "from OpenAI's official checkpoint; not shipped in the binary",
+    ),
+]
 
 # Licence identifiers accepted without review; anything else is flagged.
 ALLOWED = {
@@ -161,6 +181,10 @@ def render(cargo, npm):
     ]
     for name, version, licence, source in cargo:
         lines.append(f"| {name} | {version} | {licence.replace('|', '/')} | {source} |")
+    lines += ["", "## Other code and model weights", ""]
+    lines += ["| name | licence | copyright | source | use |", "|---|---|---|---|---|"]
+    for name, licence, holder, source, use in OTHER:
+        lines.append(f"| {name} | {licence} | {holder} | {source} | {use} |")
     lines += ["", "## npm wrapper", ""]
     if npm:
         lines += ["| name | version | licence | source |", "|---|---|---|---|"]
