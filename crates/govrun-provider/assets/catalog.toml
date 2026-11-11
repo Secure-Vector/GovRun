@@ -51,6 +51,24 @@
 
 # ---------------------------------------------------------------- anthropic
 [[model]]
+id = "claude-fable-5-2"
+provider = "anthropic"
+api = "anthropic"
+key_env = "ANTHROPIC_API_KEY"
+display = "Claude Fable 5.2"
+effort = "anthropic-effort"
+vision = true
+context_window = 1000000
+max_output = 128000
+input_per_mtok = 8.0
+output_per_mtok = 40.0
+cache_read_per_mtok = 0.2
+cache_write_per_mtok = 10.0
+source_url = "https://platform.claude.com/docs/en/about-claude/pricing"
+source_date = "2026-11-10"
+note = "cache_write is the 5-minute write; 1-hour write $16. Cache read is 0.025x input. Adaptive thinking always on; forced tool_choice (any, tool) and temperature, top_p, top_k are rejected: https://platform.claude.com/docs/en/models/fable-5-2/overview. Fast mode $16/$80 per MTok."
+
+[[model]]
 id = "claude-fable-5-1"
 provider = "anthropic"
 api = "anthropic"
@@ -401,6 +419,44 @@ cache_write_per_mtok = 1.375
 source_url = "https://aws.amazon.com/bedrock/pricing/"
 source_date = "2026-10-14"
 note = "US geo cross-region profile. 1-hour cache write $2.20."
+
+[[model]]
+id = "global.anthropic.claude-fable-5-2"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "claude"
+display = "Claude Fable 5.2 (Bedrock, global)"
+effort = "none"
+vision = true
+context_window = 1000000
+max_output = 128000
+input_per_mtok = 8.0
+output_per_mtok = 40.0
+cache_read_per_mtok = 0.2
+cache_write_per_mtok = 10.0
+source_url = "https://aws.amazon.com/bedrock/pricing/"
+source_date = "2026-11-10"
+note = "Global cross-region profile. 1-hour cache write $16.00. Prices: Anthropic's Bedrock page (global endpoint at the Claude API price, regional 10 percent premium), https://platform.claude.com/docs/en/build-with-claude/claude-in-amazon-bedrock; the Bedrock pricing table did not render on 2026-11-10. Window and output: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-fable-5-2.html."
+
+[[model]]
+id = "us.anthropic.claude-fable-5-2"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "claude"
+display = "Claude Fable 5.2 (Bedrock, US)"
+effort = "none"
+vision = true
+context_window = 1000000
+max_output = 128000
+input_per_mtok = 8.8
+output_per_mtok = 44.0
+cache_read_per_mtok = 0.22
+cache_write_per_mtok = 11.0
+source_url = "https://aws.amazon.com/bedrock/pricing/"
+source_date = "2026-11-10"
+note = "US geo cross-region profile. 1-hour cache write $17.60. Prices: Anthropic's Bedrock page (global endpoint at the Claude API price, regional 10 percent premium), https://platform.claude.com/docs/en/build-with-claude/claude-in-amazon-bedrock; the Bedrock pricing table did not render on 2026-11-10. Window and output: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-fable-5-2.html."
 
 [[model]]
 id = "global.anthropic.claude-fable-5-1"
@@ -1543,7 +1599,7 @@ cache_read_per_mtok = 0.125
 cache_write_per_mtok = 0.0
 source_url = "https://developers.openai.com/api/docs/pricing"
 source_date = "2026-10-07"
-note = "Previous model."
+note = "Previous model. Deprecated: shuts down 2026-12-11, replacement gpt-5.6-sol (https://developers.openai.com/api/docs/deprecations, read 2026-11-10)."
 
 [[model]]
 id = "gpt-5-mini"
@@ -1562,7 +1618,7 @@ cache_read_per_mtok = 0.025
 cache_write_per_mtok = 0.0
 source_url = "https://developers.openai.com/api/docs/pricing"
 source_date = "2026-10-07"
-note = ""
+note = "Deprecated: shuts down 2026-12-11, replacement gpt-5.6-terra (https://developers.openai.com/api/docs/deprecations, read 2026-11-10)."
 
 [[model]]
 id = "gpt-5-nano"
@@ -1581,7 +1637,7 @@ cache_read_per_mtok = 0.005
 cache_write_per_mtok = 0.0
 source_url = "https://developers.openai.com/api/docs/pricing"
 source_date = "2026-10-07"
-note = ""
+note = "Deprecated: shuts down 2026-12-11, replacement gpt-5.6-luna (https://developers.openai.com/api/docs/deprecations, read 2026-11-10)."
 
 [[model]]
 id = "gpt-4.1"
@@ -1598,7 +1654,7 @@ cache_read_per_mtok = 0.5
 cache_write_per_mtok = 0.0
 source_url = "https://developers.openai.com/api/docs/pricing"
 source_date = "2026-10-07"
-note = ""
+note = "Deprecated: shuts down 2027-01-14, replacement gpt-6-luna (https://developers.openai.com/api/docs/deprecations, read 2026-11-10)."
 
 [[model]]
 id = "gpt-4.1-mini"
@@ -1615,7 +1671,7 @@ cache_read_per_mtok = 0.1
 cache_write_per_mtok = 0.0
 source_url = "https://developers.openai.com/api/docs/pricing"
 source_date = "2026-10-07"
-note = ""
+note = "Deprecated: shuts down 2027-01-14, replacement gpt-6-luna (https://developers.openai.com/api/docs/deprecations, read 2026-11-10)."
 
 [[model]]
 id = "o3"
@@ -1634,7 +1690,7 @@ cache_read_per_mtok = 0.5
 cache_write_per_mtok = 0.0
 source_url = "https://developers.openai.com/api/docs/pricing"
 source_date = "2026-10-07"
-note = "Reasoning model, succeeded by GPT-5."
+note = "Reasoning model, succeeded by GPT-5. Deprecated: shuts down 2026-12-11, replacement gpt-5.6-sol (https://developers.openai.com/api/docs/deprecations, read 2026-11-10)."
 
 [[model]]
 id = "o4-mini"
@@ -1653,10 +1709,44 @@ cache_read_per_mtok = 0.275
 cache_write_per_mtok = 0.0
 source_url = "https://developers.openai.com/api/docs/pricing"
 source_date = "2026-10-07"
-note = "Reasoning model, succeeded by GPT-5 mini."
+note = "Reasoning model, succeeded by GPT-5 mini. Deprecated: shut down 2026-10-23, replacement gpt-5.6-terra (https://developers.openai.com/api/docs/deprecations, read 2026-11-10)."
 
 
 # ---------------------------------------------------------------- google
+[[model]]
+id = "gemini-4-carbon"
+provider = "google"
+api = "google"
+key_env = "GEMINI_API_KEY"
+display = "Gemini 4 Carbon"
+vision = true
+context_window = 1048576
+max_output = 65536
+input_per_mtok = 2.0
+output_per_mtok = 10.0
+cache_read_per_mtok = 0.1
+cache_write_per_mtok = 0.0
+source_url = "https://ai.google.dev/gemini-api/docs/pricing"
+source_date = "2026-11-10"
+note = "Price through 2026-11-30; from 2026-12-01 the page lists $4 in / $20 out / $0.20 cache. Implicit caching only (explicit caching not supported). Output up to 1,048,576 with long decode."
+
+[[model]]
+id = "gemini-4-argon"
+provider = "google"
+api = "google"
+key_env = "GEMINI_API_KEY"
+display = "Gemini 4 Argon"
+vision = true
+context_window = 1048576
+max_output = 65536
+input_per_mtok = 2.0
+output_per_mtok = 10.0
+cache_read_per_mtok = 0.1
+cache_write_per_mtok = 0.0
+source_url = "https://ai.google.dev/gemini-api/docs/pricing"
+source_date = "2026-11-10"
+note = "Price through 2026-11-30; from 2026-12-01 the page lists $4 in / $20 out / $0.20 cache. Implicit caching only (explicit caching not supported). Output up to 1,048,576 with long decode."
+
 [[model]]
 id = "gemini-3.8-flash"
 provider = "google"
@@ -1689,7 +1779,7 @@ cache_read_per_mtok = 0.075
 cache_write_per_mtok = 0.0
 source_url = "https://ai.google.dev/gemini-api/docs/pricing"
 source_date = "2026-10-07"
-note = "Price through 2026-12-31; the page says it doubles on 2027-01-01. Cache storage $0.50 per 1M tokens per hour extra."
+note = "Price through 2026-12-31; the page says it doubles on 2027-01-01. Cache storage $0.50 per 1M tokens per hour extra. Deprecated (2026-11-10): no longer in AI Studio or on the pricing page, no shutdown date; the API routes it to gemini-3.8-flash (https://ai.google.dev/gemini-api/docs/deprecations)."
 
 [[model]]
 id = "gemini-3.6-flash"
@@ -1723,7 +1813,7 @@ cache_read_per_mtok = 0.15
 cache_write_per_mtok = 0.0
 source_url = "https://ai.google.dev/gemini-api/docs/pricing"
 source_date = "2026-10-07"
-note = "Cache storage $1.00 per 1M tokens per hour extra."
+note = "Cache storage $1.00 per 1M tokens per hour extra. Deprecated (2026-11-10): no longer in AI Studio or on the pricing page, no shutdown date; the API routes it to gemini-3.6-flash (https://ai.google.dev/gemini-api/docs/deprecations)."
 
 [[model]]
 id = "gemini-3.5-flash-lite"
@@ -1826,13 +1916,13 @@ display = "Mistral Large 4 (preview)"
 vision = true
 context_window = 1000000
 max_output = 0
-input_per_mtok = 0.68
-output_per_mtok = 2.09
+input_per_mtok = 0.7
+output_per_mtok = 2.1
 cache_read_per_mtok = 0.07
 cache_write_per_mtok = 0.0
 source_url = "https://docs.mistral.ai/inference/pricing"
-source_date = "2026-10-07"
-note = "Public preview. Pricing page id mistral-large-4-0 (renamed from mistral-large-4); the model page shows a sale input price of $0.07, the pricing page $0.68."
+source_date = "2026-11-10"
+note = "Public preview. Pricing page id mistral-large-4-0 (renamed from mistral-large-4); $0.07 is the cached-input price."
 
 [[model]]
 id = "mistral-large-2512"
@@ -1850,7 +1940,7 @@ cache_read_per_mtok = 0.05
 cache_write_per_mtok = 0.0
 source_url = "https://docs.mistral.ai/inference/pricing"
 source_date = "2026-10-07"
-note = "Pricing page id mistral-large-3-25-12."
+note = "Pricing page id mistral-large-3-25-12. Deprecated 2026-10-31, retires 2027-04-30; Mistral Large 4 is the listed alternative (https://docs.mistral.ai/getting-started/models/models_overview/, read 2026-11-10)."
 
 [[model]]
 id = "mistral-medium-2604"
@@ -1868,7 +1958,7 @@ cache_read_per_mtok = 0.15
 cache_write_per_mtok = 0.0
 source_url = "https://docs.mistral.ai/inference/pricing"
 source_date = "2026-10-07"
-note = "Pricing page id mistral-medium-3-5-26-04, API id mistral-medium-2604 (renamed from mistral-medium-3-5); Mistral's recommended coding model (Devstral 2 deprecated in its favour)."
+note = "Pricing page id mistral-medium-3-5-26-04, API id mistral-medium-2604 (renamed from mistral-medium-3-5); Mistral's recommended coding model (Devstral 2 deprecated in its favour). Deprecated 2026-10-31, retires 2027-04-30. On 2026-11-10 the models page lists the API id as mistral-medium-3-5 and the pricing page has no Medium row (https://docs.mistral.ai/getting-started/models/models_overview/)."
 
 [[model]]
 id = "mistral-small-2603"
@@ -2162,7 +2252,7 @@ cache_read_per_mtok = 0.0
 cache_write_per_mtok = 0.0
 source_url = "https://www.together.ai/pricing"
 source_date = "2026-10-07"
-note = "Price from together.ai/pricing; id and context from docs.together.ai/docs/serverless-models. Docs list function calling as unavailable for this model."
+note = "Price from together.ai/pricing; id and context from docs.together.ai/docs/serverless-models, which lists function calling (2026-11-10)."
 
 [[model]]
 id = "moonshotai/Kimi-K3"
@@ -2174,13 +2264,13 @@ display = "Kimi K3 (Together)"
 vision = true
 context_window = 1048576
 max_output = 0
-input_per_mtok = 2.7
-output_per_mtok = 13.5
-cache_read_per_mtok = 0.27
+input_per_mtok = 3.0
+output_per_mtok = 15.0
+cache_read_per_mtok = 0.3
 cache_write_per_mtok = 0.0
 source_url = "https://www.together.ai/pricing"
-source_date = "2026-10-07"
-note = "Price from together.ai/pricing; id and context from docs.together.ai/docs/serverless-models."
+source_date = "2026-11-10"
+note = "Price from together.ai/pricing; id and context from docs.together.ai/docs/serverless-models. US geo-pinned $3.75 / $0.375 / $18.75."
 
 [[model]]
 id = "zai-org/GLM-5.3"
@@ -2234,6 +2324,114 @@ cache_read_per_mtok = 0.06
 cache_write_per_mtok = 0.0
 source_url = "https://www.together.ai/pricing"
 source_date = "2026-10-07"
+note = "Price from together.ai/pricing; id and context from docs.together.ai/docs/serverless-models. Not on the serverless model list or the pricing page on 2026-11-10."
+
+[[model]]
+id = "moonshotai/Kimi-K3.1-Pro"
+provider = "together"
+api = "openai"
+base_url = "https://api.together.ai/v1"
+key_env = "TOGETHER_API_KEY"
+display = "Kimi K3.1 Pro (Together)"
+vision = false
+context_window = 1048576
+max_output = 0
+input_per_mtok = 2.0
+output_per_mtok = 10.0
+cache_read_per_mtok = 0.2
+cache_write_per_mtok = 0.0
+source_url = "https://www.together.ai/pricing"
+source_date = "2026-11-10"
+note = "Price from together.ai/pricing; id and context from docs.together.ai/docs/serverless-models."
+
+[[model]]
+id = "Qwen/Qwen3.7-Plus"
+provider = "together"
+api = "openai"
+base_url = "https://api.together.ai/v1"
+key_env = "TOGETHER_API_KEY"
+display = "Qwen3.7 Plus (Together)"
+vision = false
+context_window = 1000000
+max_output = 0
+input_per_mtok = 0.32
+output_per_mtok = 1.28
+cache_read_per_mtok = 0.0
+cache_write_per_mtok = 0.0
+source_url = "https://www.together.ai/pricing"
+source_date = "2026-11-10"
+note = "Price from together.ai/pricing; id and context from docs.together.ai/docs/serverless-models."
+
+[[model]]
+id = "Qwen/Qwen3.8-Flash"
+provider = "together"
+api = "openai"
+base_url = "https://api.together.ai/v1"
+key_env = "TOGETHER_API_KEY"
+display = "Qwen3.8 Flash (Together)"
+vision = false
+context_window = 1000000
+max_output = 0
+input_per_mtok = 0.15
+output_per_mtok = 0.47
+cache_read_per_mtok = 0.0
+cache_write_per_mtok = 0.0
+source_url = "https://www.together.ai/pricing"
+source_date = "2026-11-10"
+note = "Price from together.ai/pricing; id and context from docs.together.ai/docs/serverless-models."
+
+[[model]]
+id = "MiniMaxAI/MiniMax-M3.1-Flash"
+provider = "together"
+api = "openai"
+base_url = "https://api.together.ai/v1"
+key_env = "TOGETHER_API_KEY"
+display = "MiniMax M3.1 Flash (Together)"
+vision = false
+context_window = 1048576
+max_output = 0
+input_per_mtok = 0.15
+output_per_mtok = 0.6
+cache_read_per_mtok = 0.015
+cache_write_per_mtok = 0.0
+source_url = "https://www.together.ai/pricing"
+source_date = "2026-11-10"
+note = "Price from together.ai/pricing; id and context from docs.together.ai/docs/serverless-models. US geo-pinned $0.1875 / $0.01875 / $0.75."
+
+[[model]]
+id = "deepseek-ai/DeepSeek-V4.1-Flash-1017"
+provider = "together"
+api = "openai"
+base_url = "https://api.together.ai/v1"
+key_env = "TOGETHER_API_KEY"
+display = "DeepSeek V4.1 Flash 1017 (Together)"
+vision = false
+context_window = 1000000
+max_output = 0
+input_per_mtok = 0.3
+output_per_mtok = 1.2
+cache_read_per_mtok = 0.006
+cache_write_per_mtok = 0.0
+source_url = "https://www.together.ai/pricing"
+source_date = "2026-11-10"
+note = "Price from together.ai/pricing; id and context from docs.together.ai/docs/serverless-models. US geo-pinned $0.375 / $0.0075 / $1.50."
+
+[[model]]
+id = "meta-models/Muse-Spark-Open-816B-A42B"
+provider = "together"
+api = "openai"
+base_url = "https://api.together.ai/v1"
+key_env = "TOGETHER_API_KEY"
+display = "Muse Spark Open 816B (Together)"
+vision = false
+context_window = 1048576
+max_output = 0
+input_per_mtok = 1.25
+output_per_mtok = 4.25
+cache_read_per_mtok = 0.15
+cache_write_per_mtok = 0.0
+source_url = "https://www.together.ai/pricing"
+source_date = "2026-11-10"
 note = "Price from together.ai/pricing; id and context from docs.together.ai/docs/serverless-models."
 
 [[model]]
@@ -2252,7 +2450,7 @@ cache_read_per_mtok = 0.0
 cache_write_per_mtok = 0.0
 source_url = "https://www.together.ai/pricing"
 source_date = "2026-10-07"
-note = "Price from together.ai/pricing; id and context from docs.together.ai/docs/serverless-models."
+note = "Price from together.ai/pricing; id and context from docs.together.ai/docs/serverless-models. Not on the serverless model list or the pricing page on 2026-11-10."
 
 
 # ---------------------------------------------------------------- fireworks
@@ -2264,15 +2462,51 @@ base_url = "https://api.fireworks.ai/inference/v1"
 key_env = "FIREWORKS_API_KEY"
 display = "Kimi K3 (Fireworks)"
 vision = true
-context_window = 1048576
+context_window = 1040000
 max_output = 0
 input_per_mtok = 3.0
 output_per_mtok = 15.0
 cache_read_per_mtok = 0.3
 cache_write_per_mtok = 0.0
 source_url = "https://docs.fireworks.ai/serverless/pricing"
-source_date = "2026-10-07"
+source_date = "2026-11-10"
 note = "Standard serving path; id and context from the fireworks.ai model page. US-routed variant costs $4.50 / $0.45 / $22.50."
+
+[[model]]
+id = "accounts/fireworks/models/kimi-k3p1-pro"
+provider = "fireworks"
+api = "openai"
+base_url = "https://api.fireworks.ai/inference/v1"
+key_env = "FIREWORKS_API_KEY"
+display = "Kimi K3.1 Pro (Fireworks)"
+vision = true
+context_window = 1040000
+max_output = 0
+input_per_mtok = 2.0
+output_per_mtok = 10.0
+cache_read_per_mtok = 0.2
+cache_write_per_mtok = 0.0
+source_url = "https://docs.fireworks.ai/serverless/pricing"
+source_date = "2026-11-10"
+note = "Standard serving path; id and context from the fireworks.ai model page."
+
+[[model]]
+id = "accounts/fireworks/models/minimax-m3p1-flash"
+provider = "fireworks"
+api = "openai"
+base_url = "https://api.fireworks.ai/inference/v1"
+key_env = "FIREWORKS_API_KEY"
+display = "MiniMax M3.1 Flash (Fireworks)"
+vision = true
+context_window = 1040000
+max_output = 0
+input_per_mtok = 0.15
+output_per_mtok = 0.6
+cache_read_per_mtok = 0.015
+cache_write_per_mtok = 0.0
+source_url = "https://docs.fireworks.ai/serverless/pricing"
+source_date = "2026-11-10"
+note = "Standard serving path; id and context from the fireworks.ai model page."
 
 [[model]]
 id = "accounts/fireworks/models/glm-5p3"
@@ -2425,7 +2659,7 @@ cache_read_per_mtok = 0.19
 cache_write_per_mtok = 0.0
 source_url = "https://platform.kimi.ai/docs/pricing/chat"
 source_date = "2026-10-07"
-note = ""
+note = "The pricing page says all K2 series models retire by the end of December 2026 and are closed to newly registered users (2026-11-10)."
 
 [[model]]
 id = "kimi-k2.7-code-highspeed"
@@ -2444,7 +2678,7 @@ cache_read_per_mtok = 0.38
 cache_write_per_mtok = 0.0
 source_url = "https://platform.kimi.ai/docs/pricing/chat"
 source_date = "2026-10-07"
-note = ""
+note = "The pricing page says all K2 series models retire by the end of December 2026 and are closed to newly registered users (2026-11-10)."
 
 [[model]]
 id = "kimi-k2.6"
@@ -2463,7 +2697,7 @@ cache_read_per_mtok = 0.16
 cache_write_per_mtok = 0.0
 source_url = "https://platform.kimi.ai/docs/pricing/chat"
 source_date = "2026-10-07"
-note = ""
+note = "The pricing page says all K2 series models retire by the end of December 2026 and are closed to newly registered users (2026-11-10)."
 
 
 # ---------------------------------------------------------------- zhipu
@@ -2643,11 +2877,11 @@ context_window = 1000000
 max_output = 0
 input_per_mtok = 2.5
 output_per_mtok = 7.5
-cache_read_per_mtok = 0.0
+cache_read_per_mtok = 0.5
 cache_write_per_mtok = 0.0
 source_url = "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
-source_date = "2026-10-07"
-note = "International (Singapore) prices; context from the Model Studio text-generation model page. Flat price up to 1M tokens."
+source_date = "2026-11-10"
+note = "International (Singapore) prices; context from the Model Studio text-generation model page. Flat price up to 1M tokens. Cache read is the implicit cache hit, 20% of the base-tier input price (https://www.alibabacloud.com/help/en/model-studio/context-cache)."
 
 [[model]]
 id = "qwen3-max"
@@ -2679,11 +2913,11 @@ context_window = 1000000
 max_output = 0
 input_per_mtok = 0.4
 output_per_mtok = 1.6
-cache_read_per_mtok = 0.0
+cache_read_per_mtok = 0.08
 cache_write_per_mtok = 0.0
 source_url = "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
-source_date = "2026-10-07"
-note = "International (Singapore) prices; context from the Model Studio text-generation model page. Base tier <=256K input; 256K-1M $1.2/$4.8."
+source_date = "2026-11-10"
+note = "International (Singapore) prices; context from the Model Studio text-generation model page. Base tier <=256K input; 256K-1M $1.2/$4.8. Cache read is the implicit cache hit, 20% of the base-tier input price (https://www.alibabacloud.com/help/en/model-studio/context-cache)."
 
 [[model]]
 id = "qwen-plus"
@@ -2697,11 +2931,11 @@ context_window = 1000000
 max_output = 0
 input_per_mtok = 0.4
 output_per_mtok = 1.2
-cache_read_per_mtok = 0.0
+cache_read_per_mtok = 0.08
 cache_write_per_mtok = 0.0
 source_url = "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
-source_date = "2026-10-07"
-note = "International (Singapore) prices; context from the Model Studio text-generation model page. Base tier <=256K input; 256K-1M $1.2/$3.6."
+source_date = "2026-11-10"
+note = "International (Singapore) prices; context from the Model Studio text-generation model page. Base tier <=256K input; 256K-1M $1.2/$3.6. Cache read is the implicit cache hit, 20% of the base-tier input price (https://www.alibabacloud.com/help/en/model-studio/context-cache)."
 
 [[model]]
 id = "qwen3.8-flash"
@@ -2733,11 +2967,11 @@ context_window = 1000000
 max_output = 0
 input_per_mtok = 0.03
 output_per_mtok = 0.13
-cache_read_per_mtok = 0.0
+cache_read_per_mtok = 0.006
 cache_write_per_mtok = 0.0
 source_url = "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
-source_date = "2026-10-07"
-note = "International (Singapore) prices; context from the Model Studio text-generation model page. Base tier <=32K input; 32K-256K $0.10/$0.40; 256K-1M $0.20/$0.80."
+source_date = "2026-11-10"
+note = "International (Singapore) prices; context from the Model Studio text-generation model page. Base tier <=32K input; 32K-256K $0.10/$0.40; 256K-1M $0.20/$0.80. Cache read is the implicit cache hit, 20% of the base-tier input price (https://www.alibabacloud.com/help/en/model-studio/context-cache)."
 
 [[model]]
 id = "qwen-flash"
@@ -2751,11 +2985,11 @@ context_window = 1000000
 max_output = 0
 input_per_mtok = 0.05
 output_per_mtok = 0.4
-cache_read_per_mtok = 0.0
+cache_read_per_mtok = 0.01
 cache_write_per_mtok = 0.0
 source_url = "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
-source_date = "2026-10-07"
-note = "International (Singapore) prices; context from the Model Studio text-generation model page. Base tier <=256K input; 256K-1M $0.25/$2."
+source_date = "2026-11-10"
+note = "International (Singapore) prices; context from the Model Studio text-generation model page. Base tier <=256K input; 256K-1M $0.25/$2. Cache read is the implicit cache hit, 20% of the base-tier input price (https://www.alibabacloud.com/help/en/model-studio/context-cache)."
 
 [[model]]
 id = "qwen3-coder-plus"
@@ -2787,11 +3021,11 @@ context_window = 1000000
 max_output = 0
 input_per_mtok = 0.3
 output_per_mtok = 1.5
-cache_read_per_mtok = 0.0
+cache_read_per_mtok = 0.06
 cache_write_per_mtok = 0.0
 source_url = "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
-source_date = "2026-10-07"
-note = "International (Singapore) prices; context from the Model Studio text-generation model page. Base tier <=32K input; 32K-128K $0.5/$2.5; 128K-256K $0.8/$4; 256K-1M $1.6/$9.6."
+source_date = "2026-11-10"
+note = "International (Singapore) prices; context from the Model Studio text-generation model page. Base tier <=32K input; 32K-128K $0.5/$2.5; 128K-256K $0.8/$4; 256K-1M $1.6/$9.6. Cache read is the implicit cache hit, 20% of the base-tier input price (https://www.alibabacloud.com/help/en/model-studio/context-cache)."
 
 
 # ---------------------------------------------------------------- minimax
@@ -2830,7 +3064,7 @@ cache_read_per_mtok = 0.06
 cache_write_per_mtok = 0.375
 source_url = "https://platform.minimax.io/docs/guides/pricing-paygo"
 source_date = "2026-10-07"
-note = ""
+note = "Not on the pay-as-you-go pricing page on 2026-11-10."
 
 [[model]]
 id = "MiniMax-M2.7-highspeed"
@@ -2848,7 +3082,7 @@ cache_read_per_mtok = 0.06
 cache_write_per_mtok = 0.375
 source_url = "https://platform.minimax.io/docs/guides/pricing-paygo"
 source_date = "2026-10-07"
-note = ""
+note = "Not on the pay-as-you-go pricing page on 2026-11-10."
 
 [[model]]
 id = "MiniMax-M2.5"
@@ -2866,7 +3100,7 @@ cache_read_per_mtok = 0.03
 cache_write_per_mtok = 0.375
 source_url = "https://platform.minimax.io/docs/guides/pricing-paygo"
 source_date = "2026-10-07"
-note = "Listed under Legacy Models."
+note = "Listed under Legacy Models. Not on the pay-as-you-go pricing page on 2026-11-10."
 
 # ---------------------------------------------------------------- decision models
 

@@ -680,6 +680,35 @@ fn effort_is_sent_as_output_config_for_every_level() {
     }
 }
 
+/// Claude Fable 5.2 rejects forced tool use, sampling parameters and a
+/// thinking setting other than its always-on adaptive thinking: the body
+/// carries tools without `tool_choice`, no sampling field and no
+/// `thinking`, with effort in `output_config`.
+#[test]
+fn fable_5_2_body_sends_no_tool_choice_sampling_or_thinking() {
+    use govrun_provider::Effort;
+    let cat = Catalog::bundled();
+    let m = cat.get("claude-fable-5-2").unwrap();
+    assert_eq!(m.context_window, 1_000_000);
+    assert_eq!(m.max_output, 128_000);
+    for effort in [None, Some(Effort::Low), Some(Effort::Max)] {
+        let req = Request {
+            effort,
+            ..sample_request()
+        };
+        let body = request_body(m, &req);
+        assert_eq!(body["model"], "claude-fable-5-2");
+        assert_eq!(body["tools"].as_array().unwrap().len(), 2);
+        for key in ["tool_choice", "temperature", "top_p", "top_k", "thinking"] {
+            assert!(body.get(key).is_none(), "{key} with {effort:?}");
+        }
+        match effort {
+            Some(_) => assert!(body["output_config"]["effort"].is_string()),
+            None => assert!(body.get("output_config").is_none()),
+        }
+    }
+}
+
 #[test]
 fn no_effort_or_an_unmapped_model_sends_nothing() {
     use govrun_provider::{Effort, ModelInfo};

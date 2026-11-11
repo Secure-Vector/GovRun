@@ -2166,7 +2166,7 @@ mod tests {
     fn the_bedrock_setup_default_is_the_us_haiku_4_5_profile() {
         let models = models_for(Provider::Bedrock);
         assert_eq!(models[0].id, BEDROCK_DEFAULT);
-        assert_eq!(models.len(), 50);
+        assert_eq!(models.len(), 52);
         // The rest keep the order: tested families first, cheapest first.
         assert_eq!(models[1].id, "global.anthropic.claude-haiku-5-5");
         assert!(models.last().unwrap().tool_use_untested());

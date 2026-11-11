@@ -1559,8 +1559,10 @@ mod tests {
             .collect();
         let ids: Vec<&str> = rows.iter().map(|m| m.id.as_str()).collect();
         for id in [
+            "global.anthropic.claude-fable-5-2",
             "global.anthropic.claude-haiku-4-5-20251001-v1:0",
             "global.anthropic.claude-haiku-5-5",
+            "us.anthropic.claude-fable-5-2",
             "us.anthropic.claude-haiku-4-5-20251001-v1:0",
             "us.anthropic.claude-haiku-5-5",
         ] {
@@ -1574,7 +1576,7 @@ mod tests {
                 count(BedrockFamily::Gpt),
                 count(BedrockFamily::Nova)
             ),
-            (29, 16, 5)
+            (31, 16, 5)
         );
         let h = c
             .get("us.anthropic.claude-haiku-4-5-20251001-v1:0")
@@ -1621,7 +1623,7 @@ mod tests {
                 assert_eq!(m.effort, EffortMap::None, "{}", m.id);
             }
         }
-        assert_eq!(seen, 50);
+        assert_eq!(seen, 52);
         // Claude's smoke has passed; GPT and Nova wait for theirs.
         assert!(
             !c.get("us.anthropic.claude-haiku-5-5")
@@ -1843,6 +1845,71 @@ source_date = "2026-01-01"
         assert_eq!(c.cache_read, 3_000);
         assert_eq!(c.cache_write, 15_000);
         assert_eq!(c.total(), 51_000);
+    }
+
+    /// The same model sold by several providers is one entry per route,
+    /// each with its own price: a session prices its usage with the entry
+    /// of the id it runs, never another route's.
+    #[test]
+    fn same_model_on_two_routes_is_priced_by_its_own_entry() {
+        let c = Catalog::bundled();
+        let u = Usage {
+            input: 1_000_000,
+            output: 1_000_000,
+            cache_read: 1_000_000,
+            cache_write: 1_000_000,
+        };
+        let groups: [&[(&str, &str)]; 3] = [
+            &[
+                ("claude-fable-5-2", "anthropic"),
+                ("global.anthropic.claude-fable-5-2", "bedrock"),
+                ("us.anthropic.claude-fable-5-2", "bedrock"),
+            ],
+            &[
+                ("kimi-k3", "moonshot"),
+                ("moonshotai/Kimi-K3", "together"),
+                ("accounts/fireworks/models/kimi-k3", "fireworks"),
+            ],
+            &[
+                ("moonshotai/Kimi-K3.1-Pro", "together"),
+                ("accounts/fireworks/models/kimi-k3p1-pro", "fireworks"),
+            ],
+        ];
+        for group in groups {
+            for (id, provider) in group {
+                let m = c.get(id).unwrap();
+                assert_eq!(m.id, *id);
+                assert_eq!(m.provider, *provider, "{id}");
+                let want = m.input_per_mtok
+                    + m.output_per_mtok
+                    + m.cache_read_per_mtok
+                    + m.cache_write_per_mtok;
+                assert_eq!(
+                    u.cost(m).total(),
+                    (want * 1_000_000.0).round() as u64,
+                    "{id}"
+                );
+            }
+        }
+        // The regional Bedrock profile carries the 10 percent premium over
+        // the global one, which is priced like the Claude API.
+        let api = c.get("claude-fable-5-2").unwrap();
+        let global = c.get("global.anthropic.claude-fable-5-2").unwrap();
+        let us = c.get("us.anthropic.claude-fable-5-2").unwrap();
+        assert_eq!(u.cost(api), u.cost(global));
+        assert!(u.cost(us).total() > u.cost(global).total());
+        assert_eq!(u.cost(us).total(), u.cost(global).total() * 11 / 10);
+        // gpt-oss-120b costs differently on Groq and on Cerebras.
+        let groq = c.get("openai/gpt-oss-120b").unwrap();
+        let cerebras = c.get("gpt-oss-120b").unwrap();
+        assert_eq!(
+            (groq.provider.as_str(), cerebras.provider.as_str()),
+            ("groq", "cerebras")
+        );
+        assert_ne!(u.cost(groq), u.cost(cerebras));
+        // Fable 5.2 and 5.1 differ: the newer one is not priced as the older.
+        let older = c.get("claude-fable-5-1").unwrap();
+        assert_ne!(u.cost(api), u.cost(older));
     }
 
     #[test]

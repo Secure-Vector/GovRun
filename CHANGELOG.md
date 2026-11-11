@@ -53,9 +53,10 @@ The first public release.
 
 ### Models and cost
 
-- 149 models across 15 providers, plus local models through Ollama. `govrun models` lists each price per 1M tokens with its source.
+- 162 models across 15 providers, plus local models through Ollama. `govrun models` lists each price per 1M tokens with its source.
 - The Anthropic, OpenAI, OpenAI-compatible and Ollama providers run. Amazon Bedrock runs in builds with `--features bedrock`.
 - Keys stay in your environment, or come from a `[model] key_command`. A key pasted in the session stays in memory only.
+- Catalog: Claude Fable 5.2 (Anthropic, Bedrock global and US), Gemini 4 Carbon and Gemini 4 Argon, and on Together Kimi K3.1 Pro, Qwen3.7 Plus, Qwen3.8 Flash, MiniMax M3.1 Flash, DeepSeek V4.1 Flash 1017 and Muse Spark Open; on Fireworks Kimi K3.1 Pro and MiniMax M3.1 Flash. Prices corrected for Kimi K3 on Together, Mistral Large 4, and the Qwen implicit cache hit; deprecation dates noted for OpenAI, Google, Mistral, Moonshot K2 and MiniMax M2 rows.
 - `/cost` shows the spend and what the context savers kept off the bill, as an estimate; `/budget` caps the spend.
 - A call whose provider sends no usage shows as cost unknown, not $0.00.
 
