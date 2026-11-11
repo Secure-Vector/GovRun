@@ -13,6 +13,11 @@
 - A wrong key is caught before the input opens: GovRun checks it with the provider's free model list and reopens the key card if it is refused (401). No answer in 5 seconds, or a 403, opens the session with a notice.
 - `govrun run` exits non-zero with the reason when a model call fails (a refused key, a provider down), and a failed child's spend is still charged to its parent.
 
+### Models
+
+- GPT-5.4, GPT-5.5, GPT-5.6, GPT-6 and GPT-6.1 run over OpenAI's Responses API, so tool calls work with reasoning on. Requests are sent with `store: false`; reasoning between tool calls stays in memory.
+- New: GPT-6.1 Terra and GPT-5.5 Pro. Cache-write prices for GPT-5.6 and later. These rows are marked `tool use untested` until a real-key smoke passes.
+
 ## 0.1.0
 
 The first public release.

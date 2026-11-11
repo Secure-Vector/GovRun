@@ -8,6 +8,10 @@ Speaks these wire shapes:
 - Anthropic Messages: POST /v1/messages, streamed server-sent events.
 - OpenAI-compatible chat completions: POST /v1/chat/completions, streamed
   (`data:` chunks and `[DONE]`) or one JSON body when `stream` is false.
+- OpenAI Responses API: POST /v1/responses (or /responses), streamed typed
+  events; a turn with tool calls also returns a `reasoning` item whose
+  `encrypted_content` is REASONING_BLOB, so a suite can check it is sent
+  back and never written to disk.
 - The Amazon Bedrock control plane, read-only: GET
   /foundation-model-availability/<id> (`bedrock_access` maps a base model id
   to "AVAILABLE", "NOT_AVAILABLE" or "DENIED", a 403 AccessDeniedException;
@@ -194,6 +198,79 @@ def openai_body(model, turn, call_no, stream):
     return b"".join(out), "text/event-stream"
 
 
+REASONING_BLOB = "fake-encrypted-reasoning-blob-e13"
+
+
+def responses_body(model, turn, call_no):
+    """A Responses API stream for `turn`: an optional reasoning item (when
+    the turn calls tools), the text, the function calls, then
+    `response.completed` with usage."""
+    usage = turn.get("usage") or {}
+    u_in, u_out = int(usage.get("in", 120)), int(usage.get("out", 30))
+    cached, written = int(usage.get("cache_read", 0)), int(usage.get("cache_write", 0))
+    resp_id = f"resp_fake_{call_no}"
+    out, n, seq = [], 0, 0
+
+    def ev(data):
+        nonlocal seq
+        data = dict(data, sequence_number=seq)
+        seq += 1
+        out.append(sse(data["type"], data))
+
+    ev({"type": "response.created", "response": {"id": resp_id, "status": "in_progress", "model": model}})
+    tools = turn.get("tools") or []
+    if tools:
+        item = {"type": "reasoning", "id": f"rs_fake_{call_no}", "summary": [],
+                "encrypted_content": f"{REASONING_BLOB}-{call_no}"}
+        ev({"type": "response.output_item.added", "output_index": n, "item": dict(item, encrypted_content=None)})
+        ev({"type": "response.output_item.done", "output_index": n, "item": item})
+        n += 1
+    if turn.get("text"):
+        mid = f"msg_fake_{call_no}"
+        ev({"type": "response.output_item.added", "output_index": n,
+            "item": {"type": "message", "id": mid, "role": "assistant", "content": []}})
+        for piece in chunks(turn["text"]):
+            if piece:
+                ev({"type": "response.output_text.delta", "output_index": n, "item_id": mid,
+                    "content_index": 0, "delta": piece})
+        ev({"type": "response.output_text.done", "output_index": n, "item_id": mid, "content_index": 0,
+            "text": turn["text"]})
+        ev({"type": "response.output_item.done", "output_index": n,
+            "item": {"type": "message", "id": mid, "role": "assistant",
+                     "content": [{"type": "output_text", "text": turn["text"]}]}})
+        n += 1
+    for k, t in enumerate(tools):
+        fc, cid, args = f"fc_fake_{call_no}_{k}", f"call_{call_no}_{k}", json.dumps(t.get("input", {}))
+        ev({"type": "response.output_item.added", "output_index": n,
+            "item": {"type": "function_call", "id": fc, "call_id": cid, "name": t["name"], "arguments": "",
+                     "status": "in_progress"}})
+        ev({"type": "response.function_call_arguments.delta", "output_index": n, "item_id": fc, "delta": args})
+        ev({"type": "response.function_call_arguments.done", "output_index": n, "item_id": fc, "arguments": args})
+        ev({"type": "response.output_item.done", "output_index": n,
+            "item": {"type": "function_call", "id": fc, "call_id": cid, "name": t["name"], "arguments": args,
+                     "status": "completed"}})
+        n += 1
+    ev({"type": "response.completed", "response": {
+        "id": resp_id, "status": "completed", "model": model, "output": [],
+        "usage": {"input_tokens": u_in + cached + written,
+                  "input_tokens_details": {"cached_tokens": cached, "cache_write_tokens": written},
+                  "output_tokens": u_out, "output_tokens_details": {"reasoning_tokens": 0},
+                  "total_tokens": u_in + cached + written + u_out}}})
+    return b"".join(out), "text/event-stream"
+
+
+def is_responses(path):
+    return path in ("/v1/responses", "/responses")
+
+
+def messages_of(body):
+    """The conversation of any wire: `messages`, or a Responses `input` list."""
+    msgs = body.get("messages")
+    if msgs is None and isinstance(body.get("input"), list):
+        return body["input"]
+    return msgs or []
+
+
 def es_frame(event_type, payload, message_type="event"):
     """One eventstream message: prelude (total length, headers length, CRC32
     of those 8 bytes), string headers, JSON payload, CRC32 of all before it."""
@@ -283,7 +360,7 @@ def ollama_body(model, turn, call_no):
 
 
 def first_user_text(body):
-    for m in body.get("messages") or []:
+    for m in messages_of(body):
         if m.get("role") == "user":
             c = m.get("content")
             if isinstance(c, list):
@@ -294,8 +371,12 @@ def first_user_text(body):
 
 def tool_results(body):
     """The tool results the harness sent back in the last message, as text."""
-    msgs = body.get("messages") or []
+    msgs = messages_of(body)
     out = []
+    if isinstance(body.get("input"), list) and "messages" not in body:
+        # Responses: the function_call_output items after the last call.
+        last = max((i for i, m in enumerate(msgs) if m.get("type") == "function_call"), default=-1)
+        return [str(m.get("output") or "") for m in msgs[last + 1:] if m.get("type") == "function_call_output"]
     for m in msgs[-3:]:
         content = m.get("content")
         if m.get("role") == "tool" and isinstance(content, str):
@@ -341,7 +422,7 @@ def image_blocks(body):
         except (ValueError, TypeError):
             return 0
 
-    for i, m in enumerate(body.get("messages") or []):
+    for i, m in enumerate(messages_of(body)):
         for b64 in m.get("images") or []:
             out.append({"message": i, "media_type": "image/?", "bytes": size(b64), "wire": "ollama"})
         content = m.get("content")
@@ -354,6 +435,10 @@ def image_blocks(body):
                 src = c["source"]
                 out.append({"message": i, "media_type": src.get("media_type"), "bytes": size(src.get("data")),
                             "wire": "anthropic"})
+            elif c.get("type") == "input_image" and isinstance(c.get("image_url"), str):
+                head, _, data = c["image_url"].partition(",")
+                out.append({"message": i, "media_type": head[5:].split(";")[0], "bytes": size(data),
+                            "wire": "responses"})
             elif c.get("type") == "image_url":
                 url = (c.get("image_url") or {}).get("url", "")
                 head, _, data = url.partition(",")
@@ -369,7 +454,9 @@ def image_blocks(body):
 def result_ids(body):
     """The tool_use ids the harness answered (Anthropic) or tool_call ids (OpenAI)."""
     ids = []
-    for m in body.get("messages") or []:
+    for m in messages_of(body):
+        if m.get("type") == "function_call_output" and m.get("call_id"):
+            ids.append(m["call_id"])
         content = m.get("content")
         if m.get("role") == "tool" and m.get("tool_call_id"):
             ids.append(m["tool_call_id"])
@@ -465,7 +552,7 @@ class Fake:
                     return self.decision(path, body)
                 bedrock = bedrock_model(path)
                 if bedrock is None and path not in ("/v1/messages", "/v1/chat/completions", "/chat/completions",
-                                                    "/api/chat"):
+                                                    "/api/chat", "/v1/responses", "/responses"):
                     return self._send(404)
                 if WRONG_KEY_MARK in self.key_text():
                     with fake.lock:
@@ -476,10 +563,11 @@ class Fake:
                     turn = fake.next_turn(body)
                     fake.calls.append({
                         "path": path, "model": bedrock or body.get("model"),
-                        "messages": len(body.get("messages") or []),
+                        "messages": len(messages_of(body)),
                         "tools": [t.get("name") or (t.get("function") or {}).get("name") for t in body.get("tools") or []]
                         + [(t.get("toolSpec") or {}).get("name") for t in (body.get("toolConfig") or {}).get("tools") or []],
-                        "max_tokens": body.get("max_tokens") or (body.get("inferenceConfig") or {}).get("maxTokens"),
+                        "max_tokens": body.get("max_tokens") or body.get("max_output_tokens")
+                        or (body.get("inferenceConfig") or {}).get("maxTokens"),
                         "stream": bool(body.get("stream")) or bedrock is not None,
                         "key_header": bool(self.headers.get("x-api-key") or self.headers.get("authorization")),
                         # The key's last 11 characters (fake keys only: the fake never sees a real one).
@@ -489,6 +577,11 @@ class Fake:
                         "tool_results": tool_results(body),
                         "images": image_blocks(body),
                         "unknown_ids": [i for i in result_ids(body) if i not in fake.issued],
+                        # Responses API only: the state fields and the reasoning items sent back.
+                        "store": body.get("store"),
+                        "include": body.get("include"),
+                        "reasoning_in": [m.get("encrypted_content") for m in messages_of(body)
+                                         if isinstance(m, dict) and m.get("type") == "reasoning"],
                     })
                     if len(fake.bodies) < BODIES_MAX:
                         fake.bodies.append(json.dumps(body)[:BODY_CAP])
@@ -505,6 +598,8 @@ class Fake:
                     data, ctype = anthropic_stream(model, turn, call_no), "text/event-stream"
                 elif path == "/api/chat":
                     data, ctype = ollama_body(model, turn, call_no), "application/x-ndjson"
+                elif is_responses(path):
+                    data, ctype = responses_body(model, turn, call_no)
                 else:
                     data, ctype = openai_body(model, turn, call_no, bool(body.get("stream")))
                 self.deliver(data, ctype, turn)

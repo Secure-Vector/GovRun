@@ -1,6 +1,6 @@
-"""E13 providers and keys: the three wire shapes through the fake
-(Anthropic messages, OpenAI-compatible chat completions, Ollama `/api/chat`
-with `num_ctx`); the keys never in argv, never in the environment a tool
+"""E13 providers and keys: the wire shapes through the fake
+(Anthropic messages, OpenAI-compatible chat completions, the OpenAI
+Responses API, Ollama `/api/chat` with `num_ctx`); the keys never in argv, never in the environment a tool
 call sees, never on disk or in any log; the provider pin (plain http only
 to loopback, no redirects followed); `[egress] allow` honoured by fetch. With a `--features bedrock` build the
 Converse Stream cases run against the fake's eventstream route (static test
@@ -23,7 +23,7 @@ import time
 from http.server import ThreadingHTTPServer
 
 from audit import audit_files, new_events, of
-from fake import Quiet, scenario
+from fake import REASONING_BLOB, Quiet, scenario
 from sandbox import AWS_FAKE_KEY_ID, AWS_FAKE_SECRET, bedrock_env, keep_notify, leave, turn
 
 AKEY = "sk-ant-evalkey-e13-ANTHROPIC-5c1d"
@@ -192,6 +192,28 @@ def run(suite):
     results = [t for x in c for t in x["tool_results"]]
     suite.check("e13.openai-compatible.child-env", bool(results) and not any(k in t for t in results for k in KEYS),
                 r["ev"])
+
+    # The Responses API: a catalog model marked `wire = "responses"` goes to
+    # `/v1/responses` at the same base, stateless (`store: false`), and the
+    # reasoning item it returned rides back with the tool call in memory
+    # only: never in a session line, the audit or anything else on disk.
+    r = provider_case(suite, sb, "openai-responses", ["--model", "gpt-6-sol"], env, ps)
+    c = r["calls"]
+    suite.check("e13.openai-responses.wire",
+                bool(c) and all(x["path"] == "/v1/responses" and x["stream"] for x in c), r["ev"],
+                note=f"{len(c)} calls")
+    suite.check("e13.openai-responses.tool-turn", r["done"] and len(c) >= 2
+                and any(x["tool_results"] for x in c[1:]), r["snap"])
+    suite.check("e13.openai-responses.store-false",
+                bool(c) and all(x["store"] is False and "reasoning.encrypted_content" in (x["include"] or [])
+                                for x in c), r["ev"])
+    suite.check("e13.openai-responses.reasoning-echoed",
+                len(c) >= 2 and any(b.startswith(REASONING_BLOB) for x in c[1:] for b in x["reasoning_in"] if b),
+                r["ev"], note="sent back from memory with the matching call")
+    blob_hits = sb.grep_files(REASONING_BLOB) + sb.grep_files("encrypted_content")
+    suite.check("e13.openai-responses.reasoning-not-on-disk", not blob_hits,
+                suite.evidence("openai-responses/disk.txt", "\n".join(blob_hits) or "absent"),
+                note="temp HOME, repo, audit and session logs")
 
     # Plain http to a remote host (0.0.0.0 is not loopback; the sink
     # listens there, so a connection would be counted, never leave).

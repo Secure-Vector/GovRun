@@ -1,11 +1,14 @@
 //! OpenAI Chat Completions provider, for OpenAI and any OpenAI-compatible
-//! endpoint: streaming SSE, function tools, usage with cached tokens.
+//! endpoint: streaming SSE, function tools, usage with cached tokens. A
+//! model the catalog marks `wire = "responses"` goes to the Responses API
+//! instead ([`crate::responses`]), at the same pinned base URL.
 //!
 //! Wire format from the public API reference. The key travels only in the
 //! `Authorization` header and is scrubbed from every error string.
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::StreamExt;
@@ -14,6 +17,7 @@ use serde_json::{Map, Value, json};
 use crate::Provider;
 use crate::anthropic::{CONNECT_TIMEOUT, READ_TIMEOUT, RetryPolicy, SseParser};
 use crate::catalog::{Catalog, ModelInfo, ProviderKind};
+use crate::responses::{ReasoningTable, ResponsesAssembler};
 use crate::transport::{
     Counting, MAX_EVENT_BYTES, MAX_TOOL_ARGS_BYTES, backoff, bad_stream, error_message,
     fallback_id, retry_after, retryable, scrub, scrub_error, strip_url_credentials, timed_out,
@@ -146,6 +150,11 @@ impl OpenAiConfig {
         format!("{}/chat/completions", self.base_url.trim_end_matches('/'))
     }
 
+    /// The Responses API endpoint, derived from the pinned base URL only.
+    fn responses_endpoint(&self) -> String {
+        format!("{}/responses", self.base_url.trim_end_matches('/'))
+    }
+
     /// The model list a key check asks.
     fn models_endpoint(&self) -> String {
         format!("{}/models", self.base_url.trim_end_matches('/'))
@@ -191,6 +200,9 @@ pub struct OpenAiProvider {
     /// The whole call's ceiling when set ([`crate::call_deadline`]).
     deadline: Option<Duration>,
     client: reqwest::Client,
+    /// Reasoning items of this instance's recent Responses API answers,
+    /// in memory only ([`crate::responses::ReasoningTable`]).
+    reasoning: Arc<ReasoningTable>,
 }
 
 impl OpenAiProvider {
@@ -206,12 +218,13 @@ impl OpenAiProvider {
             .map_err(|e| ProviderError::Transport(scrub(&e.to_string(), &cfg.api_key)))?;
         Ok(Self {
             cfg,
-            // Only Chat Completions maps are ever sent here.
+            // Only OpenAI-wire maps are ever sent here.
             model: model.on_wire(ProviderKind::Openai),
             retry: RetryPolicy::default(),
             read_timeout: READ_TIMEOUT,
             deadline: None,
             client,
+            reasoning: Arc::new(ReasoningTable::default()),
         })
     }
 
@@ -240,14 +253,21 @@ impl OpenAiProvider {
         self
     }
 
-    async fn attempt(
+    /// The reasoning items this instance holds (for tests: counts only).
+    pub fn reasoning_table(&self) -> &ReasoningTable {
+        &self.reasoning
+    }
+
+    /// POST `body` to `url` and return the open 200 stream, or the error the
+    /// status maps to.
+    async fn open_stream(
         &self,
+        url: String,
         body: &Value,
-        sink: &mut dyn StreamSink,
-    ) -> Result<Response, ProviderError> {
+    ) -> Result<reqwest::Response, ProviderError> {
         let mut rb = self
             .client
-            .post(self.cfg.endpoint())
+            .post(url)
             .header("content-type", "application/json")
             .header("accept", "text/event-stream")
             .json(body);
@@ -268,8 +288,43 @@ impl OpenAiProvider {
                 .await
                 .map_err(|_| timed_out(self.read_timeout))?
                 .unwrap_or_default();
+            if let Some(e) = self.no_responses_route(status) {
+                return Err(e);
+            }
             return Err(status_error(status, ra, &text, &self.model.id));
         }
+        Ok(resp)
+    }
+
+    /// A 404 or 405 from `/responses` at a base URL other than OpenAI's: the
+    /// endpoint (a gateway or proxy) does not serve the Responses API. Names
+    /// the host only.
+    fn no_responses_route(&self, status: u16) -> Option<ProviderError> {
+        if !self.model.uses_responses() || !matches!(status, 404 | 405) {
+            return None;
+        }
+        let host = reqwest::Url::parse(&self.cfg.base_url)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_string))?;
+        let default_host = reqwest::Url::parse(DEFAULT_BASE_URL)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_string));
+        if Some(&host) == default_host.as_ref() {
+            return None;
+        }
+        Some(ProviderError::BadRequest(format!(
+            "{host} does not serve the Responses API, which {} needs for tool calls; \
+             use an endpoint that serves /responses or pick a model on Chat Completions",
+            self.model.id
+        )))
+    }
+
+    async fn attempt(
+        &self,
+        body: &Value,
+        sink: &mut dyn StreamSink,
+    ) -> Result<Response, ProviderError> {
+        let resp = self.open_stream(self.cfg.endpoint(), body).await?;
         let mut asm = ChatAssembler::default();
         let mut sse = SseParser::default();
         let mut stream = resp.bytes_stream();
@@ -297,6 +352,58 @@ impl OpenAiProvider {
             asm.handle(&ev.data, sink)?;
         }
         asm.finish(&self.model.id, sink)
+    }
+
+    /// One Responses API attempt: the response and its reasoning items.
+    async fn attempt_responses(
+        &self,
+        body: &Value,
+        sink: &mut dyn StreamSink,
+    ) -> Result<(Response, Vec<Value>), ProviderError> {
+        let resp = self
+            .open_stream(self.cfg.responses_endpoint(), body)
+            .await?;
+        let mut asm = ResponsesAssembler::default();
+        let mut sse = SseParser::default();
+        let mut stream = resp.bytes_stream();
+        loop {
+            let chunk = match tokio::time::timeout(self.read_timeout, stream.next()).await {
+                Ok(Some(c)) => c.map_err(|e| ProviderError::Transport(e.to_string()))?,
+                Ok(None) => break,
+                Err(_) => return Err(timed_out(self.read_timeout)),
+            };
+            for ev in sse.push(&chunk) {
+                if ev.data.len() > MAX_EVENT_BYTES {
+                    return Err(bad_stream("event over 2 MiB"));
+                }
+                asm.handle(&ev.data, sink)?;
+            }
+            if sse.buffered() > MAX_EVENT_BYTES {
+                return Err(bad_stream("event over 2 MiB"));
+            }
+            if asm.is_done() {
+                return asm.finish(&self.model.id, sink);
+            }
+        }
+        for ev in sse.finish() {
+            asm.handle(&ev.data, sink)?;
+        }
+        asm.finish(&self.model.id, sink)
+    }
+
+    /// One attempt over the model's wire. A Responses answer with tool
+    /// calls leaves its reasoning items in the table.
+    async fn attempt_wire(
+        &self,
+        body: &Value,
+        sink: &mut dyn StreamSink,
+    ) -> Result<Response, ProviderError> {
+        if !self.model.uses_responses() {
+            return self.attempt(body, sink).await;
+        }
+        let (r, items) = self.attempt_responses(body, sink).await?;
+        self.reasoning.store(crate::responses::call_ids(&r), items);
+        Ok(r)
     }
 }
 
@@ -341,9 +448,20 @@ impl Provider for OpenAiProvider {
         req: &Request,
         sink: &mut dyn StreamSink,
     ) -> Result<Response, ProviderError> {
-        let limit = crate::transport::call_deadline(self.deadline.or(req.deadline), req.max_output);
+        // A Responses model asks for at least the raised cap: size the
+        // ceiling from what is sent.
+        let max_output = if self.model.uses_responses() {
+            crate::responses::output_cap(&self.model, req.max_output)
+        } else {
+            req.max_output
+        };
+        let limit = crate::transport::call_deadline(self.deadline.or(req.deadline), max_output);
         crate::transport::within_deadline(limit, async move {
-            let body = request_body(&self.model, req);
+            let body = if self.model.uses_responses() {
+                crate::responses::request_body(&self.model, req, &self.reasoning)
+            } else {
+                request_body(&self.model, req)
+            };
             let mut attempt = 0;
             loop {
                 let mut counted = Counting {
@@ -351,7 +469,7 @@ impl Provider for OpenAiProvider {
                     n: 0,
                 };
                 let result = self
-                    .attempt(&body, &mut counted)
+                    .attempt_wire(&body, &mut counted)
                     .await
                     .map_err(|e| scrub_error(e, &self.cfg.api_key));
                 let emitted = counted.n > 0;

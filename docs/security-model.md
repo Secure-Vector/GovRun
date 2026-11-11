@@ -216,6 +216,10 @@ Proxies: `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` from your environment apply
 
 To run with no web tools and a local model, see [Offline and air-gapped](offline.md).
 
+## OpenAI Responses API
+
+Models on OpenAI's Responses API (see [Models](models.md#openai-responses-api)) are sent with `store: false`, so OpenAI does not keep them as stored responses. OpenAI may still keep abuse-monitoring logs unless your organisation has Zero Data Retention. The model's reasoning state is held in memory only and goes back only to the host that issued it.
+
 ## Images
 
 An image can reach the model two ways: you attach it (`@image`, Ctrl+V), or the agent reads an image file with `read` on a model that takes images. Read rules apply to image reads as to any read, so `deny read **/*.png` stops them. An image read from the repository is untrusted input: its result line is fenced and marked as data in front of the model, as fetched text is, and its row in the governance column carries `img`. Text inside an image is not scanned for secrets and is not checked for instructions, so an image can carry words the model reads; treat a repository's screenshots as you would its other files. Every image, yours or the agent's, is an `image` row in the audit with its source (`user` or `agent`), path, size, SHA-256 and media type; the bytes are never written there. Images are scaled down to fit the caps before they are sent, and over `[images] per_turn` or `per_session` an image is not sent and a notice says so. `[images] enabled = false` turns off attachments and image reads.

@@ -475,6 +475,10 @@ pub enum EffortMap {
     /// `additionalModelRequestFields` (Bedrock's Anthropic parameter
     /// reference, "Effort parameter").
     BedrockAnthropic,
+    /// OpenAI Responses API `reasoning: {"effort": level}`; `max` is sent as
+    /// `xhigh` unless the row names another word (`effort_max`). Only for
+    /// entries with `wire = "responses"`.
+    OpenaiResponses,
     /// Nothing is sent at any level.
     #[default]
     None,
@@ -514,6 +518,10 @@ impl EffortMap {
                 };
                 Some(("reasoning_effort", json!(v)))
             }
+            Self::OpenaiResponses => {
+                let v = if level == Effort::Max { "xhigh" } else { word };
+                Some(("reasoning", json!({ "effort": v })))
+            }
             Self::MinimaxToggle => {
                 let t = if level == Effort::Low {
                     "disabled"
@@ -540,6 +548,7 @@ impl EffortMap {
             Self::KimiK3 => "kimi-k3",
             Self::MinimaxToggle => "minimax-toggle",
             Self::BedrockAnthropic => "bedrock-anthropic",
+            Self::OpenaiResponses => "openai-responses",
             Self::None => "none",
         }
     }
@@ -549,7 +558,7 @@ impl EffortMap {
     pub fn wire(&self) -> Option<ProviderKind> {
         match self {
             Self::AnthropicEffort => Some(ProviderKind::Anthropic),
-            Self::OpenaiReasoning | Self::KimiK3 | Self::MinimaxToggle => {
+            Self::OpenaiReasoning | Self::KimiK3 | Self::MinimaxToggle | Self::OpenaiResponses => {
                 Some(ProviderKind::Openai)
             }
             Self::OllamaThink => Some(ProviderKind::Ollama),
@@ -591,6 +600,23 @@ pub fn ollama_effort(id: &str) -> EffortMap {
 /// Whether an Ollama model name starts with a known thinking family.
 pub fn is_ollama_thinking(id: &str) -> bool {
     OLLAMA_THINKING_FAMILIES.iter().any(|f| id.starts_with(f))
+}
+
+/// Which OpenAI endpoint serves a model: Chat Completions (the default,
+/// and the only one an OpenAI-compatible vendor gets) or the Responses API.
+/// The TOML form is `wire = "chat"` or `wire = "responses"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OpenaiWire {
+    #[default]
+    Chat,
+    Responses,
+}
+
+impl OpenaiWire {
+    pub fn is_chat(&self) -> bool {
+        matches!(self, Self::Chat)
+    }
 }
 
 /// One catalog entry.
@@ -660,6 +686,14 @@ pub struct ModelInfo {
     /// false when unknown.
     #[serde(default)]
     pub vision: bool,
+    /// The OpenAI endpoint the model is served over: `responses` only on an
+    /// OpenAI row at the default endpoint (checked at load).
+    #[serde(default, skip_serializing_if = "OpenaiWire::is_chat")]
+    pub wire: OpenaiWire,
+    /// The word `openai-responses` sends for the `max` level when the
+    /// vendor documents one above `xhigh`; `None` sends `xhigh`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort_max: Option<String>,
 }
 
 /// A catalog entry as written. `api` may be left out when `provider` is
@@ -703,6 +737,10 @@ struct ModelInfoFile {
     smoke: Option<String>,
     #[serde(default)]
     vision: bool,
+    #[serde(default)]
+    wire: OpenaiWire,
+    #[serde(default)]
+    effort_max: Option<String>,
 }
 
 fn default_true() -> bool {
@@ -761,6 +799,31 @@ impl TryFrom<ModelInfoFile> for ModelInfo {
                 f.id
             ));
         }
+        if f.wire == OpenaiWire::Responses
+            && (api != ProviderKind::Openai || f.provider != "openai" || f.base_url.is_some())
+        {
+            return Err(format!(
+                "model `{}`: wire = \"responses\" is only for api = \"openai\", provider = \"openai\" at the default endpoint (no base_url)",
+                f.id
+            ));
+        }
+        if f.effort == EffortMap::OpenaiResponses && f.wire != OpenaiWire::Responses {
+            return Err(format!(
+                "model `{}`: effort = \"openai-responses\" needs wire = \"responses\"",
+                f.id
+            ));
+        }
+        if let Some(w) = f.effort_max.as_deref()
+            && (f.effort != EffortMap::OpenaiResponses
+                || w.is_empty()
+                || w.len() > 16
+                || !w.bytes().all(|b| b.is_ascii_lowercase()))
+        {
+            return Err(format!(
+                "model `{}`: effort_max = \"{w}\" needs effort = \"openai-responses\" and one lowercase word",
+                f.id
+            ));
+        }
         Ok(Self {
             id: f.id,
             api,
@@ -785,6 +848,8 @@ impl TryFrom<ModelInfoFile> for ModelInfo {
             family: f.family,
             smoke: f.smoke,
             vision: f.vision,
+            wire: f.wire,
+            effort_max: f.effort_max,
         })
     }
 }
@@ -821,6 +886,8 @@ impl ModelInfo {
             family: BedrockFamily::of_id(id).filter(|_| api == ProviderKind::Bedrock),
             smoke: None,
             vision: false,
+            wire: OpenaiWire::Chat,
+            effort_max: None,
         }
     }
 
@@ -915,6 +982,7 @@ impl ModelInfo {
         let sends = match self.effort {
             EffortMap::OpenaiReasoning => self.reasoning,
             EffortMap::OllamaThink => is_ollama_thinking(&self.id),
+            EffortMap::OpenaiResponses => self.wire == OpenaiWire::Responses,
             EffortMap::AnthropicEffort
             | EffortMap::KimiK3
             | EffortMap::MinimaxToggle
@@ -922,6 +990,12 @@ impl ModelInfo {
             EffortMap::None => false,
         };
         if sends {
+            if self.effort == EffortMap::OpenaiResponses
+                && level == Effort::Max
+                && let Some(w) = self.effort_max.as_deref()
+            {
+                return Some(("reasoning", serde_json::json!({ "effort": w })));
+            }
             self.effort.param(level)
         } else {
             None
@@ -935,12 +1009,22 @@ impl ModelInfo {
     }
 
     /// This model as served over `wire`: an effort map written for another
-    /// wire becomes `None`, so nothing of it is ever sent there.
+    /// wire becomes `None`, so nothing of it is ever sent there, and off the
+    /// OpenAI transport the OpenAI endpoint choice is back to `chat`.
     pub fn on_wire(mut self, wire: ProviderKind) -> Self {
         if self.effort.wire() != Some(wire) {
             self.effort = EffortMap::None;
+            self.effort_max = None;
+        }
+        if wire != ProviderKind::Openai {
+            self.wire = OpenaiWire::Chat;
         }
         self
+    }
+
+    /// True when the model is served over the OpenAI Responses API.
+    pub fn uses_responses(&self) -> bool {
+        self.api == ProviderKind::Openai && self.wire == OpenaiWire::Responses
     }
 
     /// Output cap to request: `wanted`, bounded by the model limit if known.
@@ -2088,6 +2172,7 @@ source_date = "2026-01-01"
                 // parameter is not documented for it, so nothing is sent.
                 ("anthropic", _) if m.id.starts_with("claude-haiku-4-5") => EffortMap::None,
                 ("anthropic", _) => EffortMap::AnthropicEffort,
+                ("openai", _) if m.wire == OpenaiWire::Responses => EffortMap::OpenaiResponses,
                 ("openai", _) if m.reasoning => EffortMap::OpenaiReasoning,
                 // Moonshot's own API documents Kimi K3's levels, MiniMax's
                 // its M3 toggle; resellers send nothing.
@@ -2233,6 +2318,9 @@ source_date = "2026-01-01"
         // Every bundled entry: the model answer equals the map answer.
         for m in Catalog::bundled().iter() {
             for level in Effort::ALL {
+                if m.effort_max.is_some() && level == Effort::Max {
+                    continue;
+                }
                 assert_eq!(m.effort_param(level), m.effort.param(level), "{}", m.id);
             }
         }

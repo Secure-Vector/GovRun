@@ -38,8 +38,10 @@ data: [DONE]
 
 ";
 
+/// A Chat Completions reasoning row (the GPT-5.4-and-later rows use the
+/// Responses API, tested in `tests/responses.rs`).
 fn model() -> ModelInfo {
-    Catalog::bundled().get("gpt-6-sol").unwrap().clone()
+    Catalog::bundled().get("gpt-5.2").unwrap().clone()
 }
 
 fn plain_model() -> ModelInfo {
@@ -625,7 +627,7 @@ const LEVELS: [govrun_provider::Effort; 4] = govrun_provider::Effort::ALL;
 #[test]
 fn openai_reasoning_sends_reasoning_effort_with_max_as_xhigh() {
     let cat = Catalog::bundled();
-    for id in ["gpt-6-astra", "gpt-6-sol", "gpt-6-luna"] {
+    for id in ["gpt-5.2", "gpt-5", "o3"] {
         let m = cat.get(id).unwrap();
         assert_eq!(m.effort, govrun_provider::EffortMap::OpenaiReasoning);
         let got: Vec<_> = LEVELS

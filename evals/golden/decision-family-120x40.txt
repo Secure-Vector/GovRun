@@ -4,7 +4,7 @@
      ▀█████▀     0.1.0 · harness by SecureVector
 
   pick a model · arrows move, ←/→ provider group, type to filter
-  filter: jev · 2 of 156                                                        Governance              auto-approve
+  filter: jev · 2 of 158                                                        Governance              auto-approve
                                                                                 listening
   Decision models · answers, not text · works beside your LLM
   ▸ jev-latest   $0.042 in / free out per 1M tokens · key: TYPESAFE_API_KEY…    ▸ Tool Calls (0)

@@ -1,6 +1,6 @@
 # Models
 
-GovRun lists 162 models: 52 on Amazon Bedrock and 110 from Anthropic, OpenAI, Google, DeepSeek, Mistral, xAI, Groq, Together AI, Fireworks AI, Cerebras, Moonshot AI, Z.ai, Qwen and MiniMax. Base URL, key variable and model id were checked against each provider's docs on 2026-10-13; prices and tool behaviour were spot-checked. A live smoke per provider runs with your keys: see `scripts/smoke_providers.py`. `govrun models` lists every model it knows, with its provider, context window, output limit and price in USD per 1M tokens, each with the page it came from and the date it was read; `govrun models --json` prints the same for scripts. `/model` groups them by provider and shows every price as `$3.00 in / $15.00 out per 1M tokens`. In this build the Anthropic, OpenAI, OpenAI-compatible and Ollama providers run; DeepSeek, Mistral, xAI, Groq, Together AI, Fireworks AI, Cerebras, Moonshot AI, Z.ai, Qwen and MiniMax run over the OpenAI-compatible transport at their own endpoint with their own key variable (`DEEPSEEK_API_KEY` and so on), and a model whose variable is not set is listed but cannot be picked until it is. Google models are listed for pricing and the picker, marked `not in this build`. A model not in the catalog runs once you set its window with `[model] window = N` in the policy.
+GovRun lists 164 models: 52 on Amazon Bedrock and 112 from Anthropic, OpenAI, Google, DeepSeek, Mistral, xAI, Groq, Together AI, Fireworks AI, Cerebras, Moonshot AI, Z.ai, Qwen and MiniMax. Base URL, key variable and model id were checked against each provider's docs on 2026-10-13; prices and tool behaviour were spot-checked. A live smoke per provider runs with your keys: see `scripts/smoke_providers.py`. `govrun models` lists every model it knows, with its provider, context window, output limit and price in USD per 1M tokens, each with the page it came from and the date it was read; `govrun models --json` prints the same for scripts. `/model` groups them by provider and shows every price as `$3.00 in / $15.00 out per 1M tokens`. In this build the Anthropic, OpenAI, OpenAI-compatible and Ollama providers run; DeepSeek, Mistral, xAI, Groq, Together AI, Fireworks AI, Cerebras, Moonshot AI, Z.ai, Qwen and MiniMax run over the OpenAI-compatible transport at their own endpoint with their own key variable (`DEEPSEEK_API_KEY` and so on), and a model whose variable is not set is listed but cannot be picked until it is. Google models are listed for pricing and the picker, marked `not in this build`. A model not in the catalog runs once you set its window with `[model] window = N` in the policy.
 
 The key stays in your environment. GovRun reads `ANTHROPIC_API_KEY` unless you name another variable ending in `_KEY` on the setup card, which saves it to your own GovRun config (`govrun config` shows it); a repository's policy can pick the provider and model, never the variable.
 
@@ -13,6 +13,19 @@ When the key variable is not set, `[model] key_command` in your own GovRun confi
 **Key check.** Before the input opens, GovRun asks the provider's free model list whether it takes the key (no tokens, 5 second limit). A key refused with 401 reopens the key card: paste another, or Esc to quit. No answer, or a 403 (a key that may not list models), opens the session with a notice; the key is tried on the first call. Bedrock, Ollama and `govrun run` are not checked; `govrun run` exits non-zero when a model call fails.
 
 **A pasted key is for this GovRun process only.** Agents, tools, MCP servers and separate-session children keep using the key from your shell, so fix the exported key too.
+
+## OpenAI Responses API
+
+From GPT-5.4 on, OpenAI's Chat Completions endpoint takes tool calls only with reasoning off, and some models (GPT-6 Astra, GPT-6.1, the `-pro` models) take tool calls only over the Responses API. So these OpenAI models go to `/v1/responses` instead of `/v1/chat/completions`: GPT-5.4, GPT-5.5, GPT-5.5 Pro, GPT-5.6 Sol, Terra and Luna, GPT-6 Sol, Luna and Astra, GPT-6.1 Sol and GPT-6.1 Terra. Older OpenAI models, GPT-5.4 mini and nano, and every OpenAI-compatible provider stay on Chat Completions.
+
+- **Same key, same host.** The same `OPENAI_API_KEY`, the same pinned base URL and the same redirect, retry and deadline rules as Chat Completions.
+- **Your own base URL.** With `OPENAI_BASE_URL` set, these models still go to `<base>/responses`; an endpoint that answers 404 or 405 there gets a plain error naming its host: use one that serves `/responses`, or a model on Chat Completions.
+- **Stateless.** Each request is sent with `store: false` and carries the whole conversation; GovRun never asks OpenAI to keep or look up an earlier response.
+- **Reasoning between tool calls.** The model's encrypted reasoning is held in memory and sent back with the tool results of the same turn. It is never written to disk, the audit or the session log; after a restart, `/model` or compaction the next request goes without it.
+- **Effort.** `/effort` sets `reasoning.effort`: low, medium, high, and max as `xhigh` (`max` on GPT-6 Astra and GPT-6.1). A level a model does not take comes back as a clear error.
+- **Output limit.** At least 25,000 output tokens are asked for, since reasoning shares the budget.
+- **Prices.** Cache writes are priced at the 30-minute rate for GPT-5.6 and later.
+- These rows are marked `tool use untested` until a smoke with a real key has passed.
 
 ## Amazon Bedrock
 

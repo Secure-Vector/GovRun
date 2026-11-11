@@ -15,6 +15,7 @@ pub mod images;
 pub mod ollama;
 pub mod openai;
 pub mod pin;
+pub mod responses;
 mod transport;
 pub mod types;
 
@@ -24,7 +25,7 @@ pub use anthropic::{AnthropicConfig, AnthropicProvider, RetryPolicy};
 pub use bedrock::{BedrockConfig, BedrockProvider};
 pub use catalog::{
     AUTH_AWS, BedrockFamily, Catalog, Cost, DecisionApi, DecisionInfo, EffortMap, ModelInfo,
-    PER_UNIT, ProviderEntry, ProviderKind, SMOKE_PENDING, TOOL_USE_UNTESTED, Vendor,
+    OpenaiWire, PER_UNIT, ProviderEntry, ProviderKind, SMOKE_PENDING, TOOL_USE_UNTESTED, Vendor,
     bedrock_base_id, effort_for_unknown, is_bedrock_id, provider, providers, select, vendor,
     vendors,
 };

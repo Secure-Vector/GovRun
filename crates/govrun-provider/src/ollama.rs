@@ -451,6 +451,8 @@ pub fn runtime_model(id: &str, window: u32, base_url: &str) -> ModelInfo {
         family: None,
         smoke: None,
         vision: false,
+        wire: crate::catalog::OpenaiWire::Chat,
+        effort_max: None,
     }
 }
 
@@ -510,6 +512,8 @@ pub fn local_model(cfg: &OllamaConfig, id: &str, info: &ShowInfo) -> Option<Mode
         family: None,
         smoke: None,
         vision: info.vision,
+        wire: crate::catalog::OpenaiWire::Chat,
+        effort_max: None,
     })
 }
 
