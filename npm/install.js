@@ -32,7 +32,7 @@ const ALLOWED_HOSTS = new Set(["github.com", "objects.githubusercontent.com", "r
 const LOCAL_HOSTS = new Set(["127.0.0.1"]);
 const MAX_REDIRECTS = 5;
 const IDLE_TIMEOUT_MS = 30000;
-const OVERALL_TIMEOUT_MS = 60000;
+const OVERALL_TIMEOUT_MS = 300000;
 
 function resolveTarget(platform = process.platform, arch = process.arch) {
   const key = `${platform}-${arch}`;
@@ -71,6 +71,40 @@ function makeExecutable(filePath, platform = process.platform, chmod = fs.chmodS
   return true;
 }
 
+/** A URL for a message: any user name or password in it is dropped. */
+function redactUrl(url) {
+  try {
+    const u = new URL(url);
+    u.username = "";
+    u.password = "";
+    return u.href;
+  } catch {
+    return "<invalid URL>";
+  }
+}
+
+/** The host (and port) of a URL, for a message; never carries credentials. */
+function urlHost(url) {
+  try {
+    return new URL(url).host;
+  } catch {
+    return "<invalid URL>";
+  }
+}
+
+/** The message for an HTTP 404 on a release file. */
+function notFoundMessage(tag, host) {
+  return `govrun: release ${tag} was not found at ${host} (not published yet, or the network blocks it)`;
+}
+
+/** The message for a connection that failed before any HTTP answer. */
+function unreachableMessage(host, code) {
+  return (
+    `govrun: could not reach ${host} (${code}). If you are behind a proxy, download the archive ` +
+    `from the releases page and put the binary on your PATH`
+  );
+}
+
 /**
  * Rejects any URL that isn't either (a) https and on the release host
  * allowlist, or (b) host 127.0.0.1 with `allowLocal` true. `allowLocal`
@@ -84,7 +118,7 @@ function assertSafeUrl(urlObj, allowLocal) {
     return;
   }
   if (urlObj.protocol !== "https:") {
-    throw new Error(`govrun: refusing to fetch a non-https URL: ${urlObj.href}`);
+    throw new Error(`govrun: refusing to fetch a non-https URL: ${redactUrl(urlObj.href)}`);
   }
   if (!ALLOWED_HOSTS.has(urlObj.hostname)) {
     throw new Error(`govrun: refusing to fetch from an untrusted host: ${urlObj.hostname}`);
@@ -98,9 +132,10 @@ function assertSafeUrl(urlObj, allowLocal) {
  * renamed into place only once the transfer finishes cleanly. Two timers
  * bound how long this can take: an idle timeout that fires if the socket
  * goes quiet, and a separate absolute timeout that caps total wall-clock
- * time even if bytes keep trickling in.
+ * time even if bytes keep trickling in. `tag` names the release in the
+ * not-found message.
  */
-async function download(initialUrl, destPath) {
+async function download(initialUrl, destPath, tag = "for this version") {
   const partPath = `${destPath}.part`;
   const allowLocal = LOCAL_HOSTS.has(new URL(initialUrl).hostname);
   let currentUrl = initialUrl;
@@ -132,9 +167,15 @@ async function download(initialUrl, destPath) {
             return;
           }
 
+          if (status === 404) {
+            res.resume();
+            finish(new Error(notFoundMessage(tag, urlHost(initialUrl))));
+            return;
+          }
+
           if (status !== 200) {
             res.resume();
-            finish(new Error(`govrun: download failed: HTTP ${status} for ${currentUrl}`));
+            finish(new Error(`govrun: download failed: HTTP ${status} for ${redactUrl(currentUrl)}`));
             return;
           }
 
@@ -150,20 +191,24 @@ async function download(initialUrl, destPath) {
           res.pipe(file);
         });
 
-        req.on("error", (err) => finish(err));
+        // A system error code (ENOTFOUND, ECONNREFUSED, ...) means the
+        // host was never reached; the timers below raise their own errors.
+        req.on("error", (err) =>
+          finish(err && err.code ? new Error(unreachableMessage(urlObj.host, err.code)) : err)
+        );
 
         // Idle timeout: fires if the socket goes quiet for this long, even
         // mid-transfer. This does NOT cap the total download time on its
         // own (a slow-but-steady transfer keeps resetting it), which is
         // why there's also an absolute overall timer below.
         req.setTimeout(IDLE_TIMEOUT_MS, () => {
-          req.destroy(new Error(`govrun: download idle for ${IDLE_TIMEOUT_MS}ms, aborting: ${currentUrl}`));
+          req.destroy(new Error(`govrun: download idle for ${IDLE_TIMEOUT_MS}ms, aborting: ${redactUrl(currentUrl)}`));
         });
 
         // Absolute overall timeout: caps total wall-clock time regardless
         // of ongoing activity.
         overallTimer = setTimeout(() => {
-          req.destroy(new Error(`govrun: download exceeded the overall ${OVERALL_TIMEOUT_MS}ms time limit: ${currentUrl}`));
+          req.destroy(new Error(`govrun: download exceeded the overall ${OVERALL_TIMEOUT_MS}ms time limit: ${redactUrl(currentUrl)}`));
         }, OVERALL_TIMEOUT_MS);
       });
     } catch (err) {
@@ -181,12 +226,12 @@ async function download(initialUrl, destPath) {
   }
 
   await fs.promises.unlink(partPath).catch(() => {});
-  throw new Error(`govrun: too many redirects fetching ${initialUrl}`);
+  throw new Error(`govrun: too many redirects fetching ${redactUrl(initialUrl)}`);
 }
 
-async function fetchText(url, workDir, name) {
+async function fetchText(url, workDir, name, tag) {
   const dest = path.join(workDir, name);
-  await download(url, dest);
+  await download(url, dest, tag);
   return fs.promises.readFile(dest, "utf8");
 }
 
@@ -319,7 +364,8 @@ async function main() {
   const version = pkg.version;
   const archive = archiveName(version, target);
   const baseUrl = process.env.GOVRUN_RELEASE_BASE_URL || "https://github.com/Secure-Vector/GovRun/releases/download";
-  const releaseBase = `${baseUrl}/v${version}`;
+  const tag = `v${version}`;
+  const releaseBase = `${baseUrl}/${tag}`;
   const archiveUrl = `${releaseBase}/${archive}`;
   // SHA256SUMS is fetched over the same TLS channel (or, in local test
   // mode, the same loopback connection) and the same host allowlist as the
@@ -332,11 +378,11 @@ async function main() {
   try {
     const archivePath = path.join(workDir, archive);
 
-    console.log(`govrun: downloading ${archiveUrl}`);
-    await download(archiveUrl, archivePath);
+    console.log(`govrun: downloading ${redactUrl(archiveUrl)}`);
+    await download(archiveUrl, archivePath, tag);
 
-    console.log(`govrun: downloading ${sumsUrl}`);
-    const sumsText = await fetchText(sumsUrl, workDir, "SHA256SUMS");
+    console.log(`govrun: downloading ${redactUrl(sumsUrl)}`);
+    const sumsText = await fetchText(sumsUrl, workDir, "SHA256SUMS", tag);
     const expected = findChecksum(sumsText, archive);
     if (!expected) {
       throw new Error(`govrun: SHA256SUMS has no entry for ${archive}, aborting install`);
@@ -387,6 +433,9 @@ if (require.main === module) {
 
 module.exports = {
   assertSafeUrl,
+  redactUrl,
+  notFoundMessage,
+  unreachableMessage,
   download,
   fetchText,
   sha256File,

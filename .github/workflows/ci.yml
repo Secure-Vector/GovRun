@@ -28,6 +28,8 @@ env:
   CARGO_PROFILE_DEV_DEBUG: 0
   CARGO_PROFILE_TEST_DEBUG: 0
   CARGO_INCREMENTAL: 0
+  # The same minimum macOS as the release builds; only Apple targets read it.
+  MACOSX_DEPLOYMENT_TARGET: "13.0"
   # Every lane fails on a warning, not only clippy.
   RUSTFLAGS: -D warnings
 

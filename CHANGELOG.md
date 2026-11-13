@@ -19,6 +19,10 @@
 - New: GPT-6.1 Terra and GPT-5.5 Pro. Cache-write prices for GPT-5.6 and later. All of these passed a tool-call smoke with a real key.
 - o4-mini is no longer listed: OpenAI shut it down on 2026-10-23.
 
+### Fixes
+
+- `npm i -g govrun` allows 5 minutes for the download and says plainly when a release is not found or the host cannot be reached; `govrun init` reports the brief it writes as a template, not `brief ✗`; `govrun doctor` prints the font line once.
+
 ## 0.1.0
 
 The first public release.

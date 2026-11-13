@@ -237,7 +237,9 @@ def brand_checks(suite, sb, shots):
         return
     top = next(t for n, t, _ in shots if n == "help-cli")
     first = next((line for line in top.splitlines() if line.strip()), "")
-    suite.check("e18.brand.tagline", first == b["TAGLINE"], suite.evidence("brand/help-first-line.txt", first),
+    # --help opens with the tagline, its first letter capitalised.
+    tagline = b["TAGLINE"][:1].upper() + b["TAGLINE"][1:]
+    suite.check("e18.brand.tagline", first == tagline, suite.evidence("brand/help-first-line.txt", first),
                 note="the first line of --help is the tagline")
     welcome = with_wordmark(next(t for n, t, _ in shots if n == "welcome"))
     doctor = next(t for n, t, _ in shots if n == "doctor")

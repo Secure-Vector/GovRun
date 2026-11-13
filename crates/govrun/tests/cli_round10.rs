@@ -264,6 +264,10 @@ fn doctor_after_init_prints_the_tagline_once_whole_words_and_the_template_brief(
     std::fs::write(ws.path().join("Cargo.toml"), "[package]\nname = \"x\"\n").unwrap();
     let init = govrun(&["init"], ws.path(), home.path(), false);
     assert!(init.status.success(), "{init:?}");
+    // `init` reports the brief it just wrote the way doctor does.
+    let init_out = stdout(&init);
+    assert!(init_out.contains("brief · template"), "{init_out}");
+    assert!(!init_out.contains("brief ✗"), "{init_out}");
 
     let out = stdout(&govrun(&["doctor"], ws.path(), home.path(), false));
     assert_eq!(out.matches(govrun_tui::TAGLINE).count(), 1, "{out}");

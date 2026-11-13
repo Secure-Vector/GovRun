@@ -16,6 +16,12 @@ Or build from source in a clone of the repository:
 cargo install --path crates/govrun
 ```
 
+Requirements for the release binaries:
+
+- macOS 13 or newer.
+- Linux x64: glibc 2.35 or newer (Ubuntu 22.04, Debian 12, RHEL 9).
+- Windows 10 1809 or newer.
+
 ## First run
 
 ```
@@ -37,9 +43,10 @@ Install a language server (rust-analyzer, pyright, typescript-language-server or
 
 Without a usable key the first run shows a setup card: the provider, the
 environment variable that holds the key, and the model. The card offers every
-provider in the catalog (Anthropic, OpenAI, Google, DeepSeek, Mistral, xAI,
-Groq and the other OpenAI-compatible vendors, a compatible endpoint of your
-own, and a local Ollama); a vendor's endpoint and key variable come pinned from
+provider this build runs (Anthropic, OpenAI, DeepSeek, Mistral, xAI, Groq
+and the other OpenAI-compatible vendors, a compatible endpoint of your own,
+and a local Ollama; Google models are listed with prices but do not run in
+this build); a vendor's endpoint and key variable come pinned from
 the catalog, as `/model` uses them. GovRun saves the
 provider and model to `.govrun/policy.toml`; for the compatible endpoint and
 Ollama it also saves the variable's name to your own config, while a vendor's

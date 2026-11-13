@@ -26,6 +26,9 @@ name: Publish npm package
 on:
   push:
     branches: [master]
+  # Does not fire for the release release.yml creates: that release is made
+  # with GITHUB_TOKEN, whose events start no other workflow. After a tag, run
+  # this workflow by hand on the tag (see CONTRIBUTING.md, Releasing).
   release:
     types: [published]
   workflow_dispatch:

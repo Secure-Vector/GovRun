@@ -4,9 +4,14 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 
 const path = require("node:path");
+const fs = require("node:fs");
+const os = require("node:os");
+const http = require("node:http");
 
 const {
   assertSafeUrl,
+  redactUrl,
+  download,
   findChecksum,
   resolveTarget,
   archiveName,
@@ -141,3 +146,56 @@ test("the plain archive listing is the binary plus at most the licence files", (
   assert.throws(() => checkArchiveNames("", "govrun"), /must contain/);
 });
 
+
+/** Runs `fn(port)` against a loopback server that answers every request with `status`. */
+async function withServer(status, fn) {
+  const server = http.createServer((req, res) => {
+    res.statusCode = status;
+    res.end();
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    return await fn(server.address().port);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+/** A fresh temp directory, removed after `fn`. */
+async function withTempDir(fn) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "govrun-install-test-"));
+  try {
+    return await fn(dir);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("a 404 says the release was not found at the host", async () => {
+  await withServer(404, (port) =>
+    withTempDir(async (dir) => {
+      await assert.rejects(download(`http://127.0.0.1:${port}/v9.9.9/SHA256SUMS`, path.join(dir, "x"), "v9.9.9"), {
+        message: `govrun: release v9.9.9 was not found at 127.0.0.1:${port} (not published yet, or the network blocks it)`,
+      });
+      assert.deepEqual(fs.readdirSync(dir), []);
+    })
+  );
+});
+
+test("a refused connection says the host could not be reached", async () => {
+  // Take a free port, then close it so nothing listens there.
+  const port = await withServer(200, async (p) => p);
+  await withTempDir(async (dir) => {
+    await assert.rejects(download(`http://127.0.0.1:${port}/v9.9.9/a.tar.gz`, path.join(dir, "x"), "v9.9.9"), (err) => {
+      assert.match(err.message, new RegExp(`^govrun: could not reach 127\\.0\\.0\\.1:${port} \\(ECONNREFUSED\\)\\. If you are behind a proxy`));
+      assert.match(err.message, /put the binary on your PATH$/);
+      return true;
+    });
+  });
+});
+
+test("messages never carry the credentials of a URL", () => {
+  const shown = redactUrl("https://user:secret@github.com/Secure-Vector/GovRun/releases/download/v1/x");
+  assert.equal(shown, "https://github.com/Secure-Vector/GovRun/releases/download/v1/x");
+  assert.throws(() => assertSafeUrl(new URL("http://user:secret@github.com/x"), false), (err) => !err.message.includes("secret"));
+});

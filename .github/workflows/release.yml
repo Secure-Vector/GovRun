@@ -11,11 +11,19 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    env:
+      # Test binaries without debug info: with it the Linux runner runs out of
+      # disk while linking (ld dies with a bus error on a full disk).
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # v1 (rolling tag, dtolnay/rust-toolchain has no semver releases)
         with:
           toolchain: 1.98.1 # kept equal to rust-toolchain.toml
+      - name: free disk (Linux runner)
+        if: runner.os == 'Linux'
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h / | tail -1
       - name: cargo test
         run: cargo test --workspace --locked
       - name: tag matches package versions
@@ -62,6 +70,10 @@ jobs:
       # macOS signing and notarisation: "off" until the five secrets are in
       # this repository, then "on". See the comment above the cert step.
       MACOS_SIGNING: "off"
+      # Minimum macOS for the macOS rows; without it the C and C++ objects
+      # (whisper.cpp) take the runner's own macOS as their minimum. Only
+      # Apple targets read it.
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # v1 (rolling tag, dtolnay/rust-toolchain has no semver releases)
@@ -273,6 +285,10 @@ jobs:
         shell: bash
         working-directory: artifacts
         run: sha256sum -- *.tar.gz > SHA256SUMS
+      # This release is created with GITHUB_TOKEN, and events made with that
+      # token start no other workflow: publish-npm.yml's `release: published`
+      # trigger does not fire from it. Run "Publish npm package" by hand
+      # (see CONTRIBUTING.md, Releasing).
       - uses: softprops/action-gh-release@c95fe1489396fe8a9eb87c0abf8aa5b2ef267fda # v2.2.1
         with:
           files: |

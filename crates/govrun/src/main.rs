@@ -76,11 +76,15 @@ fn engine_off_line(engine: EngineId) -> String {
     )
 }
 
+/// `--help`'s first line: [`govrun_tui::TAGLINE`] with its first letter
+/// capitalised, since it opens the page.
+const HELP_ABOUT: &str = "Every tool call governed, live. Every decision in a local audit. Runs offline with a local model.";
+
 #[derive(Parser)]
 #[command(
     name = "govrun",
     version,
-    about = govrun_tui::TAGLINE,
+    about = HELP_ABOUT,
     override_usage = USAGE,
     help_template = HELP_TEMPLATE
 )]
@@ -683,7 +687,7 @@ fn main() -> ExitCode {
                         force,
                         govrun_tui::PRODUCT,
                     ) {
-                        Ok(more) => more.iter().for_each(|l| outln!("{l}")),
+                        Ok(more) => init_report(&dir, more).iter().for_each(|l| outln!("{l}")),
                         Err(e) => {
                             errln!("error: brief template: {e}");
                             return ExitCode::from(2);
@@ -2020,6 +2024,27 @@ fn brief_template(dir: &std::path::Path) -> String {
     out
 }
 
+/// `govrun init`'s closing lines with the coverage line as `govrun doctor`
+/// shows it: the template brief `init` just wrote reads `brief · template`
+/// with what to add, not `brief ✗`. Wrapped as doctor wraps it.
+fn init_report(dir: &std::path::Path, mut lines: Vec<String>) -> Vec<String> {
+    if lines
+        .last()
+        .is_some_and(|l| l.starts_with("harness coverage"))
+    {
+        lines.pop();
+        let harness = doctor::harness_lines(dir);
+        for l in harness
+            .iter()
+            .take(1)
+            .chain(harness.iter().filter(|l| l.starts_with("  brief ")))
+        {
+            lines.extend(doctor::wrap(l, doctor::WRAP));
+        }
+    }
+    lines
+}
+
 /// Writes `.govrun/` under `dir`; an existing file is kept. One line per
 /// file: `wrote <path>` or `kept <path>`.
 fn init_in(dir: &std::path::Path) -> std::io::Result<Vec<String>> {
@@ -2915,8 +2940,9 @@ fn cmd_doctor(launcher: bool, fix: bool) {
     let text = read_config_text();
     let open = launcher_open(std::env::var("GOVRUN_LAUNCHER").ok().as_deref(), &text);
     outln!("{}", launcher_doctor_line(open, &text));
+    let font_note = doctor_font_note(term_program.as_deref());
     if !launcher {
-        outln!("{FONT_NOTE}");
+        font_note.iter().for_each(|l| outln!("{l}"));
         return;
     }
     outln!("engine {}: built in", EngineId::Native.as_str());
@@ -2937,7 +2963,15 @@ fn cmd_doctor(launcher: bool, fix: bool) {
     // The form's last chip, in the same order.
     outln!("engine auto: picks the engine from the model");
     outln!("{ENGINE_CONFIG_NOTE}");
-    outln!("{FONT_NOTE}");
+    font_note.iter().for_each(|l| outln!("{l}"));
+}
+
+/// `doctor`'s closing font line: [`FONT_NOTE`], unless [`doctor_head`]
+/// already printed a font line (Apple Terminal), so it shows once.
+fn doctor_font_note(term_program: Option<&str>) -> Option<&'static str> {
+    govrun_tui::font_line(term_program)
+        .is_none()
+        .then_some(FONT_NOTE)
 }
 
 /// The last `doctor` line: the glyphs the view draws, so a box in place of
@@ -4230,7 +4264,10 @@ mod tests {
     #[test]
     fn help_starts_with_the_tagline_and_documents_both_ways_in() {
         let help = cli_command().render_help().to_string();
-        assert_eq!(help.lines().next(), Some(govrun_tui::TAGLINE), "{help}");
+        assert_eq!(help.lines().next(), Some(HELP_ABOUT), "{help}");
+        let mut tagline = govrun_tui::TAGLINE.chars();
+        let first = tagline.next().unwrap().to_uppercase().collect::<String>();
+        assert_eq!(HELP_ABOUT, format!("{first}{}", tagline.as_str()));
         let usage = help.lines().find(|l| l.starts_with("Usage:")).unwrap();
         assert!(usage.contains("govrun [--model <MODEL>]"), "{usage}");
         assert!(usage.contains("-- <PROMPT>"), "{usage}");
@@ -4502,6 +4539,19 @@ mod tests {
         let iterm = doctor_head("0.1.0", "mascot: Guardian · blocks", Some("iTerm.app"));
         assert!(!iterm.iter().any(|l| l.starts_with("font:")), "{iterm:?}");
         assert_eq!(doctor_head("0.1.0", "m", None).len(), 3);
+    }
+
+    #[test]
+    fn doctor_prints_one_font_line() {
+        for term in [Some("Apple_Terminal"), Some("iTerm.app"), None] {
+            let head = doctor_head("0.1.0", "m", term);
+            let fonts = head.iter().filter(|l| l.starts_with("font:")).count()
+                + doctor_font_note(term)
+                    .iter()
+                    .filter(|l| l.starts_with("font:"))
+                    .count();
+            assert_eq!(fonts, 1, "{term:?}");
+        }
     }
 
     #[test]
@@ -5248,6 +5298,30 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(root.join("brief.md")).unwrap(),
             "mine"
+        );
+    }
+
+    #[test]
+    fn init_reports_the_brief_it_wrote_as_a_template() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("Cargo.toml"), "[package]\nname = \"x\"\n").unwrap();
+        let lines = init_in(dir.path()).unwrap();
+        let more = govrun_agent::sense::templates::after_init(
+            dir.path(),
+            &lines,
+            false,
+            govrun_tui::PRODUCT,
+        )
+        .unwrap();
+        let report = init_report(dir.path(), more);
+        let text = report.join("\n");
+        assert!(text.contains("harness coverage"), "{text}");
+        assert!(text.contains("brief · template"), "{text}");
+        assert!(text.contains(doctor::TEMPLATE_BRIEF), "{text}");
+        assert!(!text.contains("brief ✗"), "{text}");
+        assert!(
+            report.iter().all(|l| l.chars().count() <= doctor::WRAP),
+            "{text}"
         );
     }
 
