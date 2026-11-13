@@ -101,6 +101,74 @@ class RowTest(unittest.TestCase):
 
 
 
+WCAT = {
+    "openai": {"key_env": "OPENAI_API_KEY", "models": ["o-chat", "o-resp1", "o-resp2"],
+               "wires": {"o-chat": "chat", "o-resp1": "responses", "o-resp2": "responses"}},
+    "groq": {"key_env": "GROQ_API_KEY", "models": ["g1"]},
+}
+
+
+class WireAndToolsTest(unittest.TestCase):
+    def test_wire_filter(self):
+        env = {"OPENAI_API_KEY": "k", "GROQ_API_KEY": "k"}
+        self.assertEqual(s.plan(WCAT, env, provider="openai", all_models=True, wire="responses"),
+                         [("openai", "o-resp1"), ("openai", "o-resp2")])
+        self.assertEqual(s.plan(WCAT, env, provider="openai", wire="responses"), [("openai", "o-resp1")])
+        self.assertEqual(s.plan(WCAT, env, wire="chat"), [("openai", "o-chat"), ("groq", "g1")])
+        self.assertEqual(s.plan(WCAT, env, model="o-chat", wire="responses"), [])
+        self.assertEqual(s.plan(WCAT, {}, provider="openai", all_models=True, wire="responses"), [])
+
+    def test_bundled_responses_rows(self):
+        c = s.load_catalog()
+        rows = s.plan(c, {"OPENAI_API_KEY": "k"}, provider="openai", all_models=True, wire="responses")
+        self.assertEqual(len(rows), 11)
+        self.assertIn(("openai", "gpt-6.1-sol"), rows)
+        self.assertNotIn(("openai", "gpt-5.4-mini"), rows)
+
+    def test_usage_from_the_audit(self):
+        import json, os, tempfile
+        home = tempfile.mkdtemp()
+        d = os.path.join(home, "data", "audit")
+        os.makedirs(d)
+        rows = [{"type": "model_call", "input_tokens": 9000, "cache_read_tokens": 6000,
+                 "cache_write_tokens": 2000, "output_tokens": 300, "cost_usd": 0.0224},
+                {"type": "verdict", "tool": "read"},
+                {"type": "model_call", "input_tokens": 100, "output_tokens": 5, "cost_usd": 0.001}]
+        with open(os.path.join(d, "a.jsonl"), "w") as f:
+            f.write("\n".join(json.dumps(r) for r in rows) + "\nnot json\n")
+        t = s.usage_totals(home)
+        self.assertEqual((t["calls"], t["input"], t["cache_read"], t["cache_write"], t["output"]),
+                         (2, 9100, 6000, 2000, 305))
+        self.assertAlmostEqual(t["cost"], 0.0234)
+        self.assertEqual(s.read_calls(home), 1)
+        zero = s.usage_totals(tempfile.mkdtemp())
+        self.assertEqual(s.usage_delta(zero, t)["input"], 9100)
+        line = s.format_usage(t)
+        self.assertIn("cache write 2000", line)
+        self.assertIn("cost $0.023400", line)
+        import shutil
+        shutil.rmtree(home)
+
+    def test_tools_sends_nothing_without_a_key(self):
+        import io, os, contextlib
+        old = os.environ.pop("OPENAI_API_KEY", None)
+        try:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = s.main(["--provider", "openai", "--wire", "responses", "--all-models", "--tools",
+                               "--binary", "/nonexistent"])
+        finally:
+            if old is not None:
+                os.environ["OPENAI_API_KEY"] = old
+        self.assertEqual(code, 0)
+        self.assertIn("nothing was sent", out.getvalue())
+
+    def test_twice_needs_tools(self):
+        import io, contextlib
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(s.main(["--twice"]), 2)
+
+
 class BedrockTest(unittest.TestCase):
     def test_family_rows_and_pending(self):
         nova = s.bedrock_rows(family="nova")

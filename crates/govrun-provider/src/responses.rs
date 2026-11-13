@@ -286,10 +286,9 @@ fn u32_of(v: &Value) -> u32 {
 
 /// Usage from a Responses API `usage` object. `input_tokens_details` gives
 /// `cached_tokens` (read from the cache) and `cache_write_tokens` (written
-/// to it); both are taken out of `input` so each is priced once. Whether
-/// `input_tokens` includes `cache_write_tokens` is to be confirmed by the
-/// first real response; this treats it as included. `output_tokens`
-/// includes the reasoning tokens.
+/// to it); both are taken out of `input` so each is priced once:
+/// `input_tokens` includes `cache_write_tokens` (seen on the vendor's
+/// responses, 2026-11-12). `output_tokens` includes the reasoning tokens.
 pub fn responses_usage(u: &Value) -> Usage {
     let input = u32_of(&u["input_tokens"]);
     let details = &u["input_tokens_details"];

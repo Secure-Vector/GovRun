@@ -432,14 +432,14 @@ fn on_wire_clears_the_field_off_openai_and_keeps_the_map_on_it() {
 }
 
 #[test]
-fn bundled_responses_rows_are_pending_openai_rows() {
+fn bundled_responses_rows_are_openai_rows_with_a_passed_smoke() {
     let cat = Catalog::bundled();
     let mut n = 0;
     for m in cat.iter().filter(|m| m.uses_responses()) {
         n += 1;
         assert_eq!(m.provider, "openai", "{}", m.id);
         assert!(m.base_url.is_none(), "{}", m.id);
-        assert!(m.tool_use_untested(), "{}", m.id);
+        assert!(!m.tool_use_untested(), "{}", m.id);
         assert_eq!(m.effort, EffortMap::OpenaiResponses, "{}", m.id);
     }
     assert_eq!(n, 11);

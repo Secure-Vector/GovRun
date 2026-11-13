@@ -16,7 +16,8 @@
 ### Models
 
 - GPT-5.4, GPT-5.5, GPT-5.6, GPT-6 and GPT-6.1 run over OpenAI's Responses API, so tool calls work with reasoning on. Requests are sent with `store: false`; reasoning between tool calls stays in memory.
-- New: GPT-6.1 Terra and GPT-5.5 Pro. Cache-write prices for GPT-5.6 and later. These rows are marked `tool use untested` until a real-key smoke passes.
+- New: GPT-6.1 Terra and GPT-5.5 Pro. Cache-write prices for GPT-5.6 and later. All of these passed a tool-call smoke with a real key.
+- o4-mini is no longer listed: OpenAI shut it down on 2026-10-23.
 
 ## 0.1.0
 

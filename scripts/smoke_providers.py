@@ -19,6 +19,18 @@ must make one `read` tool call, and prints one row per model: ok only when the
 turn finished and the audit shows the read. Nothing is sent without
 AWS_PROFILE or AWS_ACCESS_KEY_ID in the environment. When a family passes
 once, a maintainer removes its `smoke = "pending"` from the catalog.
+
+Tool calls and usage on any keyed provider:
+
+    python3 scripts/smoke_providers.py --provider openai --wire responses
+                                       --all-models --tools [--twice]
+
+`--wire responses|chat` keeps only the models with that catalog wire.
+`--tools` uses the read-tool prompt, counts a run ok only when the turn
+finished and the audit shows the read, and prints after each row the usage
+the audit recorded (input, cache read, cache write, output tokens) and the
+cost GovRun computed. `--twice` runs each model a second time in the same
+repo, so the second row shows what the provider cached.
 """
 import argparse
 import glob
@@ -70,6 +82,14 @@ def bedrock_env(env, real_home):
     return out
 
 
+def event(row):
+    """The event of one audit row: rows nest it under `kind`."""
+    if not isinstance(row, dict):
+        return {}
+    kind = row.get("kind")
+    return kind if isinstance(kind, dict) else row
+
+
 def read_calls(home):
     """How many audit events under the temp HOME name the `read` tool."""
     n = 0
@@ -80,13 +100,50 @@ def read_calls(home):
                     e = json.loads(line)
                 except ValueError:
                     continue
+                e = event(e)
                 n += e.get("tool") == "read" and e.get("type") == "verdict"
     return n
 
 
+def usage_totals(home):
+    """The sums of the `model_call` audit rows under the temp HOME: input,
+    cache read, cache write and output tokens and the cost in USD."""
+    t = {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0, "cost": 0.0, "calls": 0}
+    for p in glob.glob(os.path.join(home, "**", "audit", "*.jsonl"), recursive=True):
+        with open(p, errors="replace") as f:
+            for line in f:
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                e = event(e)
+                if e.get("type") != "model_call":
+                    continue
+                t["calls"] += 1
+                t["input"] += int(e.get("input_tokens") or 0)
+                t["cache_read"] += int(e.get("cache_read_tokens") or 0)
+                t["cache_write"] += int(e.get("cache_write_tokens") or 0)
+                t["output"] += int(e.get("output_tokens") or 0)
+                t["cost"] += float(e.get("cost_usd") or 0)
+    return t
+
+
+def usage_delta(before, after):
+    """What one run added to the audit totals."""
+    return {k: after[k] - before[k] for k in after}
+
+
+def format_usage(u):
+    """`  usage: 2 calls · in 9000 (cache read 6000, cache write 2000) · out 300 · cost $0.012345`;
+    `input` is the audit's `input_tokens`, which includes the cached parts."""
+    return (f"  usage: {u['calls']} calls · in {u['input']} (cache read {u['cache_read']}, "
+            f"cache write {u['cache_write']}) · out {u['output']} · cost ${u['cost']:.6f}")
+
+
 def load_catalog(path=CATALOG):
-    """{provider: {"key_env": str, "models": [id, ...]}} in catalog order,
-    local providers (no key_env) left out."""
+    """{provider: {"key_env": str, "models": [id, ...], "wires": {id: wire}}}
+    in catalog order, local providers (no key_env) left out. A row without
+    `wire` is `chat`."""
     if tomllib is None:
         raise SystemExit("python 3.11 or newer is needed (tomllib)")
     with open(path, "rb") as f:
@@ -96,27 +153,34 @@ def load_catalog(path=CATALOG):
         key = m.get("key_env")
         if not key:
             continue
-        p = out.setdefault(m["provider"], {"key_env": key, "models": []})
+        p = out.setdefault(m["provider"], {"key_env": key, "models": [], "wires": {}})
         p["models"].append(m["id"])
+        p["wires"][m["id"]] = m.get("wire", "chat")
     return out
 
 
-def plan(catalog, env, provider=None, model=None, all_models=False):
-    """[(provider, model)] to run: key set, filtered by --provider, first
-    model unless --model or --all-models."""
+def plan(catalog, env, provider=None, model=None, all_models=False, wire=None):
+    """[(provider, model)] to run: key set, filtered by --provider and
+    --wire, first model unless --model or --all-models."""
     rows = []
     for name, p in catalog.items():
         if provider and name != provider:
             continue
         if not env.get(p["key_env"], "").strip():
             continue
+        models = p["models"]
+        if wire:
+            wires = p.get("wires", {})
+            models = [m for m in models if wires.get(m, "chat") == wire]
+        if not models:
+            continue
         if model:
-            if model in p["models"]:
+            if model in models:
                 rows.append((name, model))
         elif all_models:
-            rows.extend((name, m) for m in p["models"])
+            rows.extend((name, m) for m in models)
         else:
-            rows.append((name, p["models"][0]))
+            rows.append((name, models[0]))
     return rows
 
 
@@ -213,8 +277,15 @@ def main(argv=None):
     ap.add_argument("--model", help="run this model id instead of the first")
     ap.add_argument("--all-models", action="store_true", help="every model of the provider")
     ap.add_argument("--family", choices=FAMILIES, help="with --provider bedrock: the model family to smoke")
+    ap.add_argument("--wire", choices=("responses", "chat"), help="only models with this catalog wire")
+    ap.add_argument("--tools", action="store_true",
+                    help="one read tool call per run, checked in the audit; prints usage and cost")
+    ap.add_argument("--twice", action="store_true", help="with --tools: run each model twice")
     ap.add_argument("--binary", default=os.path.join(ROOT, "target", "release", "govrun"))
     a = ap.parse_args(argv)
+    if a.twice and not a.tools:
+        print("--twice needs --tools", file=sys.stderr)
+        return 2
     if a.provider == "bedrock" or a.family:
         return bedrock_main(a)
     print(HEADER)
@@ -231,13 +302,15 @@ def main(argv=None):
             print(f"model `{a.model}` belongs to `{owner}`, not `{a.provider}`", file=sys.stderr)
             return 2
         a.provider = owner
-    todo = plan(catalog, os.environ, a.provider, a.model, a.all_models)
+    todo = plan(catalog, os.environ, a.provider, a.model, a.all_models, a.wire)
     if not todo:
         print("No provider key is set: nothing was sent.")
         return 0
     if not os.path.exists(a.binary):
         print(f"no binary at {a.binary}; run `cargo build --release` first", file=sys.stderr)
         return 2
+    if a.tools:
+        return tools_main(a, catalog, todo)
     root = tempfile.mkdtemp(prefix="govrun-smoke-")
     failed = 0
     try:
@@ -249,6 +322,31 @@ def main(argv=None):
             print(format_row(provider, model, result, secs), flush=True)
     finally:
         shutil.rmtree(root, ignore_errors=True)
+    return 1 if failed else 0
+
+
+def tools_main(a, catalog, todo):
+    """`--tools`: one read-tool turn per model (twice with `--twice`), each
+    model in its own temp repo, with the usage and cost the audit recorded."""
+    failed = 0
+    mask_fn = lambda t: mask(t, os.environ, catalog)
+    print(format_row("provider", "model", "result", 0.0).replace("   0.0s", " time"))
+    for provider, model in todo:
+        root = tempfile.mkdtemp(prefix="govrun-smoke-")
+        try:
+            repo, env, queue = make_repo(a.binary, root)
+            with open(queue, "w") as f:
+                f.write(BEDROCK_PROMPT + "\n")
+            for _ in range(2 if a.twice else 1):
+                before_reads, before = read_calls(env["HOME"]), usage_totals(env["HOME"])
+                result, secs = run_one(a.binary, model, repo, env, queue, mask_fn)
+                if result == "ok" and read_calls(env["HOME"]) <= before_reads:
+                    result = "error: the turn made no read call"
+                failed += result != "ok"
+                print(format_row(provider, model, result, secs), flush=True)
+                print(format_usage(usage_delta(before, usage_totals(env["HOME"]))), flush=True)
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
     return 1 if failed else 0
 
 
