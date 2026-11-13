@@ -1,12 +1,12 @@
 name: Publish npm package
 
-# Publishes the `govrun` npm package from this repository, the same way the
+# Publishes the `@securevector/govrun` npm package from this repository, the same way the
 # SecureVector launcher publishes: a version lands on master, the check job
 # decides whether there is anything to publish, and the publish job waits for
 # the owner's explicit approval in the `production-npm` environment before it
 # talks to npm. Nothing is published without that approval.
 #
-# One ordering rule: `npm i -g govrun` downloads the binary for the user's
+# One ordering rule: `npm i -g @securevector/govrun` downloads the binary for the user's
 # platform from the GitHub Release `v<version>` (npm/install.js), so npm must
 # never be ahead of the release. The check job refuses to publish until that
 # release exists with every archive and the checksum file.
@@ -16,12 +16,16 @@ name: Publish npm package
 #   Push to master, version already on npm            -> skip, no approval asked.
 #
 # One-time setup by the owner (nothing here runs until it is done):
-#   1. On npmjs.com, create the `govrun` package's trusted publisher:
-#      GitHub Actions, repository Secure-Vector/GovRun, workflow
-#      publish-npm.yml, environment production-npm. No npm token is stored.
-#   2. In this repository, create the environment `production-npm` with
+#   1. The first version cannot use trusted publishing: a package that does
+#      not exist yet has no settings page to add a publisher to. Publish
+#      version one once with a short-lived token from the `@securevector`
+#      organisation, then revoke the token. It is never stored here.
+#   2. On npmjs.com, in the settings of `@securevector/govrun`, add the
+#      trusted publisher: GitHub Actions, repository Secure-Vector/GovRun,
+#      workflow publish-npm.yml, environment production-npm.
+#   3. In this repository, create the environment `production-npm` with
 #      yourself as a required reviewer. That reviewer click is the approval.
-#   3. Publish a GitHub Release `v<version>` (release.yml builds and attaches
+#   4. Publish a GitHub Release `v<version>` (release.yml builds and attaches
 #      the archives on a `v*` tag), then approve the waiting run here.
 on:
   push:
@@ -83,8 +87,8 @@ jobs:
         run: |
           VERSION=$(node -p "require('./npm/package.json').version")
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          if npm view "govrun@$VERSION" version > /dev/null 2>&1; then
-            echo "govrun@$VERSION is already on npm. Nothing to publish."
+          if npm view "@securevector/govrun@$VERSION" version > /dev/null 2>&1; then
+            echo "@securevector/govrun@$VERSION is already on npm. Nothing to publish."
             echo "publish=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -104,7 +108,7 @@ jobs:
             echo "::error::Release v$VERSION is missing:$MISSING"
             exit 1
           fi
-          echo "Publishing govrun@$VERSION (release v$VERSION has every archive, npm does not have it)."
+          echo "Publishing @securevector/govrun@$VERSION (release v$VERSION has every archive, npm does not have it)."
           echo "publish=true" >> "$GITHUB_OUTPUT"
 
   publish:

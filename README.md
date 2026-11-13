@@ -7,7 +7,7 @@ Every tool call governed, live. Every decision in a local audit. Runs offline wi
 <p align="center"><img src="docs/govrun-hero.gif" width="900" alt="GovRun at start: the guardian, the wordmark and the auto-approve line. Typing / opens the command list under the input and mo filters it. A task runs: a read, a failing pytest, an edit, a passing pytest, each row with its dot, while the governance column counts the checks and the cost ticks up. An upload of an ssh key is blocked by the safety floor, rm -rf build asks and is allowed with y, and the guardian smiles when the turn is done."></p>
 
 ```
-npm i -g govrun            # or a binary from the GitHub Release, or cargo install --path crates/govrun
+npm i -g @securevector/govrun            # or a binary from the GitHub Release, or cargo install --path crates/govrun
 cd your-repo && govrun     # the harness, full screen at any size
 /                          # the command list, filters as you type; /help shows what GovRun does for you
 ```
@@ -69,7 +69,7 @@ Talk instead of typing. Speech becomes text on this machine; audio is never save
 
 ## Install
 
-`npm i -g govrun`, a binary from the [GitHub Release](https://github.com/Secure-Vector/GovRun/releases) with `SHA256SUMS` beside it, or `cargo install --path crates/govrun` in a clone. macOS, Linux and Windows 10 1809+; Bedrock needs `--features bedrock` at build time.
+`npm i -g @securevector/govrun`, a binary from the [GitHub Release](https://github.com/Secure-Vector/GovRun/releases) with `SHA256SUMS` beside it, or `cargo install --path crates/govrun` in a clone. macOS, Linux and Windows 10 1809+; Bedrock needs `--features bedrock` at build time.
 
 Requirements: macOS 13 or newer; Linux x64: glibc 2.35 or newer (Ubuntu 22.04, Debian 12, RHEL 9); Windows 10 1809+.
 

@@ -21,7 +21,7 @@
 
 ### Fixes
 
-- `npm i -g govrun` allows 5 minutes for the download and says plainly when a release is not found or the host cannot be reached; `govrun init` reports the brief it writes as a template, not `brief ✗`; `govrun doctor` prints the font line once.
+- `npm i -g @securevector/govrun` allows 5 minutes for the download and says plainly when a release is not found or the host cannot be reached; `govrun init` reports the brief it writes as a template, not `brief ✗`; `govrun doctor` prints the font line once.
 
 ## 0.1.0
 
@@ -98,5 +98,5 @@ The first public release.
 ### Platforms
 
 - macOS (arm64, x64), Linux (x64, arm64) and Windows 10 1809 or newer (x64, arm64).
-- Install with `npm i -g govrun`, a release binary, or `cargo install --path crates/govrun`.
+- Install with `npm i -g @securevector/govrun`, a release binary, or `cargo install --path crates/govrun`.
 - Runs offline with a local model. Connects to the SecureVector app on loopback when it is running.

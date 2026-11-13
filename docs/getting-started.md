@@ -7,7 +7,7 @@ that show it.
 ## Install
 
 ```
-npm i -g govrun
+npm i -g @securevector/govrun
 ```
 
 Or build from source in a clone of the repository:

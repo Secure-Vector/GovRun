@@ -42,7 +42,7 @@ function main() {
   if (!binaryPath || !fs.existsSync(binaryPath)) {
     console.error(
       "govrun: the native binary was not found. If install failed, try reinstalling " +
-        "(npm i -g govrun) or set GOVRUN_BINARY_PATH to a local build " +
+        "(npm i -g @securevector/govrun) or set GOVRUN_BINARY_PATH to a local build " +
         "(cargo build --release -p govrun)."
     );
     process.exit(1);

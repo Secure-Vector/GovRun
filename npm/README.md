@@ -7,7 +7,7 @@ Every tool call governed, live. Every decision in a local audit. Runs offline wi
 ## Install
 
 ```
-npm i -g govrun
+npm i -g @securevector/govrun
 ```
 
 This downloads a prebuilt `govrun` binary for your platform on install. To build from source instead, see the root [README](https://github.com/Secure-Vector/GovRun#readme):
