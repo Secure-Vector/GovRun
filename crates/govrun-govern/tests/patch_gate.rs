@@ -79,7 +79,13 @@ fn judge(policy: Policy, ws: &Path, input: Value) -> (VerdictKind, usize, Vec<St
     let paths = intent
         .paths
         .iter()
-        .map(|p| p.strip_prefix(ws).unwrap().display().to_string())
+        .map(|p| {
+            p.strip_prefix(ws)
+                .unwrap()
+                .display()
+                .to_string()
+                .replace('\\', "/")
+        })
         .collect();
     (d.verdict, verdicts, paths)
 }

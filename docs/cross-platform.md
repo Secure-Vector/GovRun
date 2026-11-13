@@ -26,6 +26,22 @@ Setting `GOVRUN_HOME` puts both in that folder instead. It must be an absolute p
 
 The harness runs shell commands with `bash`. On Windows it uses the bash from Git for Windows (found under Program Files, your user Programs folder, or next to the `git` on `PATH`), otherwise another `bash.exe` on `PATH` such as MSYS2. It never uses the WSL launcher (`System32\bash.exe`) or the Microsoft Store alias, which would run commands in a different system. If no bash is found, the tool answers `bash not found · install Git for Windows` and never falls back to `cmd`. Commands run with a small environment. On Windows that environment keeps the variables every program needs: `SystemRoot`, `PATH`, `PATHEXT`, `TEMP`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA` and `COMSPEC`. When a command runs past its time limit, the command and every process it started are stopped: through its process group on Linux and macOS, and through a Job Object on Windows. When no Job Object can be made for the command, Windows falls back to `taskkill /T /F` on the command's process tree, only while that process is still ours to name.
 
+## The safety floor on Windows
+
+What the floor reads the Windows way:
+
+- Git Bash, MSYS2 and Cygwin drive mounts: `/c/Users/you` and `/cygdrive/c/Users/you` are `C:\Users\you`, judged like the plain spelling.
+- The shell's own `/tmp`, `/usr`, `/bin`, `/etc`, `/home` and `/dev`: a write there asks, never auto-approved.
+- Drive-relative paths: `C:x` on the workspace's drive joins the current folder; on another drive it asks.
+- Device and admin-share spellings of a local drive (`\\?\C:\`, `\\.\C:\`, `//?/C:/`, `\\localhost\C$\`): judged like the plain drive path.
+- The home folder from `USERPROFILE` when `HOME` is unset or not a Windows path.
+- Policy path rules written `C:\x\**` or `C:/x/**`: matched as `/C:/x/**`.
+
+Not yet:
+
+- A write outside the workspace cannot be kept for the session with `s`: it asks each time.
+- A temp file the session wrote, deleted under another spelling, counts as a delete and asks.
+
 ## Known limitations
 
 - The classic Windows console (conhost) cannot report Shift-Enter. Use Alt-Enter or Ctrl-J for a new line.

@@ -5446,7 +5446,7 @@ impl Harness {
             .ok()
             .and_then(|e| e.fence.as_ref().map(|f| f.shell_cwd()))
             .unwrap_or_else(|| self.workspace.clone());
-        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        let home = govrun_core::paths::user_home();
         let next = Some((
             place::home_short(&cwd, home.as_deref()),
             place::branch_of(&cwd),

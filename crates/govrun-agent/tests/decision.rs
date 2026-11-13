@@ -156,12 +156,7 @@ async fn annotate_shows_the_reading_on_the_ask_and_the_user_answers() {
         let r = agent.run_turn("build it", CancellationToken::new()).await;
         (agent, r)
     });
-    let ask = loop {
-        if let Some(a) = rig.observer.asks().pop() {
-            break a;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    };
+    let ask = rig.next_ask("decision").await;
     let note = ask.decision.clone().expect("the reading");
     assert_eq!(note.text(), "jev: risk low 0.94");
     handle.answer(&ask.ask_id, false);

@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use govrun_tools::{Shape, ShapeClass::*};
 
 #[test]
@@ -337,7 +339,8 @@ fn delete_targets_are_workspace_relative_and_unresolved_when_dynamic() {
         vec!["src/gen/x/"]
     );
     assert_eq!(targets(&of("rm a -- -b"), Delete), vec!["a", "-b"]);
-    let inner = format!("rm {}", ws.join("src/gen/a.rs").display());
+    // Quoted: a Windows path keeps its backslashes.
+    let inner = format!("rm '{}'", ws.join("src/gen/a.rs").display());
     assert_eq!(targets(&of(&inner), Delete), vec!["src/gen/a.rs"]);
     // Resolved against cwd.
     let s = Shape::of_in("rm a.rs", ws, &ws.join("src/gen"));
@@ -345,9 +348,9 @@ fn delete_targets_are_workspace_relative_and_unresolved_when_dynamic() {
     // An absolute path outside stays absolute, `..` is unsettled, the
     // workspace itself `./`.
     let out = std::env::temp_dir().join("govrun-shape-outside");
-    let t = targets(&of(&format!("rm -rf {}", out.display())), Delete);
+    let t = targets(&of(&format!("rm -rf '{}'", out.display())), Delete);
     assert!(
-        t[0].starts_with('/') && !t[0].starts_with(&ws.display().to_string()),
+        Path::new(&t[0]).is_absolute() && !t[0].starts_with(&ws.display().to_string()),
         "{t:?}"
     );
     assert_eq!(
@@ -355,7 +358,10 @@ fn delete_targets_are_workspace_relative_and_unresolved_when_dynamic() {
         vec!["?"]
     );
     assert_eq!(targets(&of("rm -rf ."), Delete), vec!["./"]);
-    assert_eq!(targets(&of("rm -rf /"), Delete), vec!["/"]);
+    // `/` is the root on Unix; on Windows it is the drive's root.
+    if cfg!(unix) {
+        assert_eq!(targets(&of("rm -rf /"), Delete), vec!["/"]);
+    }
     for c in [
         "rm -rf $DIR",
         "rm -rf *",
@@ -377,6 +383,8 @@ fn delete_targets_are_workspace_relative_and_unresolved_when_dynamic() {
     assert_eq!(targets(&Shape::of("rm notes.txt"), Delete), vec!["?"]);
 }
 
+// Unix paths and the Unix temp folder (`/tmp`).
+#[cfg(unix)]
 #[test]
 fn write_outside_targets_are_absolute() {
     let dir = tempfile::tempdir().unwrap();

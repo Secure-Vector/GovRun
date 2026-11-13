@@ -24,6 +24,72 @@ pub fn home_override() -> Option<PathBuf> {
     check_home(Path::new(&raw), cwd.as_deref()).ok()
 }
 
+/// The user's home folder: `HOME`, else `USERPROFILE` (Windows sets only
+/// that one unless a Unix-style shell started GovRun). See [`home_from`].
+pub fn user_home() -> Option<PathBuf> {
+    home_from(
+        std::env::var("HOME").ok().as_deref(),
+        std::env::var("USERPROFILE").ok().as_deref(),
+        cfg!(windows),
+    )
+}
+
+/// The home folder from `HOME` and `USERPROFILE`: the first one that is an
+/// absolute path. On Windows (`windows`) a `HOME` a Unix-style shell set
+/// (`/c/Users/u`) is read as the drive path it names ([`drive_mount`]);
+/// one with no drive that names none is skipped for `USERPROFILE`.
+pub fn home_from(home: Option<&str>, profile: Option<&str>, windows: bool) -> Option<PathBuf> {
+    let absolute = |v: &str| {
+        if windows {
+            let b = v.as_bytes();
+            (b.len() >= 3
+                && b[0].is_ascii_alphabetic()
+                && b[1] == b':'
+                && matches!(b[2], b'\\' | b'/'))
+                || v.starts_with(r"\\")
+        } else {
+            v.starts_with('/')
+        }
+    };
+    let home = home.filter(|v| !v.is_empty()).and_then(|v| {
+        if absolute(v) {
+            Some(PathBuf::from(v))
+        } else if windows {
+            drive_mount(v)
+        } else {
+            None
+        }
+    });
+    home.or_else(|| {
+        profile
+            .filter(|v| !v.is_empty() && absolute(v))
+            .map(PathBuf::from)
+    })
+}
+
+/// The drive path a Unix-style shell on Windows (Git Bash, MSYS2,
+/// Cygwin) means by a drive mount: `/c/Users/u` and `/cygdrive/c/Users/u`
+/// are `C:\Users\u`, `/c` is `C:\`. `None` for any other text. Read from
+/// the text alone, the same on every platform.
+pub fn drive_mount(text: &str) -> Option<PathBuf> {
+    let rest = text.strip_prefix('/')?;
+    let rest = match rest.get(..9) {
+        Some(c) if c.eq_ignore_ascii_case("cygdrive/") => &rest[9..],
+        _ => rest,
+    };
+    let mut chars = rest.chars();
+    let letter = chars.next().filter(char::is_ascii_alphabetic)?;
+    let after = chars.as_str();
+    if !(after.is_empty() || after.starts_with(['/', '\\'])) {
+        return None;
+    }
+    let tail = after.trim_start_matches(['/', '\\']).replace('/', "\\");
+    Some(PathBuf::from(format!(
+        "{}:\\{tail}",
+        letter.to_ascii_uppercase()
+    )))
+}
+
 /// Why `GOVRUN_HOME` is ignored, when it is set and ignored.
 pub fn home_problem() -> Option<String> {
     let raw = std::env::var_os(HOME_VAR).filter(|v| !v.is_empty())?;
@@ -105,6 +171,47 @@ pub fn data_dir() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drive_mount_is_the_drive_path_it_names() {
+        let p = |s: &str| drive_mount(s).map(|p| p.to_string_lossy().into_owned());
+        assert_eq!(
+            p("/c/Users/u/.bashrc").as_deref(),
+            Some(r"C:\Users\u\.bashrc")
+        );
+        assert_eq!(p("/cygdrive/d/x").as_deref(), Some(r"D:\x"));
+        assert_eq!(p("/C").as_deref(), Some(r"C:\"));
+        for s in ["/cc/x", "/tmp/x", "c/x", "/1/x", "//c/x", "/", ""] {
+            assert_eq!(p(s), None, "{s}");
+        }
+    }
+
+    #[test]
+    fn the_home_folder_is_an_absolute_value_or_a_drive_mount() {
+        let h = |home, profile, windows| home_from(home, profile, windows);
+        assert_eq!(
+            h(Some("/home/u"), None, false),
+            Some(PathBuf::from("/home/u"))
+        );
+        // Relative or empty: skipped.
+        assert_eq!(h(Some("u"), Some("/p"), false), Some(PathBuf::from("/p")));
+        assert_eq!(h(Some(""), None, false), None);
+        // Windows: a shell's `/c/...` is the drive path; a rooted value
+        // with no drive that is no mount falls back to `USERPROFILE`.
+        assert_eq!(
+            h(Some("/c/Users/u"), Some(r"C:\Users\p"), true),
+            Some(PathBuf::from(r"C:\Users\u"))
+        );
+        assert_eq!(
+            h(Some("/home/u"), Some(r"C:\Users\p"), true),
+            Some(PathBuf::from(r"C:\Users\p"))
+        );
+        assert_eq!(
+            h(Some(r"D:\h"), Some(r"C:\Users\p"), true),
+            Some(PathBuf::from(r"D:\h"))
+        );
+        assert_eq!(h(None, Some(r"\Users\p"), true), None);
+    }
 
     #[test]
     fn the_override_wins_and_is_used_as_is() {

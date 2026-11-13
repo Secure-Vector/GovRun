@@ -100,3 +100,18 @@ crates/govrun-tools/tests/job.rs:secret:BEGIN PRIVATE KEY # fake key header in a
 crates/govrun-agent/tests/patch_rules.rs:secret:AKIAIOSFODNN7EXAMPLE # AWS documentation example key, test fixture
 crates/govrun-agent/src/remember_tool.rs:secret:AKIAABCDEFGHIJKLMNOP # fake secret-shaped test fixture
 crates/govrun-memory/tests/remember.rs:secret:AKIAABCDEFGHIJKLMNOP # fake secret-shaped test fixture
+crates/govrun-core/src/paths.rs:private-ref:/c/Users/ # placeholder Windows mount path in a doc comment or test
+crates/govrun-core/src/paths.rs:local-path:/c/Users/ # placeholder Windows mount path in a test
+crates/govrun-core/src/paths.rs:local-path:Users\u # placeholder Windows home in a test
+crates/govrun-floor/src/bash.rs:private-ref:/c/Users/ # placeholder Windows mount path in a comment
+crates/govrun-floor/src/lib.rs:private-ref:/c/Users/ # placeholder Windows mount path in a doc comment or test
+crates/govrun-floor/src/lib.rs:private-ref:C:/Users/u # placeholder Windows home in a test
+crates/govrun-floor/src/lib.rs:local-path:/c/Users/ # placeholder Windows mount path in a test
+crates/govrun-floor/src/lib.rs:local-path:C:/Users/u # placeholder Windows home in a test
+crates/govrun-floor/src/lib.rs:local-path:Users\u # placeholder Windows home in a test
+crates/govrun-floor/src/lib.rs:local-path:/home/u/x # placeholder home path in a test
+crates/govrun-floor/tests/floor.rs:local-path:Users\u # placeholder Windows home in a test
+crates/govrun-floor/tests/floor.rs:private-ref:/c/Users/ # placeholder Windows mount path in a test
+crates/govrun-floor/tests/floor.rs:local-path:/c/Users/ # placeholder Windows mount path in a test
+crates/govrun-tools/src/shape.rs:local-path:Users\u # placeholder Windows home in a test
+docs/cross-platform.md:private-ref:/c/Users/you # placeholder Windows mount path in the docs

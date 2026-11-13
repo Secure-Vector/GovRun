@@ -390,10 +390,15 @@ async fn a_handoff_starts_a_sibling_with_the_summary_and_is_bounded() {
         .remove(0);
     assert_eq!(m.status, Status::Done);
     assert_eq!(m.result.unwrap().text, "handed off to finisher-1");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     let next = loop {
         if let Some(n) = rig.team.get("finisher-1") {
             break n;
         }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no finisher-1 within 30 s"
+        );
         tokio::time::sleep(Duration::from_millis(5)).await;
     };
     assert_eq!((next.parent, next.depth), (Some(rig.root), 1));

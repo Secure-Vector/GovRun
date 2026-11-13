@@ -142,7 +142,7 @@ impl Harness {
             self.pane.apply(PaneEvent::Info(why.to_string()));
             return;
         }
-        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let home = govrun_core::paths::user_home();
         let folder = match self.cd_resolve(&raw) {
             Ok(f) => f,
             Err(why) => {
@@ -166,7 +166,7 @@ impl Harness {
 
     /// [`cd_target`] for `raw` from this session's workspace.
     fn cd_resolve(&self, raw: &str) -> Result<PathBuf, String> {
-        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let home = govrun_core::paths::user_home();
         let homes = self
             .gate_now()
             .map(|g| g.floor_homes().to_vec())

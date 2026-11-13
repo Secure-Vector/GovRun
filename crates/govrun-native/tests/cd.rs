@@ -564,10 +564,9 @@ fn the_old_session_ends_with_a_receipt_and_a_note() {
         "the receipt names a normal end"
     );
     let log = std::fs::read_to_string(sessions.join(format!("{old_session}.jsonl"))).unwrap();
-    assert!(
-        log.contains(&format!("left for {} (/cd)", r.other.display())),
-        "{log}"
-    );
+    // The log is JSON lines: a Windows path's backslashes are escaped.
+    let left = serde_json::to_string(&format!("left for {} (/cd)", r.other.display())).unwrap();
+    assert!(log.contains(left.trim_matches('"')), "{log}");
     assert_eq!(
         finish_reasons(&r.audit.read_task(old_task).unwrap()),
         vec![Some(FinishReason::Completed)]

@@ -334,11 +334,14 @@ pub fn with_mentions(text: &str, ws: &Path) -> String {
         .iter()
         .filter_map(|w| {
             let line = mention_line(ws, w)?;
-            // A sentence's full stop is not part of the name.
+            // A sentence's full stop is not part of the name. Windows opens
+            // `api.rs.` as `api.rs`, so the name without it is tried first.
             match w.strip_suffix('.') {
-                Some(t) if line.ends_with("(not found)") && !t.is_empty() => mention_line(ws, t)
-                    .filter(|l| !l.ends_with("(not found)"))
-                    .or(Some(line)),
+                Some(t) if (cfg!(windows) || line.ends_with("(not found)")) && !t.is_empty() => {
+                    mention_line(ws, t)
+                        .filter(|l| !l.ends_with("(not found)"))
+                        .or(Some(line))
+                }
                 _ => Some(line),
             }
         })

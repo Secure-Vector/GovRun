@@ -618,7 +618,8 @@ fn running_a_script_or_a_file_written_this_session_is_never_delegated() {
         Some(FIXED_EXCLUSIONS[8])
     );
     assert_eq!(
-        exclusion_of(&g, &wsp, "f2", &format!("wc -l {}", file.display())).as_deref(),
+        // Quoted: a Windows path keeps its backslashes.
+        exclusion_of(&g, &wsp, "f2", &format!("wc -l '{}'", file.display())).as_deref(),
         Some(FIXED_EXCLUSIONS[8])
     );
     assert_eq!(exclusion_of(&g, &wsp, "f3", "cat other.txt"), None);
@@ -645,7 +646,11 @@ fn an_outside_path_after_an_equals_sign_is_caught() {
         );
         ours += usize::from(got.as_deref() == Some(FIXED_EXCLUSIONS[2]));
     }
-    assert!(ours > 0, "the `=` split catches what the floor leaves");
+    // On Unix the floor leaves `/tmp` (the temp folder) to the `=` split;
+    // on Windows `/tmp` is no temp folder and the floor asks first.
+    if cfg!(unix) {
+        assert!(ours > 0, "the `=` split catches what the floor leaves");
+    }
 }
 
 #[test]

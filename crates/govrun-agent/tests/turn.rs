@@ -160,12 +160,7 @@ async fn ask_waits_for_the_user_and_a_deny_is_a_refusal() {
         let r = agent.run_turn("make a file", go()).await;
         (agent, r)
     });
-    let ask = loop {
-        if let Some(a) = rig.observer.asks().pop() {
-            break a;
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    };
+    let ask = rig.next_ask("turn").await;
     assert_eq!(ask.tool, "bash");
     // Nothing reached the ledger while paused: the model was called once.
     assert_eq!(rig.provider.requests().len(), 1);
@@ -202,12 +197,7 @@ async fn an_ask_cut_by_a_stop_is_not_run_and_the_started_row_names_the_command()
         let r = agent.run_turn("make a file", cancel).await;
         (agent, r)
     });
-    loop {
-        if !rig.observer.asks().is_empty() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    rig.next_ask("turn").await;
     // Ctrl-C while the ask is open.
     stopper.cancel();
     let (_agent, r) = turn.await.unwrap();
@@ -801,12 +791,7 @@ async fn cancel_during_an_ask_forgets_the_wait() {
         let r = agent.run_turn("go", c).await;
         (agent, r)
     });
-    let ask = loop {
-        if let Some(a) = rig.observer.asks().pop() {
-            break a;
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    };
+    let ask = rig.next_ask("turn").await;
     assert_eq!(handle.pending(), 1);
     cancel.cancel();
     let (_agent, r) = turn.await.unwrap();

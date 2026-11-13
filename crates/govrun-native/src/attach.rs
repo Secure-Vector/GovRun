@@ -134,9 +134,9 @@ pub fn bare_image_path(text: &str, workspace: &Path) -> Option<PathBuf> {
 /// workspace.
 pub fn resolve(raw: &str, workspace: &Path) -> PathBuf {
     if let Some(rest) = raw.strip_prefix("~/")
-        && let Some(home) = std::env::var_os("HOME")
+        && let Some(home) = govrun_core::paths::user_home()
     {
-        return PathBuf::from(home).join(rest);
+        return home.join(rest);
     }
     let p = PathBuf::from(raw);
     if p.is_absolute() {

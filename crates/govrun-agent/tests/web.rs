@@ -118,13 +118,7 @@ async fn turn(
         (agent, r)
     });
     for (i, yes) in answers.into_iter().enumerate() {
-        let ask = loop {
-            let asks = rig.observer.asks();
-            if asks.len() > i {
-                break asks[i].clone();
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        };
+        let ask = rig.nth_ask(i + 1, "web").await;
         assert!(handle.answer(&ask.ask_id, yes));
     }
     let (agent, r) = t.await.unwrap();
@@ -523,12 +517,7 @@ async fn session_permissions_tighten_and_never_lower_the_floor_or_a_project_deny
         let r = a.run_turn("go", CancellationToken::new()).await;
         (a, r)
     });
-    let ask = loop {
-        if let Some(x) = rig.observer.asks().pop() {
-            break x;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    };
+    let ask = rig.next_ask("web").await;
     perms.set("bash", None);
     assert!(handle.answer(&ask.ask_id, true));
     let (_, r) = t.await.unwrap();

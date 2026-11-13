@@ -764,6 +764,8 @@ mod tests {
         }
     }
 
+    // The expected paths are written with `/`, as they join on Unix.
+    #[cfg(unix)]
     #[test]
     fn macos_posts_through_the_bundle_applet_and_falls_back_to_osascript() {
         let b = body(TURN_FINISHED, "repo");
@@ -787,6 +789,8 @@ mod tests {
         assert!(args[1].starts_with("display notification \"turn finished"));
     }
 
+    // The expected paths are written with `/`, as they join on Unix.
+    #[cfg(unix)]
     #[test]
     fn linux_passes_the_mascot_icon_and_app_name() {
         let b = body(APPROVAL_WAITING, "repo\n");

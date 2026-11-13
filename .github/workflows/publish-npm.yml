@@ -45,6 +45,8 @@ jobs:
   check:
     name: Is there a version to publish
     runs-on: ubuntu-latest
+    # A hang fails the job instead of running for hours.
+    timeout-minutes: 20
     outputs:
       publish: ${{ steps.decide.outputs.publish }}
       version: ${{ steps.decide.outputs.version }}
@@ -116,6 +118,7 @@ jobs:
     needs: check
     if: needs.check.outputs.publish == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     # Required reviewers on this environment: the run waits here until the
     # owner approves it. This is the explicit approval; there is no other
     # path to npm.

@@ -267,6 +267,7 @@ async fn a_gate_asks_in_enforce_mode_and_notes_in_observe_mode() {
     let p = view_with(&rig, None, enforce, watcher.clone());
     let team = rig.team.clone();
     let run = tokio::spawn(async move { team.run_plan_as(plan, &p, go()).await });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     let ask = loop {
         if let Some(a) = watcher.all().iter().find_map(|s| match s {
             Seen::Ask(a) => Some(a.clone()),
@@ -274,6 +275,7 @@ async fn a_gate_asks_in_enforce_mode_and_notes_in_observe_mode() {
         }) {
             break a;
         }
+        assert!(std::time::Instant::now() < deadline, "no ask within 30 s");
         tokio::time::sleep(Duration::from_millis(10)).await;
     };
     assert_eq!(ask.summary, "release/ship: ship to production?");

@@ -14,9 +14,10 @@ use crate::words::{
     shell_words_keeping_backslashes, shell_words_without_ansi_c,
 };
 use crate::{
-    Category, Context, bare_host, contains_secret, has_component, host_allowed, is_loopback,
-    is_under, is_under_protected, join_relative, normalize, same_protected_path, spellings,
-    under_govrun_home, unplaceable,
+    Category, Context, bare_host, contains_secret, device_prefix, drive_relative_elsewhere,
+    has_component, host_allowed, is_loopback, is_under, is_under_protected, join_relative,
+    loopback_host, normalize, rest_under, same_protected_path, shell_mount_unplaceable, spellings,
+    this_machine, under_govrun_home, unplaceable, windows_spelling,
 };
 
 type Found = Vec<(Category, String)>;
@@ -523,13 +524,16 @@ fn hits_at(
                         bodies.push(words);
                     }
                 }
-                None => out.push((
+                // Whatever it names runs these arguments (`r? -rf ~`):
+                // never answered by auto-approve.
+                None => never_auto(
+                    &mut out,
                     Category::OpaqueCommand,
                     format!(
                         "runs {}, a program name the floor cannot place",
                         s.words[pi]
                     ),
-                )),
+                ),
             }
         }
         if let Some(prog) = prog_name(s, h)
@@ -650,6 +654,12 @@ fn command_word(w: &str, ctx: &Context, cwd: Option<&Path>) -> Option<Option<Vec
         let Some(found) = glob_paths(&p) else {
             return Some(None);
         };
+        // On Windows the shell (Git Bash) has its own `/bin`, `/usr/bin`
+        // and drive mounts the floor does not see on the disk: a pattern
+        // that matches nothing here may still name a program there.
+        if cfg!(windows) && found.is_empty() {
+            return Some(None);
+        }
         out.extend(found.iter().map(|f| f.to_string_lossy().into_owned()));
     }
     Some(Some(out))
@@ -1736,6 +1746,33 @@ fn place_once(t: &str, ctx: &Context, cwd: Option<&Path>, follow_last: bool) -> 
     };
     let mut out = Vec::new();
     for w in &words {
+        // `C:x` from a folder on another drive lands in that drive's own
+        // current folder, which the floor does not know.
+        if cfg!(windows)
+            && let Some(c) = cwd.or(Some(ctx.workspace))
+            && drive_relative_elsewhere(c, w)
+        {
+            return Placed::Undecidable(format!(
+                "{bare} is relative to another drive's current folder, which the floor cannot place"
+            ));
+        }
+        // A drive mount (`/c/Users/u`, `/cygdrive/c/x`) is the drive path
+        // it names, patterns included: the shell reads it so, never as a
+        // folder `c` at the root.
+        let mounted = cfg!(windows)
+            .then(|| govrun_core::paths::drive_mount(w))
+            .flatten()
+            .map(|p| p.to_string_lossy().into_owned());
+        let w = mounted.as_ref().unwrap_or(w);
+        // A device or share spelling of a local drive is also judged as
+        // the drive path it names.
+        if cfg!(windows)
+            && mounted.is_none()
+            && let Some(other) = windows_spelling(w, &this_machine)
+        {
+            out.push(physical(&other, follow));
+            out.push(other);
+        }
         let Some(raw) = resolve_raw(w, ctx, cwd) else {
             if has_glob(w) || words.len() > 1 {
                 return Placed::Undecidable(format!("{bare} is a pattern the floor cannot place"));
@@ -1869,6 +1906,14 @@ fn tamper(segs: &[Seg], heads: &[Head], ctx: &Context, out: &mut Found) {
         let writer = prog.as_deref().is_some_and(|p| FILE_WRITERS.contains(&p));
         let deleter = prog.as_deref().is_some_and(|p| DELETERS.contains(&p));
         for t in tamper_targets(s, h) {
+            // The shell's own `/tmp`, `/usr`, `/home`... on Windows.
+            if cfg!(windows) && shell_mount_unplaceable(&t) {
+                never_auto(
+                    out,
+                    Category::OpaqueCommand,
+                    format!("writes {t}, a path the floor cannot place"),
+                );
+            }
             let follow = !deleter || s.outs.contains(&t);
             let placed = match place(&t, ctx, s.cwd.as_deref(), follow) {
                 Placed::Paths(p) => p,
@@ -2489,6 +2534,19 @@ const READ_COPIERS: &[&str] = &[
 /// A credential-file name in `word`, as written: the part between quotes,
 /// parentheses, `=` and the like that names one.
 fn credential_in(word: &str) -> Option<String> {
+    // A Windows drive path (`C:\ws\.env`, `\\?\C:\ws\.env`) is one path:
+    // its drive's `:` splits nothing.
+    let bare = word.strip_prefix(r"\\?\").unwrap_or(word);
+    let b = bare.as_bytes();
+    if cfg!(windows)
+        && b.len() > 2
+        && b[0].is_ascii_alphabetic()
+        && b[1] == b':'
+        && matches!(b[2], b'\\' | b'/')
+        && credential_in(&bare[2..]).as_deref() == Some(&bare[2..])
+    {
+        return Some(word.to_string());
+    }
     word.split(|c: char| {
         c.is_whitespace()
             || matches!(
@@ -2558,6 +2616,14 @@ fn shown(p: &Path, ctx: &Context) -> String {
     if let Ok(r) = p.strip_prefix(&ws) {
         return r.display().to_string();
     }
+    // On Windows the path may carry the drive another way than the
+    // workspace does (`\\?\C:\ws` and `C:\ws`, or none): the same place.
+    if cfg!(windows)
+        && let Some(r) = rest_under(p, &ws).or_else(|| rest_under(p, &physical(&ws, true)))
+        && !r.as_os_str().is_empty()
+    {
+        return r.display().to_string();
+    }
     if let Some(h) = ctx.home
         && let Ok(r) = p.strip_prefix(normalize(h))
     {
@@ -2583,7 +2649,7 @@ fn secret_read_word(word: &str, cwd: Option<&Path>, ctx: &Context, out: &mut Fou
         .find(|p| is_credential_file(&p.to_string_lossy()));
     // As written, unless written in full: then as the ask shows a path.
     let what = match (&literal, hit_path) {
-        (Some(l), Some(p)) if Path::new(l).is_absolute() => shown(p, ctx),
+        (Some(l), Some(p)) if Path::new(l).has_root() => shown(p, ctx),
         (Some(l), _) => l.clone(),
         (None, Some(p)) => shown(p, ctx),
         (None, None) => return,
@@ -3474,6 +3540,16 @@ fn write_outside(s: &Seg, h: &Head, ctx: &Context, out: &mut Found) {
             out.push((Category::ProtectedWrite, why));
             return;
         }
+        // A share of this machine or a device path: a local folder the
+        // floor cannot place, never a new host.
+        if local_by_another_name(&t) {
+            never_auto(
+                out,
+                Category::OpaqueCommand,
+                format!("writes {t}, a path the floor cannot place"),
+            );
+            continue;
+        }
         // A Windows network share: a write to another machine.
         if let Some(host) = unc_host(&t) {
             network_share(s, &host, ctx, out);
@@ -3614,7 +3690,34 @@ fn unc_host(t: &str) -> Option<String> {
         .chars()
         .take_while(|c| !matches!(c, '/' | '\\'))
         .collect();
+    // On Windows `\\?\` and `\\.\` start a local path or a device, not a
+    // host; `\\?\UNC\host\share` is the share on `host`.
+    if cfg!(windows) && (host == "?" || host == ".") {
+        let tail = rest[1..].strip_prefix(['\\', '/'])?;
+        let (word, share) = tail.split_once(['\\', '/'])?;
+        if !word.eq_ignore_ascii_case("unc") {
+            return None;
+        }
+        return unc_host(&format!(r"\\{share}"));
+    }
     (!host.is_empty()).then_some(host)
+}
+
+/// A write target on a Windows share of this machine (`\\localhost\C$`,
+/// `\\127.0.0.1\x`) or a device path (`\\.\C:\x`, `\\?\GLOBALROOT\...`):
+/// a local folder by another name, which the floor cannot place.
+fn local_by_another_name(t: &str) -> bool {
+    if !cfg!(windows) {
+        return false;
+    }
+    let bare = t.trim_matches(|c| c == '"' || c == '\'');
+    if let Some(host) = unc_host(bare) {
+        let own = std::env::var("COMPUTERNAME").ok();
+        return loopback_host(&host, own.as_deref());
+    }
+    // A device form of a drive (`\\?\C:\x`, `//./C:/x`) is placed as
+    // that drive's path; any other device form cannot be.
+    device_prefix(bare) && windows_spelling(bare, &this_machine).is_none()
 }
 
 /// A write to the network share on `host`: a new host unless allowed,

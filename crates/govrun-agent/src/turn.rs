@@ -2329,7 +2329,7 @@ impl Agent {
             if !reading {
                 // A write outside the workspace asks (auto-approve allows
                 // it), unless its place is protected or never offered.
-                let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+                let home = govrun_core::paths::user_home();
                 let folder = matches!(ri.kind, ToolKind::Bash | ToolKind::Job | ToolKind::Test);
                 let protected = self.gate.floor_protected(target);
                 match protected {
@@ -2354,7 +2354,7 @@ impl Agent {
                     },
                 }
             } else {
-                let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+                let home = govrun_core::paths::user_home();
                 match crate::outside::offer(
                     target,
                     home.as_deref(),
@@ -2435,7 +2435,7 @@ impl Agent {
             Category::WriteOutside if session => true,
             _ => return,
         };
-        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        let home = govrun_core::paths::user_home();
         let protected = crate::outside::protected_folders(self.gate.floor_homes());
         let offered = if write {
             crate::outside::offer_write(&folder, true, home.as_deref(), &protected)

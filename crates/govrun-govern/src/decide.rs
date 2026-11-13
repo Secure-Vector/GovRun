@@ -871,14 +871,33 @@ pub(crate) fn fixed_exclusion(
         .filter(|w| !w.is_empty())
         .collect();
     // A file this session wrote or edited, named anywhere in the command.
+    // On Windows under any spelling of it (`\\?\C:\x`, `C:/x`, `/c/x`,
+    // another case): a miss would let a decision model answer the ask.
+    let was_written = |p: &Path| {
+        written.contains(&crate::normalize(p))
+            || (cfg!(windows) && {
+                let key = windows_file_key(&p.to_string_lossy());
+                written
+                    .iter()
+                    .any(|w| windows_file_key(&w.to_string_lossy()) == key)
+            })
+    };
     if !written.is_empty()
         && parts.iter().any(|w| {
+            let mount = if cfg!(windows) {
+                govrun_core::paths::drive_mount(w)
+            } else {
+                None
+            };
+            if let Some(m) = mount {
+                return was_written(&m);
+            }
             let p = Path::new(w);
             if p.is_absolute() {
-                return written.contains(&crate::normalize(p));
+                return was_written(p);
             }
             ws.iter()
-                .any(|root| written.contains(&crate::normalize(&root.join(p))))
+                .any(|root| was_written(&crate::normalize(&root.join(p))))
         })
     {
         return Some(FIXED_EXCLUSIONS[8]);
@@ -939,6 +958,27 @@ pub(crate) fn user_exclusion(
                 .any(|w| w.iter().zip(&want).all(|(a, b)| base(a) == *b || a == b));
         hit.then_some(e)
     })
+}
+
+/// A Windows file path as one key for every way it is written: the
+/// verbatim prefix dropped, `/` as `\\`, `..` and `.` folded, lower case.
+/// Read from the text alone, the same on every platform.
+pub(crate) fn windows_file_key(p: &str) -> String {
+    let t = p.trim_matches(|c| c == '"' || c == '\'');
+    let t = t.replace('/', "\\");
+    let t = t.strip_prefix(r"\\?\").unwrap_or(&t);
+    let mut out: Vec<&str> = Vec::new();
+    for c in t.split('\\') {
+        match c {
+            "." => {}
+            ".." => {
+                out.pop();
+            }
+            "" if !out.is_empty() => {}
+            c => out.push(c),
+        }
+    }
+    out.join("\\").to_lowercase()
 }
 
 #[cfg(test)]
@@ -1017,5 +1057,22 @@ mod tests {
         assert_eq!(clamp_confidence(0.5), MIN_CONFIDENCE_FLOOR);
         assert_eq!(clamp_confidence(1.0), MIN_CONFIDENCE_TOP);
         assert_eq!(clamp_confidence(f32::NAN), DEFAULT_MIN_CONFIDENCE);
+    }
+
+    #[test]
+    fn a_windows_file_is_one_key_however_it_is_written() {
+        let k = windows_file_key;
+        let want = k(r"C:\ws\tool.py");
+        for p in [
+            r"\\?\C:\ws\tool.py",
+            "C:/ws/tool.py",
+            r"c:\WS\Tool.py",
+            r"C:\ws\.\src\..\tool.py",
+            "'C:\\ws\\tool.py'",
+        ] {
+            assert_eq!(k(p), want, "{p}");
+        }
+        assert_ne!(k(r"C:\ws\tool.py.bak"), want);
+        assert_ne!(k(r"D:\ws\tool.py"), want);
     }
 }

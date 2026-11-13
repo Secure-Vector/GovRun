@@ -122,9 +122,18 @@ fn a_path_rule_sees_the_folder_a_calls_cwd_names() {
         std::fs::create_dir_all(dir.path().join("ws")).unwrap();
         dir.path().join("ws").canonicalize().unwrap()
     });
-    let prod = "/opt/govrun-prod-for-tests";
+    // On Windows a folder outside the workspace has a drive, and a path
+    // rule names it `/C:/...`, whichever way the path spells the drive.
+    let (prod, rule) = if cfg!(windows) {
+        (
+            r"C:\opt\govrun-prod-for-tests",
+            "/C:/opt/govrun-prod-for-tests",
+        )
+    } else {
+        ("/opt/govrun-prod-for-tests", "/opt/govrun-prod-for-tests")
+    };
     let policy = Policy::parse(&format!(
-        "[tiers]\nrules = [\n  {{ match = {{ tool = \"bash\", path = [\"{prod}/**\", \"{prod}\"] }}, verdict = \"deny\" }},\n]\n"
+        "[tiers]\nrules = [\n  {{ match = {{ tool = \"bash\", path = [\"{rule}/**\", \"{rule}\"] }}, verdict = \"deny\" }},\n]\n"
     ))
     .unwrap();
     let tb = toolbox(&ws);

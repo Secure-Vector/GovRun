@@ -386,5 +386,7 @@ fn the_first_request_names_the_workspace() {
     .unwrap();
     let sys = r.system.lock().unwrap().clone();
     let note = format!("The workspace is {}.", r.ws.display());
-    assert!(sys.contains(&note), "{sys}");
+    // The request is JSON: a Windows path's backslashes are escaped there.
+    let note = serde_json::to_string(&note).unwrap();
+    assert!(sys.contains(note.trim_matches('"')), "{sys}");
 }

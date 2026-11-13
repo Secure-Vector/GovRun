@@ -33,12 +33,7 @@ async fn read_outside(
     });
     let mut asked = false;
     if let Some(yes) = answer {
-        let ask = loop {
-            if let Some(a) = rig.observer.asks().pop() {
-                break a;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        };
+        let ask = rig.next_ask("outside").await;
         assert!(
             ask.reason
                 .as_deref()
@@ -164,12 +159,7 @@ async fn write_outside(rig: &Rig, setup: Setup, answer: Option<bool>) -> (String
         (agent, r)
     });
     if let Some(yes) = answer {
-        let ask = loop {
-            if let Some(a) = rig.observer.asks().pop() {
-                break a;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        };
+        let ask = rig.next_ask("outside").await;
         assert!(
             ask.reason
                 .as_deref()
@@ -263,13 +253,7 @@ async fn a_protected_write_outside_is_refused_without_asking() {
 }
 
 async fn nth_ask(rig: &Rig, n: usize) -> govrun_agent::observer::AskView {
-    loop {
-        let asks = rig.observer.asks();
-        if asks.len() >= n {
-            return asks[n - 1].clone();
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    }
+    rig.nth_ask(n, "outside").await
 }
 
 #[tokio::test]

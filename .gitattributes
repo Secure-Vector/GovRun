@@ -1,0 +1,10 @@
+# Source checks out with LF on every platform: multi-line string literals
+# would otherwise carry CR on a Windows checkout.
+* text=auto eol=lf
+# Test fixtures are kept byte for byte.
+bench/fixtures/** -text
+# Images are binary on every checkout.
+*.png binary
+*.gif binary
+*.icns binary
+*.ico binary

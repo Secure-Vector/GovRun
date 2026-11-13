@@ -638,7 +638,13 @@ impl Scan<'_> {
             || norm.is_dir();
         let mut text = match norm.strip_prefix(lexical(ws)) {
             Ok(rel) => {
-                let rel = rel.to_string_lossy().into_owned();
+                // `/`-separated on every platform: the form a scoped grant
+                // is written in (`src/gen/`).
+                let rel = rel
+                    .components()
+                    .map(|c| c.as_os_str().to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join("/");
                 if rel.is_empty() {
                     return "./".into();
                 }
@@ -1593,6 +1599,8 @@ impl Shape {
 mod tests {
     use super::*;
 
+    // Unix paths: on Windows none of these is absolute.
+    #[cfg(unix)]
     #[test]
     fn a_temp_folder_given_as_home_root_or_the_workspace_is_never_one() {
         let home = Path::new("/srv/u");
@@ -1618,5 +1626,20 @@ mod tests {
             Some(Path::new("/var/folders/x/T/ws")),
         );
         assert!(roots.contains(&PathBuf::from("/var/folders/x/T")));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_temp_folder_given_as_home_a_drive_or_the_workspace_is_never_one() {
+        let home = Path::new(r"C:\Users\u");
+        let ws = Path::new(r"C:\Users\u\ws");
+        for tmp in [r"C:\Users\u", r"C:\", r"C:\Users", r"C:\Users\u\ws\t"] {
+            let roots = temp_roots(Path::new(tmp), Some(home), Some(ws));
+            assert!(!roots.contains(&PathBuf::from(tmp)), "{tmp}: {roots:?}");
+        }
+        let roots = temp_roots(Path::new(r"D:\scratch\t"), Some(home), Some(ws));
+        assert!(roots.contains(&PathBuf::from(r"D:\scratch\t")));
+        // `/tmp` has no drive: it never makes a Windows path a temp one.
+        assert!(!in_temp(Path::new(r"C:\tmp\x"), Some(ws)));
     }
 }

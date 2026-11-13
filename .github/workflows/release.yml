@@ -11,6 +11,8 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    # A hang fails the job instead of running for hours.
+    timeout-minutes: 45
     env:
       # Test binaries without debug info: with it the Linux runner runs out of
       # disk while linking (ld dies with a bus error on a full disk).
@@ -66,6 +68,8 @@ jobs:
             os: windows-latest
             use_cross: false
     runs-on: ${{ matrix.os }}
+    # A release build of every crate, through cross for Linux on ARM.
+    timeout-minutes: 45
     env:
       # macOS signing and notarisation: "off" until the five secrets are in
       # this repository, then "on". See the comment above the cert step.
@@ -274,6 +278,7 @@ jobs:
   release:
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: write
     steps:

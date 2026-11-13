@@ -2182,6 +2182,7 @@ impl Gate {
             .components()
             .filter_map(|c| match c {
                 Component::RootDir | Component::CurDir => None,
+                Component::Prefix(p) => Some(prefix_text(p)),
                 other => Some(other.as_os_str().to_string_lossy().into_owned()),
             })
             .collect();
@@ -4288,6 +4289,17 @@ fn default_floor_vars() -> Vec<(String, PathBuf)> {
             Some((n.to_string(), PathBuf::from(v)))
         })
         .collect()
+}
+
+/// A Windows path prefix as a path rule names it: a drive as `C:`, written
+/// plainly or verbatim (`\\?\C:` is the same drive, as a canonical path
+/// spells it); anything else as written.
+fn prefix_text(p: std::path::PrefixComponent<'_>) -> String {
+    use std::path::Prefix;
+    match p.kind() {
+        Prefix::Disk(d) | Prefix::VerbatimDisk(d) => format!("{}:", d as char),
+        _ => p.as_os_str().to_string_lossy().into_owned(),
+    }
 }
 
 /// `HOME`, else `USERPROFILE`.

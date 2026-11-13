@@ -197,6 +197,15 @@ impl Match {
         };
         let mut set = GlobSetBuilder::new();
         for p in paths.as_slice() {
+            // On Windows a rule may name a drive the way Windows writes it
+            // (`C:\x\**`, `C:/x/**`): read as the `/C:/x/**` a path outside
+            // the workspace is matched as.
+            let drive = if cfg!(windows) {
+                drive_pattern(p)
+            } else {
+                None
+            };
+            let p = drive.as_ref().unwrap_or(p);
             set.add(glob(key, p)?);
             // Where names fold (macOS, Windows), the folded pattern too, so
             // `ſecrets/x` meets a `secrets/**` rule ([`fold_path`]).
@@ -301,6 +310,20 @@ const FOLD_PATHS: bool = cfg!(any(windows, target_os = "macos"));
 /// `p` as the floor folds names ([`govrun_floor::fold_name`]).
 fn fold_path(p: &str) -> String {
     govrun_floor::fold_name(p)
+}
+
+/// A path pattern that starts with a drive (`C:\x\**`, `C:/x`,
+/// `\\?\C:\x`) as the form path rules match a path outside the workspace
+/// in: `/C:/x/**`, every `\` written `/`. `None` for any other pattern.
+pub fn drive_pattern(p: &str) -> Option<String> {
+    let t = p.trim();
+    let t = t.strip_prefix(r"\\?\").unwrap_or(t);
+    let b = t.as_bytes();
+    if !(b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'\\' | b'/'))
+    {
+        return None;
+    }
+    Some(format!("/{}", t.replace('\\', "/")))
 }
 
 fn glob(key: &str, pattern: &str) -> Result<Glob, PolicyError> {
@@ -1730,6 +1753,31 @@ fn parse_match(at: &str, value: &toml::Value) -> Result<Match, PolicyError> {
 mod model_effort_tests {
     use super::*;
     use govrun_provider::Effort;
+
+    #[test]
+    fn a_drive_pattern_reads_as_the_matched_form() {
+        assert_eq!(
+            drive_pattern(r"C:\opt\x\**").as_deref(),
+            Some("/C:/opt/x/**")
+        );
+        assert_eq!(drive_pattern("c:/opt/x").as_deref(), Some("/c:/opt/x"));
+        assert_eq!(drive_pattern(r"\\?\D:\s").as_deref(), Some("/D:/s"));
+        for p in ["/C:/x/**", "src/**", "C:x", "/etc/**", "**/*.rs"] {
+            assert_eq!(drive_pattern(p), None, "{p}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_drive_rule_matches_the_path_outside_the_workspace() {
+        for pattern in [r"C:\opt\prod\**", "C:/opt/prod/**", "/C:/opt/prod/**"] {
+            let m = Match::compiled(None, Some(OneOrMany::One(pattern.to_string())), None, None)
+                .unwrap();
+            let globs = m.globs.as_ref().unwrap();
+            assert!(globs.is_match("/C:/opt/prod/a.txt"), "{pattern}");
+            assert!(!globs.is_match("/D:/opt/prod/a.txt"), "{pattern}");
+        }
+    }
 
     #[test]
     fn a_remote_table_in_a_repository_policy_is_refused() {

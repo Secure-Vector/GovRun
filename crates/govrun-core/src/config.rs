@@ -981,7 +981,7 @@ pub fn readable_roots() -> Vec<PathBuf> {
     let Some(text) = Config::path().and_then(|p| std::fs::read_to_string(p).ok()) else {
         return Vec::new();
     };
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = crate::paths::user_home();
     readable_roots_from(&text, home.as_deref())
 }
 

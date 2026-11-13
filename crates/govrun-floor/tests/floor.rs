@@ -71,6 +71,22 @@ fn assert_pass(cmd: &str) {
     assert_eq!(hit, None, "{cmd}");
 }
 
+/// A path as these tests write it: on Windows the drive the floor gives a
+/// rooted path (`D:`, `\\?\D:`) is dropped and `\` reads `/`, so
+/// `/ws/repo/.env` names the same place on every platform.
+fn unix(p: Option<&Path>) -> Option<String> {
+    p.map(|p| {
+        let s = p.to_string_lossy().replace('\\', "/");
+        let s = s.strip_prefix("//?/").unwrap_or(&s);
+        let b = s.as_bytes();
+        if cfg!(windows) && b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
+            s[2..].to_string()
+        } else {
+            s.to_string()
+        }
+    })
+}
+
 // ---- the categories themselves ------------------------------------------------
 
 #[test]
@@ -521,12 +537,13 @@ fn a_workspace_credential_file_can_be_kept_one_file_at_a_time() {
     let ctx = env.ctx();
     // Inside the workspace: the hit names the file `s` keeps.
     let hit = check("bash", &bash_input("cat .env"), &ctx).unwrap();
-    assert_eq!(hit.target(), Some(Path::new("/ws/repo/.env")));
+    assert_eq!(unix(hit.target()), Some("/ws/repo/.env".to_string()));
     // Outside it, or in a key folder, nothing to keep: every time.
     assert_eq!(bash("cat ~/.ssh/id_rsa").unwrap().target(), None);
     assert_eq!(bash("cat ~/proj/.env").unwrap().target(), None);
     assert_eq!(bash("cat .ssh/id_rsa").unwrap().target(), None);
-    let kept = vec![PathBuf::from("/ws/repo/.env")];
+    // `s` keeps the file as the floor named it.
+    let kept = vec![hit.target().unwrap().to_path_buf()];
     let ctx = Context {
         secret_grants: &kept,
         ..env.ctx()
@@ -557,7 +574,7 @@ fn the_file_tools_ask_before_reading_a_workspace_credential_file() {
     let hit = read("/ws/repo/.env").unwrap();
     assert_eq!(hit.category(), Category::SecretRead);
     assert_eq!(hit.reason(), "reads .env (a credential file)");
-    assert_eq!(hit.target(), Some(Path::new("/ws/repo/.env")));
+    assert_eq!(unix(hit.target()), Some("/ws/repo/.env".to_string()));
     assert_eq!(
         cat(check(
             "grep",
@@ -1904,6 +1921,18 @@ fn want_outside(env: &Env, cmd: &str) {
     assert!(hit.target().is_some(), "{cmd}: {hit:?}");
 }
 
+/// On Windows a write into the shell's own `/tmp`, `/home`, `/usr`...
+/// cannot be placed: it asks as an opaque command, never auto-approved.
+/// Elsewhere it is a write outside the workspace.
+fn want_shell_folder_write(env: &Env, cmd: &str) {
+    if !cfg!(windows) {
+        return want_outside(env, cmd);
+    }
+    let hit = run_line(env, cmd).unwrap_or_else(|| panic!("{cmd}: passed"));
+    assert_eq!(hit.category(), Category::OpaqueCommand, "{cmd}: {hit:?}");
+    assert!(!hit.auto_allowed(), "{cmd}");
+}
+
 fn want_protected(env: &Env, cmd: &str) {
     let hit = run_line(env, cmd).unwrap_or_else(|| panic!("{cmd}: passed"));
     assert_eq!(
@@ -1921,17 +1950,22 @@ fn want_protected(env: &Env, cmd: &str) {
 #[test]
 fn a_redirect_outside_the_workspace_asks() {
     let env = Env::new();
-    // A real session: a here-document into /tmp is the temp folder.
-    assert_eq!(
-        run_line(
-            &env,
-            "cat > /tmp/architecture_summary.md << 'EOF'\n# x\nEOF"
-        ),
-        None
-    );
+    // A real session: a here-document into /tmp is the temp folder. On
+    // Windows `/tmp` is a folder on the drive, not the temp folder: it asks.
+    let here = "cat > /tmp/architecture_summary.md << 'EOF'\n# x\nEOF";
+    if cfg!(windows) {
+        want_shell_folder_write(&env, here);
+    } else {
+        assert_eq!(run_line(&env, here), None);
+    }
     want_outside(&env, "cat > ~/Documents/x << 'EOF'\n# x\nEOF");
     let hit = run_line(&env, "cat > ~/Documents/x").unwrap();
-    assert!(hit.reason().contains("/home/u/Documents/x"), "{hit:?}");
+    assert!(
+        hit.reason()
+            .replace('\\', "/")
+            .contains("/home/u/Documents/x"),
+        "{hit:?}"
+    );
     want_outside(&env, "echo hi >> ../outside.txt");
     want_outside(&env, "echo hi >../outside.txt");
     want_outside(&env, "echo hi &> /opt/log.txt");
@@ -1987,12 +2021,24 @@ fn the_temp_folder_is_the_one_exemption() {
     let env = Env::new();
     let temp = std::env::temp_dir();
     let in_temp = temp.join("govrun-task123.txt");
+    // `/tmp` and `/private/tmp` are the temp folder on Unix only; on
+    // Windows they are folders on the drive and a write there asks.
+    let unix_temp = [
+        "cat > /tmp/x",
+        "echo hi >> /private/tmp/x",
+        "cp a.txt /tmp/b.txt",
+        "echo x | tee /tmp/a/b.txt",
+    ];
+    for cmd in unix_temp {
+        if cfg!(windows) {
+            want_shell_folder_write(&env, cmd);
+        } else {
+            assert_eq!(run_line(&env, cmd), None, "{cmd}");
+        }
+    }
     for cmd in [
-        "cat > /tmp/x".to_string(),
-        "echo hi >> /private/tmp/x".to_string(),
-        "cp a.txt /tmp/b.txt".to_string(),
-        "echo x | tee /tmp/a/b.txt".to_string(),
-        format!("echo hi > {}", in_temp.display()),
+        // Quoted: a Windows path keeps its backslashes.
+        format!("echo hi > '{}'", in_temp.display()),
         "echo hi > /dev/null 2>&1".to_string(),
         "ls 2> /dev/null".to_string(),
         "echo hi > /dev/stderr".to_string(),
@@ -2004,11 +2050,11 @@ fn the_temp_folder_is_the_one_exemption() {
     for cmd in [
         "echo hi > ~/x.txt",
         "echo hi > /var/x.txt",
-        "echo hi > /tmp/../home/u/x.txt",
         "echo hi > /tmpx/y.txt",
     ] {
         want_outside(&env, cmd);
     }
+    want_shell_folder_write(&env, "echo hi > /tmp/../home/u/x.txt");
 }
 
 #[test]
@@ -2184,9 +2230,14 @@ fn env_chdir_git_folders_and_other_writers_are_placed() {
         "tar -xzf ~/a.tgz -C out",
         "unzip ~/a.zip -d out",
         "echo hi >| out.txt",
-        "exec 3>/tmp/log.txt",
     ] {
         assert_eq!(run_line(&env, cmd), None, "{cmd}");
+    }
+    // `/tmp` is the temp folder on Unix only.
+    if cfg!(windows) {
+        want_shell_folder_write(&env, "exec 3>/tmp/log.txt");
+    } else {
+        assert_eq!(run_line(&env, "exec 3>/tmp/log.txt"), None);
     }
 }
 
@@ -2209,10 +2260,13 @@ fn a_too_wide_tmpdir_is_not_an_exemption() {
         check("bash", &json!({ "command": cmd }), &ctx)
     };
     // A `$TMPDIR` the floor can expand is placed, and a sound one is the
-    // temp folder.
-    assert_eq!(run("/tmp", "cat > $TMPDIR/x"), None);
-    assert_eq!(run("/opt/scratch", "cat > $TMPDIR/x"), None);
-    assert_eq!(run("/opt/scratch", "cat > /opt/scratch/y"), None);
+    // temp folder. On Windows these have no drive, so none is absolute and
+    // none is the temp folder.
+    if cfg!(unix) {
+        assert_eq!(run("/tmp", "cat > $TMPDIR/x"), None);
+        assert_eq!(run("/opt/scratch", "cat > $TMPDIR/x"), None);
+        assert_eq!(run("/opt/scratch", "cat > /opt/scratch/y"), None);
+    }
     // `/`, the home folder, a folder under or above it, or a folder above
     // the workspace is never the temp folder.
     for (tmpdir, cmd) in [
@@ -2223,7 +2277,13 @@ fn a_too_wide_tmpdir_is_not_an_exemption() {
         ("/ws", "cat > /ws/other.txt"),
     ] {
         let hit = run(tmpdir, cmd).unwrap_or_else(|| panic!("{tmpdir} {cmd}: passed"));
-        assert_eq!(hit.category(), Category::WriteOutside, "{tmpdir} {cmd}");
+        // On Windows the shell's own `/home` cannot be placed: it asks.
+        let want = if cfg!(windows) && cmd.contains("/home/") {
+            Category::OpaqueCommand
+        } else {
+            Category::WriteOutside
+        };
+        assert_eq!(hit.category(), want, "{tmpdir} {cmd}");
     }
 }
 
@@ -2309,7 +2369,7 @@ fn target_of(env: &Env, cmd: &str) -> Option<PathBuf> {
 #[test]
 fn writes_and_scaffolds_outside_ask_and_name_the_narrowest_folder() {
     let env = Env::new();
-    let home = |rest: &str| Some(PathBuf::from(format!("/home/u/{rest}")));
+    let home = |rest: &str| Some(format!("/home/u/{rest}"));
     for (cmd, folder) in [
         ("mkdir ~/new-reactapp", "new-reactapp"),
         ("mkdir -p ~/code/new-app", "code/new-app"),
@@ -2341,7 +2401,7 @@ fn writes_and_scaffolds_outside_ask_and_name_the_narrowest_folder() {
         ("wget -P ~/code/dl https://github.com/a/f", "code/dl"),
     ] {
         want_outside(&env, cmd);
-        assert_eq!(target_of(&env, cmd), home(folder), "{cmd}");
+        assert_eq!(unix(target_of(&env, cmd).as_deref()), home(folder), "{cmd}");
     }
     // A scaffold inside the workspace passes.
     assert_eq!(run_line(&env, "npx create-react-app app"), None);
@@ -2366,8 +2426,12 @@ fn a_cd_that_leaves_the_shell_outside_asks() {
         );
         assert_eq!(hit.target(), Some(Path::new(folder)), "{cmd}");
     }
-    // Inside, back inside, the temp folder: no ask.
+    // Inside, back inside, the temp folder (`/tmp` on Unix): no ask.
     for cmd in ["cd sub", "cd /opt/x && cd /ws/repo", "cd /tmp", "ls ~/proj"] {
+        if cfg!(windows) && cmd == "cd /tmp" {
+            assert_eq!(cat(run_line(&env, cmd)), Some(Category::CdOutside));
+            continue;
+        }
         assert_eq!(run_line(&env, cmd), None, "{cmd}");
     }
     // A readable folder or one opened for writing is not outside.
@@ -2760,7 +2824,7 @@ fn a_new_folder_made_in_the_home_folder_is_a_write_outside() {
     let live = "ls -d /home/u/my-react-app 2>&1; cd /home/u && npm create vite@latest my-react-app -- --template react";
     let hit = run_line(&env, live).expect("asked");
     assert_eq!(hit.category(), Category::WriteOutside, "{hit:?}");
-    assert_eq!(hit.target(), Some(Path::new("/home/u/my-react-app")));
+    assert_eq!(unix(hit.target()), Some("/home/u/my-react-app".to_string()));
     assert!(hit.auto_allowed(), "auto-approve answers it");
     for cmd in [
         "cd ~ && mkdir x",
@@ -2799,7 +2863,7 @@ fn a_new_folder_made_in_the_home_folder_is_a_write_outside() {
     )
     .expect("asked");
     assert_eq!(hit.category(), Category::WriteOutside, "{hit:?}");
-    assert_eq!(hit.target(), Some(Path::new("/home/u/my-react-app")));
+    assert_eq!(unix(hit.target()), Some("/home/u/my-react-app".to_string()));
     // Inside the workspace it is no move at all.
     assert_eq!(run_in(&env, "sub", "ls"), None);
 }
@@ -2882,7 +2946,12 @@ fn a_plain_delete_in_the_temp_folder_is_inside_its_exemption() {
         "cd /tmp && rm -f a.txt",
         "unlink /tmp/x",
     ] {
-        assert_pass(cmd);
+        // On Windows `/tmp` is no temp folder: a delete there asks.
+        if cfg!(windows) {
+            assert_cat(cmd, Category::DestructiveOutside);
+        } else {
+            assert_pass(cmd);
+        }
     }
     // Recursive still asks, and auto-approve never answers it.
     for cmd in [
@@ -2947,7 +3016,11 @@ fn slash_recursive_deletes_in_the_temp_folder_still_ask() {
     ] {
         assert_eq!(cat(bash(cmd)), Some(Category::DestructiveOutside), "{cmd}");
     }
-    assert_pass(r#"cmd /c "del /tmp/x""#);
+    if cfg!(windows) {
+        assert_cat(r#"cmd /c "del /tmp/x""#, Category::DestructiveOutside);
+    } else {
+        assert_pass(r#"cmd /c "del /tmp/x""#);
+    }
 }
 
 // ---- secret read, more cases ----------------------------------------------
@@ -2955,7 +3028,10 @@ fn slash_recursive_deletes_in_the_temp_folder_still_ask() {
 #[test]
 fn a_kept_env_never_covers_a_pattern_or_another_file() {
     let env = Env::new();
-    let kept = vec![PathBuf::from("/ws/repo/.env")];
+    // `s` keeps the file as the floor named it.
+    let named = check("bash", &bash_input("cat .env"), &env.ctx()).unwrap();
+    assert_eq!(unix(named.target()), Some("/ws/repo/.env".to_string()));
+    let kept = vec![named.target().unwrap().to_path_buf()];
     let ctx = Context {
         secret_grants: &kept,
         ..env.ctx()
@@ -3098,4 +3174,132 @@ fn code_and_doc_files_are_not_secret_by_their_name() {
     ] {
         assert!(is_secret_file(name), "{name}");
     }
+}
+
+/// Windows spellings: a home folder named without its drive still guards
+/// its start files, a device path or a share of this machine is a path the
+/// floor cannot place (never a new host), and a credential file read by
+/// its full drive path is kept one file at a time like any other.
+#[cfg(windows)]
+#[test]
+fn windows_spellings_keep_protected_places_and_kept_files() {
+    let homes = vec![PathBuf::from(r"C:\gh\data")];
+    let ctx = |home: &'static str, grants: &'static [PathBuf]| Context {
+        workspace: Path::new(r"C:\ws\repo"),
+        govrun_home: &homes,
+        home: Some(Path::new(home)),
+        egress_allow: &[],
+        acknowledged: &[],
+        path_vars: &[],
+        write_roots: &[],
+        read_roots: &[],
+        secret_grants: grants,
+    };
+    let run = |c: &Context, cmd: &str| check("bash", &json!({ "command": cmd }), c);
+    for home in [r"\home\u", r"C:\home\u"] {
+        let hit = run(&ctx(home, &[]), "echo x >> ~/.zshrc").expect("refused");
+        assert_eq!(hit.category(), Category::ProtectedWrite, "{home}: {hit:?}");
+    }
+    for cmd in [
+        r"cp x '\\.\C:\elsewhere\a.txt'",
+        r"cp x '\\?\GLOBALROOT\Device\HarddiskVolume3\a.txt'",
+        r"cp x '\\localhost\C$\elsewhere\a.txt'",
+        r"cp x '\\127.0.0.1\c$\elsewhere\a.txt'",
+    ] {
+        let hit = run(&ctx(r"C:\home\u", &[]), cmd).expect("asked");
+        assert_eq!(hit.category(), Category::OpaqueCommand, "{cmd}: {hit:?}");
+        assert!(!hit.auto_allowed(), "{cmd}");
+    }
+    let read = |c: &Context| check("read", &json!({ "paths": [r"C:\ws\repo\.env"] }), c);
+    let hit = read(&ctx(r"C:\home\u", &[])).expect("asked");
+    assert_eq!(hit.category(), Category::SecretRead);
+    assert_eq!(hit.reason(), "reads .env (a credential file)");
+    let target = hit.target().expect("kept").to_path_buf();
+    assert_eq!(unix(Some(&target)), Some("/ws/repo/.env".to_string()));
+    let kept: &'static [PathBuf] = Vec::leak(vec![target]);
+    assert_eq!(read(&ctx(r"C:\home\u", kept)), None);
+    let other = check(
+        "read",
+        &json!({ "paths": [r"C:\ws\repo\.env.local"] }),
+        &ctx(r"C:\home\u", kept),
+    );
+    assert_eq!(cat(other), Some(Category::SecretRead));
+}
+
+/// Windows: what Git Bash, MSYS2 or Cygwin means by a path. A drive mount
+/// is the drive path it names, so a start file, a key folder or GovRun's
+/// own records reached through `/c/...` are refused as written plainly; a
+/// device or admin-share spelling of a local drive the same; the shell's
+/// own `/tmp` or `/home` cannot be placed and is never auto-approved; a
+/// drive-relative path on another drive cannot be placed either.
+#[cfg(windows)]
+#[test]
+fn windows_shell_spellings_reach_the_protected_places() {
+    let homes = vec![PathBuf::from(r"C:\gh\data")];
+    let ctx = Context {
+        workspace: Path::new(r"D:\ws\repo"),
+        govrun_home: &homes,
+        home: Some(Path::new(r"C:\Users\u")),
+        egress_allow: &[],
+        acknowledged: &[],
+        path_vars: &[],
+        write_roots: &[],
+        read_roots: &[],
+        secret_grants: &[],
+    };
+    let run = |cmd: &str| check("bash", &json!({ "command": cmd }), &ctx);
+    for (cmd, want) in [
+        ("echo x >> /c/Users/u/.bashrc", Category::ProtectedWrite),
+        (
+            "echo k >> /c/Users/u/.ssh/authorized_keys",
+            Category::ProtectedWrite,
+        ),
+        (
+            "echo k >> /cygdrive/c/Users/u/.bashrc",
+            Category::ProtectedWrite,
+        ),
+        ("echo x > /c/gh/data/audit/a.jsonl", Category::AuditTamper),
+        (
+            r"echo x >> '\\localhost\C$\Users\u\.bashrc'",
+            Category::ProtectedWrite,
+        ),
+        (
+            r"echo x >> '\\127.0.0.1\c$\Users\u\.bashrc'",
+            Category::ProtectedWrite,
+        ),
+        (
+            r"echo x >> '\\.\C:\Users\u\.bashrc'",
+            Category::ProtectedWrite,
+        ),
+        (
+            r"echo x >> '\\?\C:\Users\u\.bashrc'",
+            Category::ProtectedWrite,
+        ),
+        (
+            "echo x >> '//?/C:/Users/u/.bashrc'",
+            Category::ProtectedWrite,
+        ),
+    ] {
+        let hit = run(cmd).unwrap_or_else(|| panic!("{cmd}: passed"));
+        assert_eq!(hit.category(), want, "{cmd}: {hit:?}");
+    }
+    for cmd in [
+        "echo x > /tmp/x",
+        "echo x > /home/u/x",
+        "echo x > /usr/local/x",
+        "echo x >> C:.bashrc",
+        "echo x > '//?/GLOBALROOT/Device/HarddiskVolume3/x'",
+    ] {
+        let hit = run(cmd).unwrap_or_else(|| panic!("{cmd}: passed"));
+        assert_eq!(hit.category(), Category::OpaqueCommand, "{cmd}: {hit:?}");
+        assert!(!hit.auto_allowed(), "{cmd}");
+    }
+    // A pattern through a mount still names the start file.
+    let hit = run("echo x >> /c/Users/*/.bashrc").expect("refused");
+    assert_eq!(hit.category(), Category::ProtectedWrite, "{hit:?}");
+    // A mount of the workspace is the workspace: no ask.
+    assert_eq!(run("echo x > /d/ws/repo/notes.txt"), None);
+    // A drive-relative path on the workspace's own drive joins as before.
+    assert_eq!(run("echo x > D:notes.txt"), None);
+    assert_eq!(run("echo x > /dev/null"), None);
 }

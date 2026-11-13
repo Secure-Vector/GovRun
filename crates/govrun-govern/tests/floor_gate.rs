@@ -36,6 +36,22 @@ fn cmd(c: &str) -> serde_json::Value {
     json!({ "command": c })
 }
 
+/// A floor target as these tests write it: on Windows the drive the floor
+/// gives a rooted path (`C:`, `\\?\C:`) is dropped and `\` reads `/`.
+fn unix_target(t: Option<(Category, PathBuf)>) -> Option<(Category, String)> {
+    t.map(|(c, p)| {
+        let s = p.to_string_lossy().replace('\\', "/");
+        let s = s.strip_prefix("//?/").unwrap_or(&s);
+        let b = s.as_bytes();
+        let s = if cfg!(windows) && b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
+            &s[2..]
+        } else {
+            s
+        };
+        (c, s.to_string())
+    })
+}
+
 fn floor_flags(sink: &VecSink) -> Vec<String> {
     sink.kinds()
         .into_iter()
@@ -1763,10 +1779,10 @@ fn a_write_or_cd_outside_asks_and_s_is_offered() {
         assert_eq!(info.origin, govrun_govern::AskOrigin::WriteGrant, "{c}");
     }
     assert_eq!(
-        g.take_floor_target("w1"),
+        unix_target(g.take_floor_target("w1")),
         Some((
             Category::WriteOutside,
-            PathBuf::from("/home/tester/new-reactapp")
+            "/home/tester/new-reactapp".to_string()
         ))
     );
     assert_eq!(
@@ -2076,7 +2092,10 @@ fn a_scaffold_after_a_cd_into_home_is_a_write_outside_auto_allowed() {
     assert_eq!(
         flags
             .iter()
-            .filter(|f| f.contains("write-outside") && f.contains("/home/tester/my-react-app"))
+            .filter(|f| {
+                f.contains("write-outside")
+                    && f.replace('\\', "/").contains("/home/tester/my-react-app")
+            })
             .count(),
         2,
         "{flags:?}"
@@ -2101,10 +2120,10 @@ fn a_scaffold_after_a_cd_into_home_asks_once_without_auto() {
     assert!(matches!(r.effect, Effect::Pause { .. }));
     assert_eq!(asks(&sink), 1);
     assert_eq!(
-        g.take_floor_target("h1"),
+        unix_target(g.take_floor_target("h1")),
         Some((
             Category::WriteOutside,
-            PathBuf::from("/home/tester/my-react-app")
+            "/home/tester/my-react-app".to_string()
         ))
     );
     // `cwd` of home alone: a cd outside, asked.
@@ -2121,11 +2140,13 @@ fn a_plain_rm_f_is_a_delete_auto_approve_answers_and_rm_rf_still_asks() {
     let (g, sink) = gate(Mode::Enforce, ws.path());
     let g = g.with_auto_approve(true);
     // A tracked workspace file, and a temp file the session did not write:
-    // a plain delete, answered `allow · auto` and recorded.
-    for (id, c) in [
-        ("r1", "rm -f notes.txt"),
-        ("r2", "rm -f /tmp/not-ours-scratch.txt"),
-    ] {
+    // a plain delete, answered `allow · auto` and recorded. `/tmp` is the
+    // temp folder on Unix only.
+    let mut deletes = vec![("r1", "rm -f notes.txt")];
+    if cfg!(unix) {
+        deletes.push(("r2", "rm -f /tmp/not-ours-scratch.txt"));
+    }
+    for (id, c) in deletes {
         let r = call(&g, ws.path(), id, c);
         assert_eq!(r.effect, Effect::Proceed, "{c}: {r:?}");
         assert_eq!(r.source, Source::Auto, "{c}");

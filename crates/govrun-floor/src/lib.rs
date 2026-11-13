@@ -477,7 +477,17 @@ fn edit_hits(input: &Value, ctx: &Context) -> Vec<(Category, String)> {
     let mut out = Vec::new();
     let ws = normalize(ctx.workspace);
     for t in targets {
-        let (paths, short_left) = spellings(normalize(&join_relative(ctx.workspace, Path::new(t))));
+        let (mut paths, mut short_left) =
+            spellings(normalize(&join_relative(ctx.workspace, Path::new(t))));
+        // A drive mount or a device or share spelling of a local drive is
+        // also judged as the drive path it names.
+        if cfg!(windows)
+            && let Some(other) = windows_spelling(t, &this_machine)
+        {
+            let (more, left) = spellings(normalize(&other));
+            paths.extend(more);
+            short_left |= left;
+        }
         // Outside the workspace (a folder opened this session included):
         // a protected place is never written.
         if let Some(why) = paths
@@ -704,10 +714,136 @@ pub(crate) fn is_under_protected(path: &Path, base: &Path) -> bool {
     under(path, base, true)
 }
 
-/// `a` and `b` are one protected path, folded on every platform.
+/// `a` and `b` are one protected path, folded on every platform. Each
+/// sits under the other, so on Windows a drive on one side only is the
+/// same drive (`C:\u\.zshrc` and `\u\.zshrc`), as [`is_under`] has it.
 pub(crate) fn same_protected_path(a: &Path, b: &Path) -> bool {
-    let b = normalize(b);
-    a.components().count() == b.components().count() && is_under_protected(a, &b)
+    is_under_protected(a, b) && is_under_protected(&normalize(b), a)
+}
+
+/// The rest of `path` below `base`, compared as [`is_under`] does; `None`
+/// when `path` is not at or below `base`.
+pub(crate) fn rest_under(path: &Path, base: &Path) -> Option<PathBuf> {
+    if !is_under(path, base) {
+        return None;
+    }
+    let base = normalize(base);
+    let mut skip = base.components().count();
+    if cfg!(windows) {
+        let (p, b) = (path.components().next(), base.components().next());
+        if matches!(b, Some(Component::RootDir)) && matches!(p, Some(Component::Prefix(_))) {
+            skip += 1;
+        } else if matches!(p, Some(Component::RootDir)) && matches!(b, Some(Component::Prefix(_))) {
+            skip -= 1;
+        }
+    }
+    Some(path.components().skip(skip).collect())
+}
+
+/// The drive path a target written for a shell on Windows also names, read
+/// from its text alone (the same on every platform): a drive mount
+/// (`/c/Users/u`, `/cygdrive/c/x`), a device form of a drive (`\\.\C:\x`,
+/// `\\?\C:\x`, `//?/C:/x`), or an admin share of a host `is_local` names
+/// this machine (`\\localhost\C$\x`, `\\?\UNC\127.0.0.1\c$\x`). `None` for
+/// anything else.
+pub(crate) fn windows_spelling(t: &str, is_local: &dyn Fn(&str) -> bool) -> Option<PathBuf> {
+    let t = t.trim_matches(|c| c == '"' || c == '\'');
+    if let Some(p) = govrun_core::paths::drive_mount(t) {
+        return Some(p);
+    }
+    let s = t.replace('/', "\\");
+    let rest = s.strip_prefix(r"\\")?;
+    let drive = |r: &str| -> Option<PathBuf> {
+        let b = r.as_bytes();
+        (b.len() >= 2
+            && b[0].is_ascii_alphabetic()
+            && b[1] == b':'
+            && b.get(2).is_none_or(|&c| c == b'\\'))
+        .then(|| {
+            let tail = r[2..].trim_start_matches('\\');
+            PathBuf::from(format!("{}:\\{tail}", (b[0] as char).to_ascii_uppercase()))
+        })
+    };
+    let share = |r: &str| -> Option<PathBuf> {
+        let mut parts = r.splitn(3, '\\');
+        let (host, sh) = (parts.next()?, parts.next()?);
+        let b = sh.as_bytes();
+        if !(b.len() == 2 && b[0].is_ascii_alphabetic() && b[1] == b'$') || !is_local(host) {
+            return None;
+        }
+        drive(&format!(
+            "{}:\\{}",
+            b[0] as char,
+            parts.next().unwrap_or("")
+        ))
+    };
+    match rest
+        .strip_prefix(['?', '.'])
+        .and_then(|r| r.strip_prefix('\\'))
+    {
+        Some(dev) => match dev.split_once('\\') {
+            Some((unc, r)) if unc.eq_ignore_ascii_case("unc") => share(r),
+            _ => drive(dev),
+        },
+        None => share(rest),
+    }
+}
+
+/// `\\?\`, `\\.\`, `//?/` or `//./` (either slash): the start of a local
+/// path or a device on Windows, never a host.
+pub(crate) fn device_prefix(t: &str) -> bool {
+    let b = t.trim_matches(|c| c == '"' || c == '\'').as_bytes();
+    b.len() >= 4
+        && matches!(b[0], b'\\' | b'/')
+        && matches!(b[1], b'\\' | b'/')
+        && matches!(b[2], b'?' | b'.')
+        && matches!(b[3], b'\\' | b'/')
+}
+
+/// A rooted target with no drive under a folder a Unix-style shell on
+/// Windows mounts itself (`/tmp`, `/usr`, `/bin`, `/etc`, `/home`, `/dev`)
+/// and that is no drive mount: the shell's folder, not the one on the
+/// disk, so on Windows the floor cannot place it. The stream devices
+/// (`/dev/null`, `/dev/tty`, `/dev/fd/N`, ...) are not such a target. Read
+/// from the text alone.
+pub(crate) fn shell_mount_unplaceable(t: &str) -> bool {
+    let t = t.trim_matches(|c| c == '"' || c == '\'');
+    if !t.starts_with('/') || t.starts_with("//") || govrun_core::paths::drive_mount(t).is_some() {
+        return false;
+    }
+    let lower = t.to_ascii_lowercase();
+    let first = lower[1..].split(['/', '\\']).next().unwrap_or("");
+    let stream = matches!(
+        lower.as_str(),
+        "/dev/null" | "/dev/stdout" | "/dev/stderr" | "/dev/stdin" | "/dev/tty"
+    ) || ["/dev/fd/", "/dev/tcp/", "/dev/udp/"]
+        .iter()
+        .any(|d| lower.starts_with(d));
+    matches!(first, "tmp" | "usr" | "bin" | "etc" | "home" | "dev") && !stream
+}
+
+/// Whether `t`, a drive-relative path (`C:x`, `C:..\x`), names a drive
+/// other than `base`'s: then where it lands is that drive's current
+/// folder, which the floor does not know. Read from the text alone.
+pub(crate) fn drive_relative_elsewhere(base: &Path, t: &str) -> bool {
+    let t = t.trim_matches(|c| c == '"' || c == '\'');
+    let b = t.as_bytes();
+    if !(b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':')
+        || matches!(b.get(2), Some(b'\\' | b'/'))
+    {
+        return false;
+    }
+    let base = base.to_string_lossy();
+    let base = base.strip_prefix(r"\\?\").unwrap_or(&base);
+    let bb = base.as_bytes();
+    let base_drive = (bb.len() >= 2 && bb[0].is_ascii_alphabetic() && bb[1] == b':').then(|| bb[0]);
+    base_drive.is_none_or(|d| !d.eq_ignore_ascii_case(&b[0]))
+}
+
+/// `host` names this machine (a loopback name or address, or its own name).
+pub(crate) fn this_machine(host: &str) -> bool {
+    let own = std::env::var("COMPUTERNAME").ok();
+    loopback_host(host, own.as_deref())
 }
 
 fn under(path: &Path, base: &Path, fold_always: bool) -> bool {
@@ -1400,6 +1536,99 @@ mod drive_map_tests {
         assert!(loopback_host("mypc.corp.example", Some("MYPC")));
         for h in ["server", "10.0.0.1", "mypc2", "128.0.0.1"] {
             assert!(!loopback_host(h, Some("mypc")), "{h}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod windows_spelling_tests {
+    use super::*;
+
+    fn local(h: &str) -> bool {
+        matches!(h, "localhost" | "127.0.0.1" | "BOX")
+    }
+
+    fn spelled(t: &str) -> Option<String> {
+        windows_spelling(t, &local).map(|p| p.to_string_lossy().into_owned())
+    }
+
+    #[test]
+    fn mounts_devices_and_local_shares_name_their_drive_path() {
+        for (t, want) in [
+            ("/c/Users/u/.bashrc", r"C:\Users\u\.bashrc"),
+            (
+                "/cygdrive/c/Users/u/.ssh/authorized_keys",
+                r"C:\Users\u\.ssh\authorized_keys",
+            ),
+            (r"\\localhost\C$\Users\u\.bashrc", r"C:\Users\u\.bashrc"),
+            (r"\\127.0.0.1\c$\x", r"C:\x"),
+            (r"\\.\C:\Users\u\.bashrc", r"C:\Users\u\.bashrc"),
+            (r"\\?\C:\Users\u\.bashrc", r"C:\Users\u\.bashrc"),
+            ("//?/C:/Users/u/.bashrc", r"C:\Users\u\.bashrc"),
+            ("//./d:/x", r"D:\x"),
+            (r"\\?\UNC\localhost\C$\x", r"C:\x"),
+            ("'/c/x'", r"C:\x"),
+        ] {
+            assert_eq!(spelled(t).as_deref(), Some(want), "{t}");
+        }
+        for t in [
+            "/tmp/x",
+            r"\\server\C$\x",
+            r"\\localhost\share\x",
+            r"\\?\GLOBALROOT\Device\HarddiskVolume3\x",
+            "//./pipe/x",
+            "C:x",
+            "src/a.rs",
+        ] {
+            assert_eq!(spelled(t), None, "{t}");
+        }
+    }
+
+    #[test]
+    fn device_prefixes_take_either_slash() {
+        for t in [r"\\?\C:\x", r"\\.\C:\x", "//?/C:/x", "//./x", r"/\?/x"] {
+            assert!(device_prefix(t), "{t}");
+        }
+        for t in [r"\\host\x", "//host/x", "/tmp", "?/x"] {
+            assert!(!device_prefix(t), "{t}");
+        }
+    }
+
+    #[test]
+    fn the_shells_own_folders_cannot_be_placed_on_windows() {
+        for t in [
+            "/tmp/x",
+            "/usr/local/bin/x",
+            "/bin/x",
+            "/etc/x",
+            "/home/u/x",
+            "/dev/sda",
+            "'/TMP/x'",
+        ] {
+            assert!(shell_mount_unplaceable(t), "{t}");
+        }
+        for t in [
+            "/dev/null",
+            "/dev/tty",
+            "/dev/fd/3",
+            "/c/Users/u/x",
+            "/opt/x",
+            "tmp/x",
+            "//tmp/x",
+            r"C:\tmp\x",
+        ] {
+            assert!(!shell_mount_unplaceable(t), "{t}");
+        }
+    }
+
+    #[test]
+    fn a_drive_relative_path_on_another_drive_is_elsewhere() {
+        let d = Path::new(r"D:\ws\repo");
+        assert!(drive_relative_elsewhere(d, "C:.bashrc"));
+        assert!(drive_relative_elsewhere(Path::new(r"\\?\D:\ws"), r"c:..\x"));
+        assert!(drive_relative_elsewhere(Path::new("/ws/repo"), "C:x"));
+        for t in ["D:x", "d:x", r"C:\x", "C:/x", "x", ".bashrc"] {
+            assert!(!drive_relative_elsewhere(d, t), "{t}");
         }
     }
 }

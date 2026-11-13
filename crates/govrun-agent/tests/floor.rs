@@ -99,13 +99,17 @@ async fn an_edit_of_the_policy_is_a_floor_block_recorded_in_the_audit() {
 
 #[tokio::test]
 async fn an_edit_outside_the_workspace_asks_and_the_no_is_recorded() {
+    // A folder of its own beside the workspace: `/tmp` holds the workspace
+    // on Linux, and a folder that holds it is never offered.
+    let away = tempfile::tempdir().unwrap();
+    let target = away.path().join("govrun-outside-test.txt");
     let rig = Rig::new(vec![
         Ok(tools(
             "",
             &[(
                 "e1",
                 "edit",
-                json!({ "path": "/tmp/govrun-outside-test.txt", "old": "a", "new": "b" }),
+                json!({ "path": target, "old": "a", "new": "b" }),
             )],
         )),
         Ok(text("stopped")),
@@ -117,12 +121,7 @@ async fn an_edit_outside_the_workspace_asks_and_the_no_is_recorded() {
         (agent, r)
     });
     // A write outside the workspace asks; the no is recorded.
-    let ask = loop {
-        if let Some(a) = rig.observer.asks().pop() {
-            break a;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    };
+    let ask = rig.next_ask("the edit outside the workspace").await;
     assert!(handle.answer(&ask.ask_id, false));
     let (_agent, r) = turn.await.unwrap();
     r.unwrap();
@@ -380,12 +379,7 @@ async fn a_nested_govrun_inherits_the_floor_env_and_is_asked_about() {
         let r = agent.run_turn("go", go()).await;
         (agent, r)
     });
-    let ask = loop {
-        if let Some(a) = rig.observer.asks().pop() {
-            break a;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    };
+    let ask = rig.next_ask("floor").await;
     assert!(handle.answer(&ask.ask_id, false));
     let (_agent, r) = turn.await.unwrap();
     r.unwrap();
@@ -480,12 +474,7 @@ async fn an_unattended_deny_tells_the_model_why_the_call_asked() {
         (agent, r)
     });
     // Nobody at the pane: the run denies the ask auto-approve left open.
-    let ask = loop {
-        if let Some(a) = rig.observer.asks().pop() {
-            break a;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    };
+    let ask = rig.next_ask("floor").await;
     assert!(handle.answer_with(&ask.ask_id, false, govrun_core::UNATTENDED_REASON));
     let (_agent, r) = turn.await.unwrap();
     r.unwrap();
@@ -508,6 +497,7 @@ async fn allowing_all(rig: &Rig, mut agent: govrun_agent::Agent) -> Vec<String> 
         (agent, r)
     });
     let mut answered = 0;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     loop {
         let asks = rig.observer.asks();
         for a in asks.iter().skip(answered) {
@@ -517,6 +507,10 @@ async fn allowing_all(rig: &Rig, mut agent: govrun_agent::Agent) -> Vec<String> 
         if turn.is_finished() {
             break;
         }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the turn did not end within 60 s"
+        );
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     }
     let (_agent, r) = turn.await.unwrap();

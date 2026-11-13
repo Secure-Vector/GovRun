@@ -1988,7 +1988,8 @@ mod tests {
         let user = dir.path().join("config.toml");
         std::fs::write(
             &user,
-            format!("[model]\nkey_env = \"MY_KEY\"\nconfirmed = [\"{live}\", \"{dead}\"]\n"),
+            // Literal strings: a Windows path's backslashes are no escapes.
+            format!("[model]\nkey_env = \"MY_KEY\"\nconfirmed = ['{live}', '{dead}']\n"),
         )
         .unwrap();
         let c = Choice::load_from(&ws.join(POLICY_FILE), Some(&user));
@@ -2544,7 +2545,7 @@ mod tests {
         let runs = held.model.as_deref().unwrap_or("claude-sonnet-5");
         assert!(!offline_profile(runs, Some(off)), "a held proposal");
         let key = repo_model_key(&ws, None, Some("qwen3:8b"));
-        std::fs::write(&user, format!("{off}\n[model]\nconfirmed = [\"{key}\"]\n")).unwrap();
+        std::fs::write(&user, format!("{off}\n[model]\nconfirmed = ['{key}']\n")).unwrap();
         let text = std::fs::read_to_string(&user).unwrap();
         let confirmed = Choice::load_from(&ws.join(POLICY_FILE), Some(&user));
         assert_eq!(confirmed.model.as_deref(), Some("qwen3:8b"));

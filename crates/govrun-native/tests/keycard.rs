@@ -325,6 +325,11 @@ fn a_key_from_key_command_is_absent_from_disk_and_bash_env() {
 #[cfg(unix)]
 #[test]
 fn tests_never_write_the_real_user_config() {
+    // A key of its own: the session store is shared by this binary's tests,
+    // and the paste test keeps a `DEEPSEEK_API_KEY`, which would leave no
+    // key to ask for when it runs first.
+    const VAR: &str = "MOONSHOT_API_KEY";
+    const MODEL: &str = "kimi-k3";
     if std::env::var(VAR).is_ok_and(|v| !v.trim().is_empty()) {
         eprintln!("{VAR} is set in this environment: no save to test");
         return;

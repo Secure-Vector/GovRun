@@ -31,6 +31,7 @@ async fn answering(mut agent: Agent, input: &str, rig: &Rig, allow: bool) -> (Ag
         (agent, r)
     });
     let mut answered = 0;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     loop {
         let asks = rig.observer.asks();
         for a in asks.iter().skip(answered) {
@@ -40,6 +41,10 @@ async fn answering(mut agent: Agent, input: &str, rig: &Rig, allow: bool) -> (Ag
         if turn.is_finished() {
             break;
         }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the turn did not end within 60 s"
+        );
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     let (agent, r) = turn.await.unwrap();

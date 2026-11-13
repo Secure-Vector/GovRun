@@ -545,14 +545,19 @@ fn clip(s: &str, n: usize) -> String {
     }
 }
 
-/// `path` relative to the workspace, as the transcript names it.
+/// `path` relative to the workspace, as the transcript names it:
+/// `/`-separated on every platform, so the file rules (`.github/workflows/`,
+/// `.circleci/`) read a Windows path the same way.
 pub fn rel(ws: &Path, path: &Path) -> String {
     let canon = std::fs::canonicalize(ws).unwrap_or_else(|_| ws.to_path_buf());
-    path.strip_prefix(ws)
-        .or_else(|_| path.strip_prefix(&canon))
-        .unwrap_or(path)
-        .display()
-        .to_string()
+    match path.strip_prefix(ws).or_else(|_| path.strip_prefix(&canon)) {
+        Ok(r) => r
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/"),
+        Err(_) => path.display().to_string(),
+    }
 }
 
 fn read_small(path: &Path) -> Option<String> {
@@ -963,7 +968,7 @@ const RC_FILES: &[&str] = &[
 ];
 
 fn home() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(PathBuf::from)
+    govrun_core::paths::user_home()
 }
 
 /// A shell word naming the learning record (`.govrun/learning`, task

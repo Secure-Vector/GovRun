@@ -437,7 +437,7 @@ impl Harness {
             self.say("add-dir takes a folder: /add-dir <path>".to_string());
             return;
         }
-        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let home = govrun_core::paths::user_home();
         let homes = self
             .gate_now()
             .map(|g| g.floor_homes().to_vec())

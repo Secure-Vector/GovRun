@@ -199,10 +199,12 @@ async fn an_ask_shows_a_redacted_subject_and_reason() {
         let r = agent.run_turn("fetch it", CancellationToken::new()).await;
         (agent, r)
     });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     let ask = loop {
         if let Some(a) = views.asks.lock().unwrap().pop() {
             break a;
         }
+        assert!(std::time::Instant::now() < deadline, "no ask within 30 s");
         tokio::time::sleep(Duration::from_millis(5)).await;
     };
     assert!(ask.subject.contains("[redacted:anthropic]"), "{ask:?}");
@@ -228,10 +230,12 @@ async fn an_ask_on_bash_carries_the_commands_subject() {
         let r = agent.run_turn("list it", CancellationToken::new()).await;
         (agent, r)
     });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     let ask = loop {
         if let Some(a) = views.asks.lock().unwrap().pop() {
             break a;
         }
+        assert!(std::time::Instant::now() < deadline, "no ask within 30 s");
         tokio::time::sleep(Duration::from_millis(5)).await;
     };
     assert_eq!(ask.subject, "bash · ls", "{ask:?}");
@@ -262,10 +266,12 @@ async fn an_ask_subject_redacts_a_command_secret() {
         let r = agent.run_turn("list it", CancellationToken::new()).await;
         (agent, r)
     });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     let ask = loop {
         if let Some(a) = views.asks.lock().unwrap().pop() {
             break a;
         }
+        assert!(std::time::Instant::now() < deadline, "no ask within 30 s");
         tokio::time::sleep(Duration::from_millis(5)).await;
     };
     assert!(ask.subject.contains("[redacted:aws]"), "{ask:?}");

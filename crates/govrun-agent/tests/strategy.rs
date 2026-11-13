@@ -563,12 +563,7 @@ async fn a_pause_shows_the_models_call_not_the_rewrite() {
         let r = agent.run_turn("explore", go()).await;
         (agent, r)
     });
-    let ask = loop {
-        if let Some(a) = rig.observer.asks().pop() {
-            break a;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    };
+    let ask = rig.next_ask("strategy").await;
     assert_eq!(ask.tool, "read");
     handle.answer(&ask.ask_id, true);
     let (agent, r) = turn.await.unwrap();

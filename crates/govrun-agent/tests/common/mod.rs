@@ -336,7 +336,45 @@ pub fn workspace() -> (tempfile::TempDir, PathBuf) {
     (dir, ws)
 }
 
+/// How long a test waits for an ask before it fails.
+pub const ASK_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
 impl Rig {
+    /// The newest ask, waiting up to [`ASK_WAIT`] for one: a test that
+    /// expects an ask fails with `what` instead of waiting forever.
+    pub async fn next_ask(&self, what: &str) -> AskView {
+        let deadline = std::time::Instant::now() + ASK_WAIT;
+        loop {
+            if let Some(a) = self.observer.asks().pop() {
+                return a;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "no ask within {} s: {what}",
+                ASK_WAIT.as_secs()
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    }
+
+    /// The `n`th ask of the run (from 1), waiting up to [`ASK_WAIT`] for
+    /// it; fails the test with `what` when it never comes.
+    pub async fn nth_ask(&self, n: usize, what: &str) -> AskView {
+        let deadline = std::time::Instant::now() + ASK_WAIT;
+        loop {
+            let asks = self.observer.asks();
+            if asks.len() >= n {
+                return asks[n - 1].clone();
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "no ask {n} within {} s: {what}",
+                ASK_WAIT.as_secs()
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    }
+
     pub fn new(script: Vec<Result<Response, ProviderError>>) -> Rig {
         let (dir, ws) = workspace();
         Rig {
