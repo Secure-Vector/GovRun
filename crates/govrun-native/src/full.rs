@@ -4523,7 +4523,11 @@ mod tests {
         let (by, blocked) = row_with(&r, "✕ edit  src/x.rs");
         assert!(blocked.contains("blocked · policy"), "{blocked:?}");
         let (dy, done) = row_with(&r, "Done: three files.");
-        assert_eq!(col_of(done, "Done"), 2);
+        assert_eq!(
+            col_of(done, "Done"),
+            4,
+            "the reply in the question's text column"
+        );
         assert!(
             uy < ty && ty < by && by + 1 == dy,
             "no blank row between the tool rows and the text: {r:#?}"
@@ -10118,19 +10122,19 @@ mod tests {
         // The second turn opens after exactly one blank line.
         assert!(lines[users[1] - 1].is_empty(), "{lines:#?}");
         assert!(!lines[users[1] - 2].is_empty(), "{lines:#?}");
-        // Inside a turn, no blank line at all.
+        // Inside a turn, one blank line under the question and no other.
         for (i, l) in lines.iter().enumerate() {
             if l.is_empty() {
                 assert!(
-                    users.contains(&(i + 1)),
+                    users.contains(&(i + 1)) || users.contains(&(i - 1)),
                     "a blank inside a turn at {i}: {lines:#?}"
                 );
             }
         }
-        // Indents: the user line and prose at the transcript's edge
-        // (column 2 on screen), tool rows two in (column 4).
+        // Indents: the user line at the transcript's edge (column 2 on
+        // screen), prose and tool rows two in (column 4).
         assert!(
-            lines.iter().any(|l| l == "Listing the files now."),
+            lines.iter().any(|l| l == "  Listing the files now."),
             "{lines:#?}"
         );
         assert!(

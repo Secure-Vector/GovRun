@@ -7,15 +7,15 @@
     and force push still ask · /manual answers every ask yourself               Governance              auto-approve
                                                                                 3 recorded · 0 waiting
   › read the files
-  Reading the files.                                                            ▸ Tool Calls (3)
-    ● read  README.md                                               recorded    ▸ Timeline (5 steps · <elapsed>)
-    │ 4 lines                                                                   ▸ Context & Cost (claude-sonnet-5)
-    ● read  main.py                                                 recorded    ▸ Egress (in the audit)
-    │ 7 lines                                                                   ▸ Approval Inbox (0)
+                                                                                ▸ Tool Calls (3)
+    Reading the files.                                                          ▸ Timeline (5 steps · <elapsed>)
+    ● read  README.md                                               recorded    ▸ Context & Cost (claude-sonnet-5)
+    │ 4 lines                                                                   ▸ Egress (in the audit)
+    ● read  main.py                                                 recorded    ▸ Approval Inbox (0)
+    │ 7 lines
     ● read  missing.txt                                               failed
     │ NotFound: not found:…
-  Both files are short.
-
+    Both files are short.
 
 
 

@@ -7,24 +7,24 @@
     and force push still ask · /manual answers every ask yourself               Governance              auto-approve
                                                                                 0 recorded · 0 waiting
   › summarise
-  Summary                                                                       ▾ Tool Calls (0)
-                                                                                  none yet
-  The build is green and the tests pass.                                        ▸ Timeline (3 steps · <elapsed>)
-                                                                                ▸ Context & Cost (claude-sonnet-5)
-  • one fix in main.py                                                          ▸ Egress (in the audit)
-  • two notes for the next run                                                  ▸ Approval Inbox (0)
-    ◦ the cache is cold
-      ▪ rerun once
+                                                                                ▾ Tool Calls (0)
+    Summary                                                                       none yet
+                                                                                ▸ Timeline (3 steps · <elapsed>)
+    The build is green and the tests pass.                                      ▸ Context & Cost (claude-sonnet-5)
+                                                                                ▸ Egress (in the audit)
+    • one fix in main.py                                                        ▸ Approval Inbox (0)
+    • two notes for the next run
+      ◦ the cache is cold
+        ▪ rerun once
 
-  Next
-  1. Merge the branch.
-  2. Tag the release once the checks on the merged branch are green again.
+    Next
+    1. Merge the branch.
+    2. Tag the release once the checks on the merged branch are green again.
 
-    cargo test --workspace
+      cargo test --workspace
 
-  │ Run it twice before you merge.
+    │ Run it twice before you merge.
     no-evidence · no test or build ran this turn
-
 
 
 

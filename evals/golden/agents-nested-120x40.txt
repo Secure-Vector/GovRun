@@ -7,7 +7,8 @@
     every ask yourself
 
   › hand the work down
-  Handing it down.
+
+    Handing it down.
     ● agent  agent: lvl-one: hand the work down twice                                                recorded · 1 call
       126 bytes
       agent one-1 · done · 3 steps · 0k in · 0k out · $0.00
@@ -19,8 +20,7 @@
           agent three-1 · done · 1 step · 0k in · 0k out · $0.00
           ● read  README.md                                                                                   recorded
           │ 4 lines
-  Three levels finished.
-
+    Three levels finished.
 
 
 

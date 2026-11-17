@@ -8,10 +8,10 @@
     decided: which module owns this → api (0.90) · jev · <ms> · $0.0000         0 recorded · 0 waiting
 
   › build it                                                                    ▾ Tool Calls (0)
-  Done.                                                                           none yet
-    no-evidence · no test or build ran this turn                                ▸ Timeline (3 steps · <elapsed>)
-    checkpoint: done against the task → not started (0.90) · jev                ▸ Context & Cost (claude-sonnet-5)
-                                                                                ▸ Decisions (jev-latest · 2 calls)
+                                                                                  none yet
+    Done.                                                                       ▸ Timeline (3 steps · <elapsed>)
+    no-evidence · no test or build ran this turn                                ▸ Context & Cost (claude-sonnet-5)
+    checkpoint: done against the task → not started (0.90) · jev                ▸ Decisions (jev-latest · 2 calls)
                                                                                 ▸ Egress (in the audit)
                                                                                 ▸ Approval Inbox (0)
 

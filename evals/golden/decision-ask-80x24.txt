@@ -3,10 +3,10 @@
     auto-approve off · asks wait for your answer · /auto on
 
   › build it
-  Building.
+
+    Building.
     ● bash  echo built                                         waiting · y/n d
   ●◦·  ask · bash · echo built
-
 
 
 

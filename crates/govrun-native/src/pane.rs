@@ -1324,6 +1324,16 @@ impl PaneState {
         lines
     }
 
+    /// A blank line after `lines` when they end with a question, so the
+    /// live row under it keeps the turn's one blank line.
+    fn gap_under_question(&self, lines: &mut Wrapped) {
+        let last = lines.1.last().copied().flatten();
+        if matches!(last.and_then(|n| self.items.get(n)), Some(Item::User(_))) {
+            lines.0.push(Line::raw(""));
+            lines.1.push(None);
+        }
+    }
+
     /// `lines` with the in-flight parts drawn at this tick: each running
     /// tool row takes the dots (the rest of the body is the cached one),
     /// and a model call before its first token adds the `thinking` line.
@@ -1396,6 +1406,7 @@ impl PaneState {
         {
             let mut live = live;
             live.detail = fit(&live.detail, w.saturating_sub(5 + 26 + TIME_COLS));
+            self.gap_under_question(&mut lines);
             lines.0.push(step_line(self, &live, Some(w), p));
             lines.1.push(None);
         } else if !self.transcript_rows
@@ -1413,6 +1424,7 @@ impl PaneState {
                 elapsed: r.started.map(|t| self.now().saturating_duration_since(t)),
                 ask: false,
             };
+            self.gap_under_question(&mut lines);
             lines.0.push(step_line(self, &live, Some(w), p));
             lines.1.push(None);
         }
@@ -6711,7 +6723,24 @@ fn transcript_lines(s: &PaneState, width: usize, p: Pal) -> Wrapped {
     let full = s.info.standalone;
     let w = width.max(10);
     let indent = if full { "  " } else { "" };
+    // Set before a question and after one: the next row that is not blank
+    // comes after exactly one blank line (blank rows before it are dropped).
+    let gap = std::cell::Cell::new(false);
     let mut push = |out: &mut Vec<Line<'static>>, l: Line<'static>, o: Option<usize>| {
+        if gap.get() {
+            if is_blank(&l) {
+                return;
+            }
+            gap.set(false);
+            while out.last().is_some_and(is_blank) {
+                out.pop();
+                owner.pop();
+            }
+            if !out.is_empty() {
+                out.push(Line::raw(""));
+                owner.push(None);
+            }
+        }
         out.push(l);
         owner.push(o);
     };
@@ -6746,9 +6775,7 @@ fn transcript_lines(s: &PaneState, width: usize, p: Pal) -> Wrapped {
         let item = &s.items[n];
         match item {
             Item::User(t) => {
-                if !out.is_empty() {
-                    push(&mut out, Line::raw(""), None);
-                }
+                gap.set(!out.is_empty());
                 let tag = if s.dropped_rows.contains(&n) {
                     UserTag::Dropped
                 } else {
@@ -6757,10 +6784,15 @@ fn transcript_lines(s: &PaneState, width: usize, p: Pal) -> Wrapped {
                 for l in user_lines(t, w, tag, p) {
                     push(&mut out, l, Some(n));
                 }
+                gap.set(true);
             }
             // Straight after a fold or a tool row: no blank line between.
+            // The words sit in the question's text column, two in.
             Item::Assistant(t) => {
-                for l in crate::markdown::lines(t, w, p) {
+                for mut l in crate::markdown::lines(t, w - 2, p) {
+                    if !is_blank(&l) {
+                        l.spans.insert(0, Span::raw("  "));
+                    }
                     push(&mut out, l, Some(n));
                 }
             }
@@ -6768,6 +6800,8 @@ fn transcript_lines(s: &PaneState, width: usize, p: Pal) -> Wrapped {
                 // The answer the model wrote through a shell command: a
                 // muted note, then the text as markdown.
                 let text = shown_in_quiet(s, r).unwrap_or_default();
+                // The model's words: never left of its text column.
+                let indent = if indent.is_empty() { "  " } else { indent };
                 push(
                     &mut out,
                     Line::styled(
@@ -6991,14 +7025,17 @@ fn transcript_lines(s: &PaneState, width: usize, p: Pal) -> Wrapped {
     // Lines queued for the running turn sit under it, tagged, until the
     // loop takes them.
     for q in &s.queued {
-        if !out.is_empty() {
-            push(&mut out, Line::raw(""), None);
-        }
+        gap.set(!out.is_empty());
         for l in user_lines(q, w, UserTag::Queued, p) {
             push(&mut out, l, None);
         }
     }
     (out, owner)
+}
+
+/// Nothing but spaces on the row.
+fn is_blank(l: &Line) -> bool {
+    l.spans.iter().all(|s| s.content.trim().is_empty())
 }
 
 /// How a user row is marked.
@@ -12712,5 +12749,148 @@ mod tests {
         s.voice_insert("fix the test");
         assert_eq!(s.input, "fix the test");
         assert!(s.voice.partial.is_none());
+    }
+
+    /// A settled full-screen pane holding `items`, as plain rows at `w`.
+    fn settled_rows(items: Vec<Item>, w: usize) -> Vec<String> {
+        let mut s = PaneState::new(info(false, true));
+        s.transcript_rows = true;
+        s.items = items;
+        s.running = false;
+        s.call_started = None;
+        s.transcript(w).iter().map(line_text).collect()
+    }
+
+    fn done_tool(id: &str) -> Item {
+        let mut s = PaneState::new(info(false, true));
+        s.apply(PaneEvent::ToolStarted(view(id, "read", "a.rs")));
+        s.apply(PaneEvent::ToolFinished {
+            call: view(id, "read", "a.rs"),
+            summary: "ok".into(),
+            verdict: "allow".into(),
+        });
+        s.items.pop().expect("the tool row")
+    }
+
+    #[test]
+    fn one_blank_line_after_a_question_and_before_the_next() {
+        let rows = settled_rows(
+            vec![
+                Item::User("summarise".into()),
+                Item::Assistant("The build is green.".into()),
+                Item::User("what about windows?".into()),
+                Item::Assistant("Windows still needs a run.".into()),
+            ],
+            80,
+        );
+        assert_eq!(
+            rows,
+            vec![
+                "› summarise",
+                "",
+                "  The build is green.",
+                "",
+                "› what about windows?",
+                "",
+                "  Windows still needs a run.",
+            ],
+            "{rows:#?}"
+        );
+    }
+
+    #[test]
+    fn a_reply_ending_blank_or_starting_blank_still_leaves_one_blank_line() {
+        let rows = settled_rows(
+            vec![
+                Item::User("one".into()),
+                Item::Assistant("\n\nFirst.\n\n\n".into()),
+                Item::User("two".into()),
+                Item::Assistant("Second.".into()),
+            ],
+            80,
+        );
+        let at = |t: &str| rows.iter().position(|l| l == t).expect(t);
+        assert_eq!(at("  First.") - at("› one"), 2, "{rows:#?}");
+        assert_eq!(at("› two") - 2, at("› one") + 2, "{rows:#?}");
+        assert_eq!(rows[at("› two") - 1], "", "{rows:#?}");
+        assert!(
+            rows.windows(2)
+                .all(|p| !(p[0].is_empty() && p[1].is_empty())),
+            "{rows:#?}"
+        );
+    }
+
+    #[test]
+    fn a_turn_that_starts_with_a_tool_row_has_one_blank_line_and_no_top_gap() {
+        let rows = settled_rows(vec![Item::User("go".into()), done_tool("t1")], 80);
+        assert_eq!(rows[0], "› go", "nothing above the first question");
+        assert_eq!(rows[1], "", "{rows:#?}");
+        assert!(
+            rows[2].starts_with("  ") && rows[2].contains("read"),
+            "{rows:#?}"
+        );
+        // Nothing but a tool row: no reply text, no extra blank.
+        assert!(!rows[2..].iter().any(|l| l.is_empty()), "{rows:#?}");
+    }
+
+    #[test]
+    fn a_streaming_turn_keeps_one_blank_line_under_its_question() {
+        let mut s = PaneState::new(info(false, true));
+        s.items.push(Item::Assistant("Earlier.".into()));
+        s.begin_turn("next");
+        let rows: Vec<String> = s.transcript(80).iter().map(line_text).collect();
+        let q = rows.iter().position(|l| l == "› next").expect("question");
+        assert_eq!(rows[q - 1], "", "{rows:#?}");
+        assert_ne!(rows[q - 2], "", "{rows:#?}");
+        // The live row before the first token.
+        assert_eq!(rows[q + 1], "", "{rows:#?}");
+        assert!(!rows[q + 2].is_empty(), "{rows:#?}");
+        // Text streaming in: still one blank line.
+        s.apply(PaneEvent::Text("Stream".into()));
+        let rows: Vec<String> = s.transcript(80).iter().map(line_text).collect();
+        let q = rows.iter().position(|l| l == "› next").expect("question");
+        assert_eq!(rows[q + 1], "", "{rows:#?}");
+        assert_eq!(rows[q + 2], "  Stream", "{rows:#?}");
+    }
+
+    #[test]
+    fn the_reply_sits_in_the_question_text_column_and_wraps_two_narrower() {
+        let long = "word ".repeat(40);
+        let md =
+            format!("## Head\n\n{long}\n\n- item {long}\n  - nested\n\n1. first\n\n```\ncode\n```");
+        for w in [80, 40] {
+            let rows = settled_rows(vec![Item::User("q".into()), Item::Assistant(md.clone())], w);
+            let reply: Vec<&String> = rows[2..].iter().filter(|l| !l.is_empty()).collect();
+            for l in &reply {
+                assert!(l.starts_with("  "), "{w}: {l:?}");
+                assert!(l.chars().count() <= w, "{w}: {l:?}");
+            }
+            assert_eq!(reply[0], "  Head");
+            // A long line wraps at w - 2 inside the two columns.
+            let body = govrun_tui::markdown::render(
+                &long,
+                w - 2,
+                &govrun_tui::markdown::Styles {
+                    text: Style::default(),
+                    secondary: Style::default(),
+                    muted: Style::default(),
+                },
+            );
+            assert!(body.len() > 1);
+            for b in &body {
+                let b = format!("  {}", line_text(b));
+                assert!(rows.contains(&b), "{w}: {b:?} in {rows:#?}");
+            }
+            // Lists keep their own indent inside the column.
+            assert!(rows.iter().any(|l| l.starts_with("  • item")), "{rows:#?}");
+            assert!(
+                rows.iter().any(|l| l.starts_with("    ◦ nested")),
+                "{rows:#?}"
+            );
+            assert!(
+                rows.iter().any(|l| l.starts_with("  1. first")),
+                "{rows:#?}"
+            );
+        }
     }
 }

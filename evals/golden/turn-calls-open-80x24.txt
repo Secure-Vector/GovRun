@@ -4,7 +4,8 @@
     force push still ask · /manual answers every ask yourself
 
   › read the files
-  Reading the files.
+
+    Reading the files.
     ● read  README.md                                                 recorded
     │ 4 lines
     ● read  main.py                                                   recorded
@@ -12,8 +13,7 @@
     ▸ read  missing.txt                                                 failed
     │ NotFound: not found:…
       error: NotFound: not found:…
-  Both files are short.
-
+    Both files are short.
 
 
   ╭──────────────────────────────────────────────────────────────────────────╮

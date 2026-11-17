@@ -7,15 +7,15 @@
     every ask yourself
 
   › read the files
-  Reading the files.
+
+    Reading the files.
     ● read  README.md                                                                                         recorded
     │ 4 lines
     ● read  main.py                                                                                           recorded
     │ 7 lines
     ● read  missing.txt                                                                                         failed
     │ NotFound: not found:…
-  Both files are short.
-
+    Both files are short.
 
 
 

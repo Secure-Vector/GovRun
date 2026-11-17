@@ -6,10 +6,10 @@
     auto-approve off · asks wait for your answer · /auto on
                                                                                 Governance              approvals on
   › build it                                                                    0 checked · 0 blocked · 1 waiting
-  Building.
-    ● bash  echo built                                       waiting · y/n d    ▾ Tool Calls (0 · 1 running)
-  ●◦·  ask · bash · echo built                                                    ◦ bash · …o built · wait… d  <timer>
-                                                                                ▸ Timeline (3 steps · <elapsed> so far)
+
+    Building.                                                                   ▾ Tool Calls (0 · 1 running)
+    ● bash  echo built                                       waiting · y/n d      ◦ bash · …o built · wait… d  <timer>
+  ●◦·  ask · bash · echo built                                                  ▸ Timeline (3 steps · <elapsed> so far)
                                                                                 ▸ Context & Cost (claude-sonnet-5)
                                                                                 ▸ Decisions (jev-latest · 1 call)
                                                                                 ▸ Egress (in the audit)

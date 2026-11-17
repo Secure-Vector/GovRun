@@ -4,11 +4,11 @@
     force push still ask · /manual answers every ask yourself
 
   › split the work
-  Splitting the work.
+
+    Splitting the work.
     ● agent  agent: child-one: run the first check           recorded · 1 call
     ● agent  agent: child-two: run the second check          recorded · 1 call
-  Both children finished.
-
+    Both children finished.
 
 
 

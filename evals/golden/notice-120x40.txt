@@ -7,15 +7,15 @@
     and force push still ask · /manual answers every ask yourself               Governance              auto-approve
                                                                                 3 recorded · 0 waiting
   › read the files
-  Reading the files.                                                            ▾ Tool Calls (3)
-    ● read  README.md                                               recorded      ● read · …ADME.md · record…  <timer>
-    │ 4 lines                                                                     ● read · main.py · recorded  <timer>
-    ● read  main.py                                                 recorded      ✗ read · …ssing.txt · error  <timer>
-    │ 7 lines                                                                   ▸ Timeline (5 steps · <elapsed>)
-    ● read  missing.txt                                               failed    ▸ Context & Cost (claude-sonnet-5)
-    │ NotFound: not found: <tmp>…    ▸ Egress (in the audit)
-  Both files are short.                                                         ▸ Approval Inbox (0)
-                                                                                ▸ Notices (1)
+                                                                                ▾ Tool Calls (3)
+    Reading the files.                                                            ● read · …ADME.md · record…  <timer>
+    ● read  README.md                                               recorded      ● read · main.py · recorded  <timer>
+    │ 4 lines                                                                     ✗ read · …ssing.txt · error  <timer>
+    ● read  main.py                                                 recorded    ▸ Timeline (5 steps · <elapsed>)
+    │ 7 lines                                                                   ▸ Context & Cost (claude-sonnet-5)
+    ● read  missing.txt                                               failed    ▸ Egress (in the audit)
+    │ NotFound: not found: <tmp>…    ▸ Approval Inbox (0)
+    Both files are short.                                                       ▸ Notices (1)
 
 
 
