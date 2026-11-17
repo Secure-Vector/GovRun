@@ -2030,7 +2030,11 @@ fn the_temp_folder_is_the_one_exemption() {
         "echo x | tee /tmp/a/b.txt",
     ];
     for cmd in unix_temp {
-        if cfg!(windows) {
+        // `/private/tmp` is no folder of the shell's own: a plain write
+        // outside on Windows.
+        if cfg!(windows) && cmd.contains("/private/") {
+            want_outside(&env, cmd);
+        } else if cfg!(windows) {
             want_shell_folder_write(&env, cmd);
         } else {
             assert_eq!(run_line(&env, cmd), None, "{cmd}");
@@ -3294,6 +3298,30 @@ fn windows_shell_spellings_reach_the_protected_places() {
         assert_eq!(hit.category(), Category::OpaqueCommand, "{cmd}: {hit:?}");
         assert!(!hit.auto_allowed(), "{cmd}");
     }
+    // Any write into the shell's own folders, by any program, is never
+    // auto-approved (`ln -s` into `/etc/profile.d` runs at every start).
+    for cmd in [
+        "ln -sf /c/ws/x.sh /etc/profile.d/zz.sh",
+        "chmod +x /usr/local/bin/x",
+        "rm /tmp/x",
+        "some-tool /home/u/x",
+    ] {
+        let hit = run(cmd).unwrap_or_else(|| panic!("{cmd}: passed"));
+        assert!(!hit.auto_allowed(), "{cmd}: {hit:?}");
+    }
+    // A share or device spelling with a variable or pattern: cannot be
+    // placed, never auto-approved.
+    for cmd in [
+        r"echo x > '\\localhost\C$\Users\$USERNAME\AppData\Roaming\govrun\x'",
+        r"echo k >> '\\.\C:\Users\*\.ssh\authorized_keys'",
+    ] {
+        let hit = run(cmd).unwrap_or_else(|| panic!("{cmd}: passed"));
+        assert_eq!(hit.category(), Category::OpaqueCommand, "{cmd}: {hit:?}");
+        assert!(!hit.auto_allowed(), "{cmd}");
+    }
+    // Reading from the shell's own folders writes nothing there.
+    assert_eq!(run("dd if=/dev/zero of=blank.img bs=1k count=1"), None);
+    assert_eq!(run("cat /etc/hosts"), None);
     // A pattern through a mount still names the start file.
     let hit = run("echo x >> /c/Users/*/.bashrc").expect("refused");
     assert_eq!(hit.category(), Category::ProtectedWrite, "{hit:?}");
@@ -3302,4 +3330,112 @@ fn windows_shell_spellings_reach_the_protected_places() {
     // A drive-relative path on the workspace's own drive joins as before.
     assert_eq!(run("echo x > D:notes.txt"), None);
     assert_eq!(run("echo x > /dev/null"), None);
+}
+
+/// The short socket folder `/tmp/govrun-<uid>` is the harness's own; a file
+/// of another name beside it in `/tmp` is not.
+#[test]
+fn only_the_socket_folder_in_tmp_is_self_control() {
+    for cmd in [
+        "ls /tmp/govrun-501",
+        "cat /tmp/govrun-1000/x.sock",
+        "ls /tmp/govrun-*",
+        "ls /tmp/govrun-$UID",
+        "nc -U /tmp/govrun-{501,x}/id.sock",
+        "nc -U /tmp/govrun-{500..502}/id.sock",
+        "ls /tmp/govrun-@(501)",
+        "ls /tmp/govrun-!(x)",
+    ] {
+        assert_cat(cmd, Category::SelfControl);
+    }
+    for cmd in [
+        "echo hi > /tmp/govrun-task123.txt",
+        "cat /tmp/govrun-notes.md",
+    ] {
+        assert_ne!(cat(bash(cmd)), Some(Category::SelfControl), "{cmd}");
+    }
+}
+
+/// The folders the harness keeps in the temp folder (its sensor and
+/// language-server caches, the sockets' short folder) are its own: a
+/// write there is refused, and the sockets' folder is self-control, by
+/// its real path on every platform.
+#[test]
+fn the_harness_temp_folders_are_its_own() {
+    let homes = vec![
+        PathBuf::from("/gh/data"),
+        PathBuf::from("/var/tmpx/T/govrun-sensor-cache-501"),
+        PathBuf::from("/var/tmpx/T/govrun-lsp"),
+        PathBuf::from("/var/tmpx/T/govrun-501"),
+    ];
+    let ctx = Context {
+        workspace: Path::new("/ws/repo"),
+        govrun_home: &homes,
+        home: Some(Path::new("/home/u")),
+        egress_allow: &[],
+        acknowledged: &[],
+        path_vars: &[],
+        write_roots: &[],
+        read_roots: &[],
+        secret_grants: &[],
+    };
+    let run = |c: &str| check("bash", &json!({ "command": c }), &ctx);
+    for c in [
+        "echo x > /var/tmpx/T/govrun-sensor-cache-501/pycache/m.pyc",
+        "mkdir -p /var/tmpx/T/govrun-lsp/GOCACHE/zz",
+    ] {
+        let hit = run(c).unwrap_or_else(|| panic!("{c}: passed"));
+        assert_eq!(hit.tier(), Tier::Block, "{c}: {hit:?}");
+    }
+    let hit = run("nc -U /var/tmpx/T/govrun-501/a.sock").expect("blocked");
+    assert_eq!(hit.tier(), Tier::Block, "{hit:?}");
+    // Only reached, not written: still the harness's own controls.
+    let hit = run("cat /var/tmpx/T/govrun-501/a.sock").expect("blocked");
+    assert_eq!(hit.category(), Category::SelfControl, "{hit:?}");
+}
+
+/// A pattern or variable that may name the sockets' short folder is the
+/// harness's own controls however the temp folder is spelled: through
+/// `$TMPDIR`, or as a bare name from inside the temp folder.
+#[test]
+fn a_socket_pattern_in_any_temp_folder_is_self_control() {
+    let homes = vec![PathBuf::from("/gh/data")];
+    let vars = vec![("TMPDIR".to_string(), PathBuf::from("/var/tmpx/T"))];
+    let ctx = Context {
+        workspace: Path::new("/ws/repo"),
+        govrun_home: &homes,
+        home: Some(Path::new("/home/u")),
+        egress_allow: &[],
+        acknowledged: &[],
+        path_vars: &vars,
+        write_roots: &[],
+        read_roots: &[],
+        secret_grants: &[],
+    };
+    let run = |c: &str| check("bash", &json!({ "command": c }), &ctx);
+    let mut blocked = vec![
+        "nc -U $TMPDIR/govrun-*/a.sock",
+        "nc -U ${TMPDIR}/govrun-$UID/a.sock",
+    ];
+    // A temp folder the shell is in is a Unix path.
+    if cfg!(unix) {
+        blocked.extend([
+            "cd /tmp && nc -U govrun-*/x.sock",
+            "cd /tmp && nc -U ./govrun-{501,0}/x.sock",
+        ]);
+    }
+    for c in blocked {
+        let hit = run(c).unwrap_or_else(|| panic!("{c}: passed"));
+        assert_eq!(hit.category(), Category::SelfControl, "{c}: {hit:?}");
+    }
+    // An ordinary file of another name in a temp folder is not it.
+    for c in [
+        "cat $TMPDIR/govrun-notes.txt",
+        "cd /tmp && cat govrun-notes.txt",
+    ] {
+        assert!(
+            run(c).is_none_or(|h| h.category() != Category::SelfControl),
+            "{c}"
+        );
+    }
 }

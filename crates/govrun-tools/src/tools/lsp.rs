@@ -226,7 +226,7 @@ impl LspTool {
             self.search_path().to_string_lossy().into_owned(),
         ));
         // Server caches go to the system temp folder, not the workspace.
-        let cache = std::env::temp_dir().join("govrun-lsp");
+        let cache = govrun_core::paths::lsp_cache_dir();
         for k in ["XDG_CACHE_HOME", "GOCACHE"] {
             if !env.iter().any(|(n, _)| n == k) {
                 env.push((k.into(), cache.join(k).to_string_lossy().into_owned()));

@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use govrun_tools::{Shape, ShapeClass::*};
 
@@ -339,16 +339,39 @@ fn delete_targets_are_workspace_relative_and_unresolved_when_dynamic() {
         vec!["src/gen/x/"]
     );
     assert_eq!(targets(&of("rm a -- -b"), Delete), vec!["a", "-b"]);
-    // Quoted: a Windows path keeps its backslashes.
-    let inner = format!("rm '{}'", ws.join("src/gen/a.rs").display());
-    assert_eq!(targets(&of(&inner), Delete), vec!["src/gen/a.rs"]);
+    // On Windows a path as the shell takes it: the long form with `/` (a
+    // short name's `~` or a `\\` reads as shell syntax and leaves the
+    // target unsettled). Elsewhere quoted.
+    let (long, inner) = if cfg!(windows) {
+        let t = ws.canonicalize().unwrap().to_string_lossy().into_owned();
+        let t = t.trim_start_matches(r"\\?\").replace('\\', "/");
+        (PathBuf::from(&t), format!("rm {t}/src/gen/a.rs"))
+    } else {
+        let inner = format!("rm '{}'", ws.join("src/gen/a.rs").display());
+        (ws.to_path_buf(), inner)
+    };
+    assert_eq!(
+        targets(&Shape::of_in(&inner, &long, &long), Delete),
+        vec!["src/gen/a.rs"]
+    );
     // Resolved against cwd.
     let s = Shape::of_in("rm a.rs", ws, &ws.join("src/gen"));
     assert_eq!(targets(&s, Delete), vec!["src/gen/a.rs"]);
     // An absolute path outside stays absolute, `..` is unsettled, the
     // workspace itself `./`.
-    let out = std::env::temp_dir().join("govrun-shape-outside");
-    let t = targets(&of(&format!("rm -rf '{}'", out.display())), Delete);
+    let tmp = std::env::temp_dir();
+    let out = tmp
+        .canonicalize()
+        .unwrap_or(tmp)
+        .join("govrun-shape-outside");
+    let out = if cfg!(windows) {
+        out.to_string_lossy()
+            .trim_start_matches(r"\\?\")
+            .replace('\\', "/")
+    } else {
+        format!("'{}'", out.display())
+    };
+    let t = targets(&of(&format!("rm -rf {out}")), Delete);
     assert!(
         Path::new(&t[0]).is_absolute() && !t[0].starts_with(&ws.display().to_string()),
         "{t:?}"

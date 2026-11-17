@@ -286,32 +286,9 @@ fn shown(argv: &[String]) -> String {
     brief::display(&out)
 }
 
-/// A per-user folder under the temp dir for the caches sensor tools
-/// write: `govrun-sensor-cache-<uid>` (Unix: the home folder's owner).
+/// The per-user folder for the caches sensor tools write.
 fn cache_dir() -> PathBuf {
-    #[cfg(unix)]
-    let who = {
-        use std::os::unix::fs::MetadataExt;
-        std::env::var_os("HOME")
-            .and_then(|h| std::fs::metadata(h).ok())
-            .map(|m| m.uid().to_string())
-    };
-    #[cfg(not(unix))]
-    let who: Option<String> = None;
-    let who = who
-        .or_else(|| {
-            std::env::var("USERNAME")
-                .or_else(|_| std::env::var("USER"))
-                .ok()
-        })
-        .map(|w| {
-            w.chars()
-                .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
-                .collect::<String>()
-        })
-        .filter(|w| !w.is_empty())
-        .unwrap_or_else(|| "user".to_string());
-    std::env::temp_dir().join(format!("govrun-sensor-cache-{who}"))
+    govrun_core::paths::sensor_cache_dir()
 }
 
 /// The environment Python sensors run with: byte code, mypy, ruff and

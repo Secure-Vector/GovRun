@@ -1786,8 +1786,8 @@ fn a_write_or_cd_outside_asks_and_s_is_offered() {
         ))
     );
     assert_eq!(
-        g.take_floor_target("w2"),
-        Some((Category::CdOutside, PathBuf::from("/home/tester/proj")))
+        unix_target(g.take_floor_target("w2")),
+        Some((Category::CdOutside, "/home/tester/proj".to_string()))
     );
     assert_eq!(g.take_floor_target("w1"), None, "taken once");
     assert_eq!(asks(&sink), 2);
@@ -2225,4 +2225,32 @@ fn secret_read_is_never_auto_and_a_workspace_env_is_kept_one_file_at_a_time() {
     let g = g.with_session_permissions(Default::default());
     let r = run(&g, "c1", ws.path(), "cat .env");
     assert!(matches!(r.effect, Effect::Pause { .. }), "{r:?}");
+}
+
+/// By default the floor also guards the folders the harness keeps in the
+/// temp folder (sensor and language-server caches, the sockets' short
+/// folder): a write into one is refused, a plain temp file is not.
+#[test]
+fn the_harness_temp_folders_are_guarded_by_default() {
+    let ws = tempfile::tempdir().unwrap();
+    let g = Gate::new(
+        Policy::default(),
+        Mode::Enforce,
+        ws.path(),
+        uuid::Uuid::new_v4(),
+        Box::new(Arc::new(VecSink::default())),
+    );
+    for d in govrun_core::paths::harness_temp_dirs() {
+        assert!(
+            g.floor_homes().iter().any(|h| h == &d),
+            "{d:?} in {:?}",
+            g.floor_homes()
+        );
+    }
+    let cache = govrun_core::paths::lsp_cache_dir()
+        .join("GOCACHE")
+        .join("x");
+    let c = format!("echo x > '{}'", cache.display());
+    let r = call(&g, ws.path(), "t1", &c);
+    assert_eq!(r.verdict, VerdictKind::Deny, "{c}: {r:?}");
 }

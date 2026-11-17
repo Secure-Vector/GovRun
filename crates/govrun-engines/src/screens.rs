@@ -87,15 +87,12 @@ pub fn short_enough(dir: PathBuf, tmp: PathBuf) -> PathBuf {
     if socket_path(&dir, Uuid::nil()).as_os_str().len() <= PATH_MAX {
         return dir;
     }
-    #[cfg(unix)]
-    let who = current_uid().to_string();
-    #[cfg(not(unix))]
-    let who = "user".to_string();
-    let fallback = tmp.join(format!("govrun-{who}"));
+    let name = govrun_core::paths::socket_fallback_name();
+    let fallback = tmp.join(&name);
     // A long TMPDIR too: `/tmp` is short everywhere it exists.
     #[cfg(unix)]
     if socket_path(&fallback, Uuid::nil()).as_os_str().len() > PATH_MAX {
-        return PathBuf::from("/tmp").join(format!("govrun-{who}"));
+        return PathBuf::from("/tmp").join(name);
     }
     fallback
 }

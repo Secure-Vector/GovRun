@@ -14,10 +14,11 @@ use crate::words::{
     shell_words_keeping_backslashes, shell_words_without_ansi_c,
 };
 use crate::{
-    Category, Context, bare_host, contains_secret, device_prefix, drive_relative_elsewhere,
-    has_component, host_allowed, is_loopback, is_under, is_under_protected, join_relative,
-    loopback_host, normalize, rest_under, same_protected_path, shell_mount_unplaceable, spellings,
-    this_machine, under_govrun_home, unplaceable, windows_spelling,
+    Category, Context, bare_host, contains_secret, device_or_share_dynamic, device_or_share_text,
+    device_prefix, drive_relative_elsewhere, has_component, host_allowed, is_loopback, is_under,
+    is_under_protected, join_relative, loopback_host, normalize, rest_under, same_protected_path,
+    shell_mount_unplaceable, spellings, this_machine, under_govrun_home, unplaceable,
+    windows_spelling,
 };
 
 type Found = Vec<(Category, String)>;
@@ -1766,14 +1767,28 @@ fn place_once(t: &str, ctx: &Context, cwd: Option<&Path>, follow_last: bool) -> 
         let w = mounted.as_ref().unwrap_or(w);
         // A device or share spelling of a local drive is also judged as
         // the drive path it names.
+        // A share or device spelling with a variable or pattern in it
+        // names no one path the floor can check.
+        if cfg!(windows) && mounted.is_none() && device_or_share_dynamic(w) {
+            return Placed::Undecidable(format!(
+                "{bare} is a share or device path with a variable or pattern, which the floor cannot place"
+            ));
+        }
+        let mut spelled = false;
         if cfg!(windows)
             && mounted.is_none()
             && let Some(other) = windows_spelling(w, &this_machine)
         {
             out.push(physical(&other, follow));
             out.push(other);
+            spelled = true;
         }
         let Some(raw) = resolve_raw(w, ctx, cwd) else {
+            // A share or device spelling (`\\localhost\C$\x`, whose `$` is
+            // no variable) is judged by the drive path it names.
+            if spelled && device_or_share_text(w) {
+                continue;
+            }
             if has_glob(w) || words.len() > 1 {
                 return Placed::Undecidable(format!("{bare} is a pattern the floor cannot place"));
             }
@@ -1888,6 +1903,48 @@ fn var_prefix<'t>(t: &'t str, ctx: &Context) -> Option<(PathBuf, &'t str)> {
     Some((val, rest.trim_start_matches('/')))
 }
 
+/// The operands `prog` with arguments `a` only reads: a value after
+/// `if=` (`dd`) or `--input=` / `--input-file=`, and the identity or
+/// config file after `-i` or `-F` for `ssh`, `scp`, `sftp`.
+pub(crate) fn read_operands(prog: Option<&str>, a: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    for w in a {
+        for k in ["if=", "--input=", "--input-file="] {
+            if let Some(v) = w.strip_prefix(k) {
+                out.push(v.to_string());
+            }
+        }
+    }
+    if matches!(prog, Some("ssh" | "scp" | "sftp")) {
+        for pair in a.windows(2) {
+            if matches!(pair[0].as_str(), "-i" | "-F") {
+                out.push(pair[1].clone());
+            }
+        }
+        for w in a {
+            for k in ["-i", "-F"] {
+                if let Some(v) = w.strip_prefix(k).filter(|v| !v.is_empty()) {
+                    out.push(v.to_string());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Whether `t` is among `a` only as something `prog` reads (see
+/// [`read_operands`]): the same path given again as a plain operand
+/// (`tool --input=/etc/x /etc/x`) is still a target.
+pub(crate) fn only_read(prog: Option<&str>, a: &[String], t: &str) -> bool {
+    if !read_operands(prog, a).iter().any(|r| r == t) {
+        return false;
+    }
+    let ssh = matches!(prog, Some("ssh" | "scp" | "sftp"));
+    !a.iter()
+        .enumerate()
+        .any(|(i, w)| w == t && !(ssh && i > 0 && matches!(a[i - 1].as_str(), "-i" | "-F")))
+}
+
 fn has_git_hooks(p: &Path) -> bool {
     let parts: Vec<String> = p
         .components()
@@ -1906,8 +1963,13 @@ fn tamper(segs: &[Seg], heads: &[Head], ctx: &Context, out: &mut Found) {
         let writer = prog.as_deref().is_some_and(|p| FILE_WRITERS.contains(&p));
         let deleter = prog.as_deref().is_some_and(|p| DELETERS.contains(&p));
         for t in tamper_targets(s, h) {
-            // The shell's own `/tmp`, `/usr`, `/home`... on Windows.
-            if cfg!(windows) && shell_mount_unplaceable(&t) {
+            // The shell's own `/tmp`, `/usr`, `/etc`, `/home`... on Windows:
+            // whatever the command does there (`ln -s x /etc/profile.d/a`,
+            // `chmod`, `rm`, an unknown tool), the floor cannot place it.
+            // An operand only read (`dd if=`, `ssh -i`) is no such target,
+            // unless a redirect also writes it.
+            let read = only_read(prog.as_deref(), args(s, h), &t) && !s.outs.contains(&t);
+            if cfg!(windows) && shell_mount_unplaceable(&t) && !read {
                 never_auto(
                     out,
                     Category::OpaqueCommand,
@@ -2656,8 +2718,13 @@ fn secret_read_word(word: &str, cwd: Option<&Path>, ctx: &Context, out: &mut Fou
     };
     let reason = format!("reads {what} (a credential file)");
     // A pattern (`.env*`, `.e*`, `.env{,.local}`) can name more than the
-    // file kept: never kept, never skipped.
-    let pattern = word.contains(['*', '?', '[', '{']);
+    // file kept: never kept, never skipped. A Windows verbatim prefix's
+    // `?` (`\\?\C:\ws\.env`) is none.
+    let unprefixed = match word.strip_prefix(r"\\?\") {
+        Some(r) if cfg!(windows) => r,
+        _ => word,
+    };
+    let pattern = unprefixed.contains(['*', '?', '[', '{']);
     // Only a word that is the path itself (not code or `--opt=path`).
     let whole = literal.as_deref().is_none_or(|l| l == word);
     let grantable = !pattern
@@ -3169,12 +3236,48 @@ fn self_control(s: &Seg, h: &Head, ctx: &Context, out: &mut Found) {
         .iter()
         .map(|d| fold_name(&d.join("run").to_string_lossy()))
         .collect();
+    // The sockets' short folder in the temp folder, as it really is.
+    let short: Vec<PathBuf> = ctx
+        .govrun_home
+        .iter()
+        .filter(|d| {
+            d.file_name()
+                .is_some_and(|n| socket_folder_name(&n.to_string_lossy()))
+        })
+        .cloned()
+        .collect();
+    let temps = temp_roots(ctx);
+    // The shell is in a temp folder: a bare `govrun-…` word lands there.
+    let cwd_is_temp = s
+        .cwd
+        .as_deref()
+        .is_some_and(|c| temps.iter().any(|t| *t == normalize(c)));
     for w in s.words.iter().chain(&s.outs).chain(&s.ins) {
         let t = fold_name(w).replace(['{', '}', '"', '\''], "");
+        // Braces kept: `govrun-{501,x}` and `govrun-{500..502}` are patterns.
+        let braced = fold_name(w).replace(['"', '\''], "");
+        let resolved = resolve(w, ctx, s.cwd.as_deref());
+        let in_short = !short.is_empty()
+            && resolved
+                .as_ref()
+                .is_some_and(|p| short.iter().any(|d| is_under_protected(p, d)));
+        // However the temp folder was spelled (`$TMPDIR/govrun-*`, or a
+        // bare `govrun-{501,0}` from inside it), the name is judged.
+        let in_temp = resolved
+            .as_ref()
+            .is_some_and(|p| temp_socket_like(p, &temps));
+        let bare = braced.trim_start_matches("./");
+        let bare_in_temp = cwd_is_temp
+            && bare
+                .strip_prefix("govrun-")
+                .is_some_and(|r| socket_name_or_pattern(r.split('/').next().unwrap_or("")));
         let sockets = (t.contains("$xdg_runtime_dir/govrun")
             || (t.contains("/run/user/") && t.contains("/govrun"))
             || t.contains("/govrun/run")
-            || t.contains("/tmp/govrun-")
+            || socket_fallback(&braced)
+            || in_short
+            || in_temp
+            || bare_in_temp
             || runs.iter().any(|r| t.starts_with(r.as_str())))
             && !t.is_empty();
         let pipe = t.contains("pipe\\govrun") || t.contains("pipe/govrun");
@@ -3188,6 +3291,56 @@ fn self_control(s: &Seg, h: &Head, ctx: &Context, out: &mut Found) {
             return;
         }
     }
+}
+
+/// `t` (folded) names the short socket folder `/tmp/govrun-<uid>`, or
+/// anything that may stand for it: a name with a character outside
+/// `a-z 0-9 . _ -` is a pattern, a variable or an expansion
+/// (`govrun-*`, `govrun-$UID`, `govrun-{501,x}`, `govrun-@(501)`). A plain
+/// file of another name there (`/tmp/govrun-notes.txt`) is not it.
+pub(crate) fn socket_fallback(t: &str) -> bool {
+    // The temp folder as written: `/tmp` (also the end of `/private/tmp`)
+    // or the variable that names it.
+    ["/tmp/govrun-", "$tmpdir/govrun-", "${tmpdir}/govrun-"]
+        .iter()
+        .any(|lead| {
+            t.match_indices(lead).any(|(i, m)| {
+                socket_name_or_pattern(t[i + m.len()..].split('/').next().unwrap_or(""))
+            })
+        })
+}
+
+/// `name`, what follows `govrun-` in a temp folder, is the sockets' short
+/// folder or may stand for it: empty, the folder's own name, or anything
+/// with a character outside `a-z 0-9 . _ -` (a pattern, a variable, an
+/// expansion).
+fn socket_name_or_pattern(name: &str) -> bool {
+    name.is_empty()
+        || socket_folder_name(&format!("govrun-{name}"))
+        || name.bytes().any(|b| {
+            !(b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-'))
+        })
+}
+
+/// `p` is `<temp folder>/govrun-<name>…` with a name that is, or may stand
+/// for, the sockets' short folder, for any of the temp folders `temps`.
+pub(crate) fn temp_socket_like(p: &Path, temps: &[PathBuf]) -> bool {
+    temps.iter().any(|root| {
+        p.strip_prefix(root)
+            .ok()
+            .and_then(|rest| rest.components().next())
+            .is_some_and(|c| {
+                fold_name(&c.as_os_str().to_string_lossy())
+                    .strip_prefix("govrun-")
+                    .is_some_and(socket_name_or_pattern)
+            })
+    })
+}
+
+/// `govrun-<digits>` or `govrun-user`: the sockets' short folder's name.
+fn socket_folder_name(n: &str) -> bool {
+    n.strip_prefix("govrun-")
+        .is_some_and(|r| r == "user" || (!r.is_empty() && r.bytes().all(|b| b.is_ascii_digit())))
 }
 
 /// `name(){ name|name& };name`, spaces ignored.
@@ -3540,9 +3693,10 @@ fn write_outside(s: &Seg, h: &Head, ctx: &Context, out: &mut Found) {
             out.push((Category::ProtectedWrite, why));
             return;
         }
-        // A share of this machine or a device path: a local folder the
-        // floor cannot place, never a new host.
-        if local_by_another_name(&t) {
+        // The shell's own `/tmp`, `/usr`, `/home`... on Windows, or a share
+        // of this machine or a device path: a folder the floor cannot
+        // place, never a new host.
+        if (cfg!(windows) && shell_mount_unplaceable(&t)) || local_by_another_name(&t) {
             never_auto(
                 out,
                 Category::OpaqueCommand,
@@ -5420,5 +5574,95 @@ fn git_remote(r: &str) -> Dest {
         Dest::Host(h)
     } else {
         Dest::Unknown
+    }
+}
+
+#[cfg(test)]
+mod operand_tests {
+    use super::*;
+
+    fn words(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn read_operands_are_the_input_and_identity_files() {
+        let got = read_operands(Some("dd"), &words(&["if=/dev/zero", "of=/tmp/x", "bs=1k"]));
+        assert_eq!(got, ["/dev/zero"]);
+        let got = read_operands(
+            Some("ssh"),
+            &words(&["-i", "/home/u/.ssh/id", "-F/etc/ssh/c", "h"]),
+        );
+        assert_eq!(got, ["/home/u/.ssh/id", "/etc/ssh/c"]);
+        // `-i` is no input file for other programs (`sed -i`, `cp -i`).
+        assert!(read_operands(Some("sed"), &words(&["-i", "/etc/x"])).is_empty());
+        assert!(read_operands(Some("ln"), &words(&["-sf", "/c/x", "/etc/profile.d/a"])).is_empty());
+    }
+
+    #[test]
+    fn a_path_also_given_as_a_plain_operand_is_not_only_read() {
+        let a = words(&["--input=/etc/bash.bashrc", "/etc/bash.bashrc"]);
+        assert!(!only_read(Some("tool"), &a, "/etc/bash.bashrc"));
+        let a = words(&["if=/dev/zero", "of=out.bin"]);
+        assert!(only_read(Some("dd"), &a, "/dev/zero"));
+        assert!(!only_read(Some("dd"), &a, "out.bin"));
+        let a = words(&["-i", "/etc/ssh/id", "host"]);
+        assert!(only_read(Some("ssh"), &a, "/etc/ssh/id"));
+        let a = words(&["-i", "/etc/ssh/id", "/etc/ssh/id", "host:/x"]);
+        assert!(!only_read(Some("scp"), &a, "/etc/ssh/id"));
+    }
+
+    #[test]
+    fn a_socket_name_is_judged_in_any_temp_folder() {
+        let temps = [PathBuf::from("/tmp"), PathBuf::from("/var/tmpx/T")];
+        for p in [
+            "/var/tmpx/T/govrun-*/a.sock",
+            "/var/tmpx/T/govrun-501/a.sock",
+            "/tmp/govrun-{501,0}/x.sock",
+            "/tmp/govrun-user",
+        ] {
+            assert!(temp_socket_like(Path::new(p), &temps), "{p}");
+        }
+        for p in [
+            "/var/tmpx/T/govrun-task.txt",
+            "/var/tmpx/T/notes/govrun-501",
+            "/tmp/other",
+            "/srv/govrun-501",
+        ] {
+            assert!(!temp_socket_like(Path::new(p), &temps), "{p}");
+        }
+        for t in [
+            "$tmpdir/govrun-$uid/x.sock",
+            "${tmpdir}/govrun-*/x.sock",
+            "$tmpdir/govrun-501",
+        ] {
+            assert!(socket_fallback(t), "{t}");
+        }
+        assert!(!socket_fallback("$tmpdir/govrun-notes.txt"));
+    }
+
+    #[test]
+    fn only_the_sockets_short_folder_or_a_pattern_for_it_is_the_socket_folder() {
+        for t in [
+            "/tmp/govrun-501",
+            "/tmp/govrun-501/x.sock",
+            "/tmp/govrun-user/x",
+            "/tmp/govrun-*",
+            "/tmp/govrun-$uid/x",
+            "/tmp/govrun-{501,x}/id.sock",
+            "/tmp/govrun-{500..502}/id.sock",
+            "/tmp/govrun-@(501)/x",
+            "/tmp/govrun-!(x)/x",
+            "/tmp/govrun-",
+        ] {
+            assert!(socket_fallback(t), "{t}");
+        }
+        for t in [
+            "/tmp/govrun-task123.txt",
+            "/tmp/govrun-notes.md",
+            "/tmp/other/govrun-1",
+        ] {
+            assert!(!socket_fallback(t), "{t}");
+        }
     }
 }

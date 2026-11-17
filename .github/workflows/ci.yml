@@ -84,7 +84,7 @@ jobs:
       - name: cargo clippy (--features bedrock)
         run: cargo clippy -p govrun-provider -p govrun-native --all-targets --locked --features bedrock -- -D warnings
       - name: cargo test (--features bedrock)
-        run: cargo test -p govrun-provider -p govrun-native --locked --features bedrock
+        run: cargo test -p govrun-provider -p govrun-native --locked --no-fail-fast --features bedrock
 
   # Windows on ARM: the second Windows target, checked (clippy, tests
   # compiled) on the x64 runner.

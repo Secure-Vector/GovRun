@@ -1631,6 +1631,21 @@ mod tests {
         std::fs::read_dir("/dev/fd").map_or(0, |d| d.count())
     }
 
+    /// One raw connection, retried only while the connect itself fails
+    /// (the listen queue is full): the harness sees exactly one peer.
+    fn connect_once(dir: &Path, id: Uuid) -> std::os::unix::net::UnixStream {
+        let end = Instant::now() + Duration::from_secs(5);
+        loop {
+            match std::os::unix::net::UnixStream::connect(wire::socket_path(dir, id)) {
+                Ok(s) => return s,
+                Err(e) => {
+                    assert!(Instant::now() < end, "connect: {e}");
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+        }
+    }
+
     /// Connects, retrying while the listen queue is full.
     fn connect_retry(dir: &Path, id: Uuid) -> wire::Stream {
         let end = Instant::now() + Duration::from_secs(5);
@@ -1794,12 +1809,14 @@ mod tests {
         let (_tmp, dir, id, screens) = grown(Some);
         let t0 = Instant::now();
         assert_eq!(screens.take_note(t0), None);
-        let _a = connect_retry(&dir, id);
-        let _b = connect_retry(&dir, id);
+        // One connection each, retried only while none is made: the
+        // checked connect retries after a refusal, which is one more.
+        let _a = connect_once(&dir, id);
+        let _b = connect_once(&dir, id);
         until("two refused", || screens.refused() >= 2);
         let note = screens.take_note(t0).unwrap();
         assert!(note.contains("2 peer(s) refused"), "{note}");
-        let _c = connect_retry(&dir, id);
+        let _c = connect_once(&dir, id);
         until("three refused", || screens.refused() >= 3);
         assert_eq!(screens.take_note(t0 + Duration::from_secs(30)), None);
         let note = screens.take_note(t0 + Duration::from_secs(61)).unwrap();

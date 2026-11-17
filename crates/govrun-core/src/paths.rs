@@ -90,6 +90,68 @@ pub fn drive_mount(text: &str) -> Option<PathBuf> {
     )))
 }
 
+/// The folder under the temp folder for the caches sensor tools write
+/// (byte code, mypy, ruff): `govrun-sensor-cache-<uid>` (Unix: the home
+/// folder's owner), else the user's name.
+pub fn sensor_cache_dir() -> PathBuf {
+    #[cfg(unix)]
+    let who = {
+        use std::os::unix::fs::MetadataExt;
+        std::env::var_os("HOME")
+            .and_then(|h| std::fs::metadata(h).ok())
+            .map(|m| m.uid().to_string())
+    };
+    #[cfg(not(unix))]
+    let who: Option<String> = None;
+    let who = who
+        .or_else(|| {
+            std::env::var("USERNAME")
+                .or_else(|_| std::env::var("USER"))
+                .ok()
+        })
+        .map(|w| {
+            w.chars()
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+                .collect::<String>()
+        })
+        .filter(|w| !w.is_empty())
+        .unwrap_or_else(|| "user".to_string());
+    std::env::temp_dir().join(format!("govrun-sensor-cache-{who}"))
+}
+
+/// The folder under the temp folder language servers keep their caches
+/// in (`XDG_CACHE_HOME`, `GOCACHE`).
+pub fn lsp_cache_dir() -> PathBuf {
+    std::env::temp_dir().join("govrun-lsp")
+}
+
+/// The name of the session sockets' short folder in the temp folder:
+/// `govrun-<uid>` on Unix, `govrun-user` elsewhere.
+pub fn socket_fallback_name() -> String {
+    #[cfg(unix)]
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    let who = unsafe { libc::geteuid() }.to_string();
+    #[cfg(not(unix))]
+    let who = "user".to_string();
+    format!("govrun-{who}")
+}
+
+/// The folders under the temp folder the harness itself writes and runs
+/// from: the sensor and language-server caches and the session sockets'
+/// short folders (`<temp>/govrun-<uid>`, and `/tmp/govrun-<uid>` on Unix).
+/// A tool call never writes them.
+pub fn harness_temp_dirs() -> Vec<PathBuf> {
+    let mut out = vec![
+        sensor_cache_dir(),
+        lsp_cache_dir(),
+        std::env::temp_dir().join(socket_fallback_name()),
+    ];
+    if cfg!(unix) {
+        out.push(Path::new("/tmp").join(socket_fallback_name()));
+    }
+    out
+}
+
 /// Why `GOVRUN_HOME` is ignored, when it is set and ignored.
 pub fn home_problem() -> Option<String> {
     let raw = std::env::var_os(HOME_VAR).filter(|v| !v.is_empty())?;
@@ -171,6 +233,27 @@ pub fn data_dir() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_harness_temp_folders_sit_in_the_temp_folder_by_name() {
+        let dirs = harness_temp_dirs();
+        let tmp = std::env::temp_dir();
+        let names: Vec<String> = dirs
+            .iter()
+            .filter(|d| d.parent() == Some(tmp.as_path()) || d.starts_with("/tmp"))
+            .map(|d| d.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            names.iter().any(|n| n.starts_with("govrun-sensor-cache-")),
+            "{names:?}"
+        );
+        assert!(names.iter().any(|n| n == "govrun-lsp"), "{names:?}");
+        assert!(
+            names.iter().any(|n| *n == socket_fallback_name()),
+            "{names:?}"
+        );
+        assert!(dirs.contains(&sensor_cache_dir()) && dirs.contains(&lsp_cache_dir()));
+    }
 
     #[test]
     fn a_drive_mount_is_the_drive_path_it_names() {

@@ -115,3 +115,6 @@ crates/govrun-floor/tests/floor.rs:private-ref:/c/Users/ # placeholder Windows m
 crates/govrun-floor/tests/floor.rs:local-path:/c/Users/ # placeholder Windows mount path in a test
 crates/govrun-tools/src/shape.rs:local-path:Users\u # placeholder Windows home in a test
 docs/cross-platform.md:private-ref:/c/Users/you # placeholder Windows mount path in the docs
+crates/govrun-floor/src/bash.rs:local-path:/home/u/.ssh/id # placeholder identity file path in a test
+crates/govrun-floor/src/lib.rs:local-path:Users\*\.ssh # placeholder Windows pattern in a test
+crates/govrun-floor/tests/floor.rs:local-path:Users\*\.ssh # placeholder Windows pattern in a test

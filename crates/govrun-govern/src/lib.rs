@@ -4242,7 +4242,9 @@ fn floor_input(intent: &Intent, input: &Value) -> Value {
     }
 }
 
-/// GovRun's data and config folders.
+/// GovRun's data and config folders, and the folders under the temp
+/// folder the harness writes and runs from (sensor and language-server
+/// caches, the session sockets' short folder).
 fn default_floor_homes() -> Vec<PathBuf> {
     let mut homes = Vec::new();
     for p in [
@@ -4251,6 +4253,7 @@ fn default_floor_homes() -> Vec<PathBuf> {
     ]
     .into_iter()
     .flatten()
+    .chain(govrun_core::paths::harness_temp_dirs())
     {
         if !homes.contains(&p) {
             homes.push(p);

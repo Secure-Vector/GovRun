@@ -22,7 +22,16 @@ fn gate_with(policy: Policy, mode: Mode, ws: &Path, hooks: Vec<HookEntry>) -> (G
     let (h, problems) = ConfiguredHooks::new(hooks, Uuid::new_v4(), ws);
     assert!(problems.is_empty(), "{problems:?}");
     let g = Gate::new(policy, mode, ws, Uuid::new_v4(), Box::new(sink.clone()))
-        .with_floor_homes(vec![PathBuf::from("/govrun-home-for-tests")])
+        // The config folder a test names, whatever the runner sets
+        // `XDG_CONFIG_HOME` to: the floor protects its `govrun` folder.
+        .with_floor_homes(vec![
+            PathBuf::from("/govrun-home-for-tests"),
+            PathBuf::from("/xdg-config-for-tests/govrun"),
+        ])
+        .with_floor_vars(vec![(
+            "XDG_CONFIG_HOME".to_string(),
+            PathBuf::from("/xdg-config-for-tests"),
+        )])
         .with_user_home(Some(PathBuf::from("/home/tester")))
         .with_hooks(Box::new(h));
     (g, sink)

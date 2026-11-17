@@ -751,6 +751,10 @@ pub(crate) fn windows_spelling(t: &str, is_local: &dyn Fn(&str) -> bool) -> Opti
     if let Some(p) = govrun_core::paths::drive_mount(t) {
         return Some(p);
     }
+    // A variable or pattern in it names no one path: never a spelling.
+    if device_or_share_dynamic(t) {
+        return None;
+    }
     let s = t.replace('/', "\\");
     let rest = s.strip_prefix(r"\\")?;
     let drive = |r: &str| -> Option<PathBuf> {
@@ -789,6 +793,45 @@ pub(crate) fn windows_spelling(t: &str, is_local: &dyn Fn(&str) -> bool) -> Opti
     }
 }
 
+/// A share or device spelling (`\\localhost\C$\x`, `\\.\C:\x`, either
+/// slash) that holds a variable, a substitution or a pattern (`$`, a
+/// backtick, `*`, `?`, `[`, `{`) anywhere but its own prefix (`\\?\`,
+/// `\\.\`, `UNC\`) and an admin share's `C$`. Read from the text alone.
+pub(crate) fn device_or_share_dynamic(t: &str) -> bool {
+    let t = t.trim_matches(|c| c == '"' || c == '\'');
+    if !device_or_share_text(t) {
+        return false;
+    }
+    let s = t.replace('/', "\\");
+    let mut rest = &s[2..];
+    if let Some(r) = rest
+        .strip_prefix(['?', '.'])
+        .and_then(|r| r.strip_prefix('\\'))
+    {
+        rest = r;
+        if let Some((w, r)) = rest.split_once('\\')
+            && w.eq_ignore_ascii_case("unc")
+        {
+            rest = r;
+        }
+    }
+    let dynamic = |x: &str| x.contains(['$', '`', '*', '?', '[', ']', '{', '}']);
+    let mut parts = rest.split('\\');
+    let first = parts.next().unwrap_or("");
+    let second = parts.next().unwrap_or("");
+    let admin =
+        second.len() == 2 && second.as_bytes()[0].is_ascii_alphabetic() && second.ends_with('$');
+    let tail: Vec<&str> = parts.collect();
+    dynamic(first) || (!admin && dynamic(second)) || tail.iter().any(|x| dynamic(x))
+}
+
+/// A share (`\\host\x`, `//host/x`) or a device prefix: text that starts
+/// with two slashes of either kind.
+pub(crate) fn device_or_share_text(t: &str) -> bool {
+    let b = t.trim_matches(|c| c == '"' || c == '\'').as_bytes();
+    b.len() > 2 && matches!(b[0], b'\\' | b'/') && matches!(b[1], b'\\' | b'/')
+}
+
 /// `\\?\`, `\\.\`, `//?/` or `//./` (either slash): the start of a local
 /// path or a device on Windows, never a host.
 pub(crate) fn device_prefix(t: &str) -> bool {
@@ -824,7 +867,11 @@ pub(crate) fn shell_mount_unplaceable(t: &str) -> bool {
 
 /// Whether `t`, a drive-relative path (`C:x`, `C:..\x`), names a drive
 /// other than `base`'s: then where it lands is that drive's current
-/// folder, which the floor does not know. Read from the text alone.
+/// folder, which the floor does not know. Only a base on the same drive
+/// letter (`D:\ws`, `\\?\D:\ws`), or a rooted base with no prefix of
+/// any kind (`/ws/repo`), is not elsewhere; a base on a share
+/// (`\\server\share\repo`, `\\?\UNC\...`) has no drive to join on. Read
+/// from the text alone.
 pub(crate) fn drive_relative_elsewhere(base: &Path, t: &str) -> bool {
     let t = t.trim_matches(|c| c == '"' || c == '\'');
     let b = t.as_bytes();
@@ -834,10 +881,21 @@ pub(crate) fn drive_relative_elsewhere(base: &Path, t: &str) -> bool {
         return false;
     }
     let base = base.to_string_lossy();
-    let base = base.strip_prefix(r"\\?\").unwrap_or(&base);
-    let bb = base.as_bytes();
-    let base_drive = (bb.len() >= 2 && bb[0].is_ascii_alphabetic() && bb[1] == b':').then(|| bb[0]);
-    base_drive.is_none_or(|d| !d.eq_ignore_ascii_case(&b[0]))
+    // A base kept as the shell's drive mount (`/d/x`) is on that drive.
+    let mounted = cfg!(windows)
+        .then(|| govrun_core::paths::drive_mount(&base))
+        .flatten()
+        .map(|p| p.to_string_lossy().into_owned());
+    let base = mounted.as_deref().unwrap_or(&base);
+    let disk = base.strip_prefix(r"\\?\").unwrap_or(base);
+    let bb = disk.as_bytes();
+    if bb.len() >= 2 && bb[0].is_ascii_alphabetic() && bb[1] == b':' {
+        return !bb[0].eq_ignore_ascii_case(&b[0]);
+    }
+    let bytes = base.as_bytes();
+    let rooted = matches!(bytes.first(), Some(b'/' | b'\\'));
+    let prefixed = matches!(bytes.get(1), Some(b'/' | b'\\')) && rooted;
+    !(rooted && !prefixed)
 }
 
 /// `host` names this machine (a loopback name or address, or its own name).
@@ -1585,6 +1643,29 @@ mod windows_spelling_tests {
     }
 
     #[test]
+    fn a_share_or_device_spelling_with_a_variable_or_pattern_names_no_path() {
+        for t in [
+            r"\\localhost\C$\Users\$USERNAME\AppData\Roaming\govrun\x",
+            r"\\.\C:\Users\*\.ssh\authorized_keys",
+            "//?/C:/Users/u/.ss[h]/x",
+            r"\\$HOST\C$\x",
+            r"\\?\UNC\localhost\C$\`id`\x",
+            r"\\localhost\{C,D}$\x",
+        ] {
+            assert!(device_or_share_dynamic(t), "{t}");
+            assert_eq!(spelled(t), None, "{t}");
+        }
+        for t in [
+            r"\\localhost\C$\Users\u\.bashrc",
+            r"\\?\C:\x",
+            "//./C:/x",
+            "/tmp/$x",
+        ] {
+            assert!(!device_or_share_dynamic(t), "{t}");
+        }
+    }
+
+    #[test]
     fn device_prefixes_take_either_slash() {
         for t in [r"\\?\C:\x", r"\\.\C:\x", "//?/C:/x", "//./x", r"/\?/x"] {
             assert!(device_prefix(t), "{t}");
@@ -1626,7 +1707,25 @@ mod windows_spelling_tests {
         let d = Path::new(r"D:\ws\repo");
         assert!(drive_relative_elsewhere(d, "C:.bashrc"));
         assert!(drive_relative_elsewhere(Path::new(r"\\?\D:\ws"), r"c:..\x"));
-        assert!(drive_relative_elsewhere(Path::new("/ws/repo"), "C:x"));
+        // A Unix-style base names no drive: joined as before.
+        assert!(!drive_relative_elsewhere(Path::new("/ws/repo"), "C:x"));
+        // A base on a share has no drive to join on.
+        for base in [
+            r"\\server\share\repo",
+            r"\\?\UNC\server\share\repo",
+            "//server/share",
+        ] {
+            assert!(
+                drive_relative_elsewhere(Path::new(base), "C:.bashrc"),
+                "{base}"
+            );
+        }
+        assert!(drive_relative_elsewhere(Path::new("relative"), "C:x"));
+        // A base kept as the shell's drive mount is on that drive.
+        if cfg!(windows) {
+            assert!(drive_relative_elsewhere(Path::new("/d/x"), "C:x"));
+            assert!(!drive_relative_elsewhere(Path::new("/d/x"), "D:x"));
+        }
         for t in ["D:x", "d:x", r"C:\x", "C:/x", "x", ".bashrc"] {
             assert!(!drive_relative_elsewhere(d, t), "{t}");
         }
