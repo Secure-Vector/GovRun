@@ -266,7 +266,11 @@ async fn an_interrupted_turn_says_stopped_by_you_once_and_is_audited() {
 }
 
 /// A provider whose call never answers: the turn can only be stopped.
-struct Hanging(govrun_provider::ModelInfo);
+/// A provider whose call never returns; `1` is told when the call starts.
+struct Hanging(
+    govrun_provider::ModelInfo,
+    std::sync::Arc<tokio::sync::Notify>,
+);
 
 #[async_trait::async_trait]
 impl govrun_provider::Provider for Hanging {
@@ -278,6 +282,7 @@ impl govrun_provider::Provider for Hanging {
         _req: &govrun_provider::Request,
         _sink: &mut dyn govrun_provider::StreamSink,
     ) -> Result<Response, govrun_provider::ProviderError> {
+        self.1.notify_one();
         std::future::pending().await
     }
 }
@@ -290,11 +295,14 @@ async fn a_call_cut_mid_stream_counts_its_estimate_as_unpriced() {
         .get(MODEL)
         .unwrap()
         .clone();
-    deps.provider = std::sync::Arc::new(Hanging(model));
+    let in_flight = std::sync::Arc::new(tokio::sync::Notify::new());
+    deps.provider = std::sync::Arc::new(Hanging(model, in_flight.clone()));
     let mut agent = govrun_agent::Agent::from_deps(rig.config(), deps).unwrap();
     let cancel = go();
     let stopper = cancel.clone();
+    // Stopped once the call is in flight, however slow the machine.
     tokio::spawn(async move {
+        in_flight.notified().await;
         tokio::time::sleep(std::time::Duration::from_millis(30)).await;
         stopper.cancel();
     });
@@ -338,11 +346,14 @@ async fn a_call_in_flight_reads_as_its_estimate_on_the_status_line_and_in_the_au
         .get(MODEL)
         .unwrap()
         .clone();
-    deps.provider = std::sync::Arc::new(Hanging(model));
+    let in_flight = std::sync::Arc::new(tokio::sync::Notify::new());
+    deps.provider = std::sync::Arc::new(Hanging(model, in_flight.clone()));
     let mut agent = govrun_agent::Agent::from_deps(rig.config(), deps).unwrap();
     let cancel = go();
     let stopper = cancel.clone();
+    // Stopped once the call is in flight, however slow the machine.
     tokio::spawn(async move {
+        in_flight.notified().await;
         tokio::time::sleep(std::time::Duration::from_millis(30)).await;
         stopper.cancel();
     });
