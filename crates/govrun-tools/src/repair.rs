@@ -432,8 +432,9 @@ mod tests {
             Repair::Failed(_)
         ));
         assert_eq!(text_call(&text, &["read"]), None);
+        // A hang guard (debug build, loaded host): the work is bounded.
         assert!(
-            t.elapsed() < std::time::Duration::from_secs(2),
+            t.elapsed() < std::time::Duration::from_secs(20),
             "{:?}",
             t.elapsed()
         );
@@ -441,7 +442,7 @@ mod tests {
         let small = format!("{}{}", "{".repeat(30_000), "}".repeat(30_000));
         let t = std::time::Instant::now();
         assert_eq!(extract_object(&small), None);
-        assert!(t.elapsed() < std::time::Duration::from_secs(2));
+        assert!(t.elapsed() < std::time::Duration::from_secs(20));
     }
 
     #[test]

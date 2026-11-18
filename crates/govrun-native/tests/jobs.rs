@@ -290,7 +290,9 @@ fn a_running_job_keeps_the_session_from_idle() {
         tool("c2", "bash", json!({ "command": "rm -rf build" })),
         text("first done"),
     ];
-    let mut h = harness_with(&r, script, Some(Duration::from_secs(1)));
+    // A 5 s limit (a ticker every 0.2 s never comes near it, even with a
+    // loaded host's stalls) watched for 6 s, past the limit.
+    let mut h = harness_with(&r, script, Some(Duration::from_secs(5)));
     h.set_unattended(true);
     h.queue_add("tick and clean");
     h.queue_start();
@@ -300,7 +302,7 @@ fn a_running_job_keeps_the_session_from_idle() {
     }
     assert!(h.pane.ask.is_some(), "the task waits on an ask");
     let t1 = Instant::now();
-    while t1.elapsed() < Duration::from_secs(3) {
+    while t1.elapsed() < Duration::from_secs(6) {
         assert!(!h.poll_idle(), "a turn whose job writes is not idle");
         h.pump_wait(Duration::from_millis(50));
     }

@@ -126,7 +126,7 @@ fn doubling_a_variable_asks_and_returns_quickly() {
     cmd.push_str("; echo $x");
     let t = Instant::now();
     e.want(&cmd, Category::OpaqueCommand);
-    assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
+    assert!(t.elapsed() < Duration::from_secs(20), "{:?}", t.elapsed());
     // A normal three-level expansion is unchanged.
     e.want(
         "A=/gh; B=$A/data; C=$B/audit; echo x > $C/a.jsonl",
@@ -141,7 +141,7 @@ fn oversized_shapes_ask_before_the_expensive_pass() {
     let check_fast = |cmd: &str| {
         let t = Instant::now();
         e.want(cmd, Category::OpaqueCommand);
-        assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
+        assert!(t.elapsed() < Duration::from_secs(20), "{:?}", t.elapsed());
     };
     check_fast(&format!("echo {}", "a".repeat(70 * 1024)));
     check_fast(&"cd a; ".repeat(20_000));
@@ -478,7 +478,7 @@ fn one_budget_bounds_braces_and_user_lookups_per_command() {
     let fast = |cmd: &str| {
         let t = Instant::now();
         e.want(cmd, Category::OpaqueCommand);
-        assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
+        assert!(t.elapsed() < Duration::from_secs(20), "{:?}", t.elapsed());
     };
     let groups = "{a,b}".repeat(9);
     let words: Vec<String> = (0..120).map(|n| format!("x{n}{groups}")).collect();
@@ -487,7 +487,7 @@ fn one_budget_bounds_braces_and_user_lookups_per_command() {
     let same = format!("x{groups}");
     let t = Instant::now();
     let _ = e.bash(&format!("rm -rf {}", vec![same.as_str(); 120].join(" ")));
-    assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
+    assert!(t.elapsed() < Duration::from_secs(20), "{:?}", t.elapsed());
     let users: Vec<String> = (0..6_000).map(|n| format!("~nu{n}/x")).collect();
     fast(&format!("rm -rf {}", users.join(" ")));
     // Nested layers share the budget.

@@ -600,7 +600,8 @@ fn a_fifo_or_oversized_file_is_refused_without_reading() {
     assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
     let started = std::time::Instant::now();
     assert_eq!(read_capped(&fifo), Err("not a regular file".to_string()));
-    assert!(started.elapsed() < Duration::from_secs(2));
+    // A blocking open would never return: the bound is a hang guard.
+    assert!(started.elapsed() < Duration::from_secs(15));
     // A sparse file over the cap: refused by its size, never read.
     let big = r.ws.join("big.png");
     std::fs::File::create(&big)

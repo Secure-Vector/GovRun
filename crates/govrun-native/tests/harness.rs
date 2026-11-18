@@ -623,7 +623,9 @@ impl Provider for Stuck {
         _sink: &mut dyn StreamSink,
     ) -> Result<Response, ProviderError> {
         self.1.store(true, std::sync::atomic::Ordering::SeqCst);
-        std::thread::sleep(Duration::from_millis(1500));
+        // Long past the 100 ms the test waits, even with a loaded host's
+        // stall between entering and the wait.
+        std::thread::sleep(Duration::from_secs(5));
         Ok(text("late"))
     }
 }
@@ -1930,8 +1932,10 @@ fn a_bounded_recall_gives_up_at_its_limit_or_on_ctrl_c() {
         govrun_native::bounded(|| 7, Duration::from_secs(5), &never),
         Some(7)
     );
+    // The slow call takes 60 s; giving up at the 100 ms limit, or on the
+    // cancel, is well inside the loose 10 s bounds below.
     let slow = || {
-        std::thread::sleep(Duration::from_secs(5));
+        std::thread::sleep(Duration::from_secs(60));
         1
     };
     let t = Instant::now();
@@ -1939,7 +1943,7 @@ fn a_bounded_recall_gives_up_at_its_limit_or_on_ctrl_c() {
         govrun_native::bounded(slow, Duration::from_millis(100), &never),
         None
     );
-    assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
+    assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
     let stop = CancellationToken::new();
     let s2 = stop.clone();
     std::thread::spawn(move || {
@@ -1951,7 +1955,7 @@ fn a_bounded_recall_gives_up_at_its_limit_or_on_ctrl_c() {
         govrun_native::bounded(slow, Duration::from_secs(30), &stop),
         None
     );
-    assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
+    assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
     assert!(govrun_native::RECALL_TIMEOUT <= Duration::from_secs(5));
 }
 

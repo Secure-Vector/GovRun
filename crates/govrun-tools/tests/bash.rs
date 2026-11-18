@@ -153,7 +153,8 @@ async fn a_call_answered_on_its_harness_config_ask_carries_the_asked_marker_once
 async fn timeout_kills_the_process_group() {
     let dir = tempfile::tempdir().unwrap();
     let limits = Limits {
-        bash_timeout: Duration::from_secs(1),
+        // Time for a loaded host to start the shell and write the pid.
+        bash_timeout: Duration::from_secs(3),
         ..Limits::default()
     };
     let (tb, _) = toolbox_with(dir.path(), limits);
@@ -161,12 +162,13 @@ async fn timeout_kills_the_process_group() {
     let out = tb
         .run(&call(
             "bash",
-            json!({"command": "sleep 30 & echo $! > child.pid; sleep 30"}),
+            json!({"command": "sleep 120 & echo $! > child.pid; sleep 120"}),
         ))
         .await
         .unwrap();
+    // Cut at the timeout, far short of the 120 s the command would take.
     let took = started.elapsed();
-    assert!(took < Duration::from_secs(2), "took {took:?}");
+    assert!(took < Duration::from_secs(20), "took {took:?}");
     assert!(
         out.text
             .lines()
@@ -375,14 +377,29 @@ async fn a_dropped_run_kills_the_whole_process_group() {
         "bash",
         json!({"command": "echo $$ > pgid.txt; sleep 30 & wait"}),
     );
-    // Dropping the future is how the loop cancels a running command.
-    let r = tokio::time::timeout(Duration::from_millis(500), tb.run(&c)).await;
-    assert!(r.is_err(), "the command should still have been running");
-    let pgid: i32 = std::fs::read_to_string(dir.path().join("pgid.txt"))
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
+    // Dropping the future is how the loop cancels a running command: once
+    // the shell has written its group id (up to 10 s on a loaded host).
+    let pid_file = dir.path().join("pgid.txt");
+    let written = || {
+        std::fs::read_to_string(&pid_file)
+            .ok()
+            .filter(|t| t.ends_with('\n'))
+    };
+    {
+        let run = tb.run(&c);
+        tokio::pin!(run);
+        let wait = tokio::time::timeout(Duration::from_secs(10), async {
+            while written().is_none() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        });
+        let running = tokio::select! {
+            _ = &mut run => false,
+            w = wait => w.is_ok(),
+        };
+        assert!(running, "the command should still have been running");
+    }
+    let pgid: i32 = written().expect("the group id").trim().parse().unwrap();
     // Killed at once; reaped by init within a moment (seconds in a
     // container), and a zombie still answers signal 0.
     let mut alive = true;

@@ -278,6 +278,33 @@ mod sensors {
     use super::*;
     use govrun_sense::{Sensors, correction};
 
+    /// Sets a process variable for one test and puts the old value back
+    /// when dropped (a failed assertion too), so no later test in this
+    /// binary sees it.
+    struct EnvGuard(&'static str, Option<std::ffi::OsString>);
+
+    impl EnvGuard {
+        fn set(name: &'static str, value: impl AsRef<std::ffi::OsStr>) -> EnvGuard {
+            let old = std::env::var_os(name);
+            // SAFETY: test-only; the value is restored on drop, and the
+            // other tests here read the environment only through std.
+            unsafe { std::env::set_var(name, value) };
+            EnvGuard(name, old)
+        }
+    }
+
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            // SAFETY: as in `set`.
+            unsafe {
+                match &self.1 {
+                    Some(v) => std::env::set_var(self.0, v),
+                    None => std::env::remove_var(self.0),
+                }
+            }
+        }
+    }
+
     fn script(ws: &Path, name: &str, body: &str) {
         put(ws, name, &format!("#!/bin/sh\n{body}\n"));
     }
@@ -350,9 +377,8 @@ mod sensors {
             ws.display(),
             std::env::var("PATH").unwrap_or_default()
         );
-        // SAFETY: tests in this binary do not read PATH concurrently with
-        // this write in a way that matters; the fake only shadows pytest.
-        unsafe { std::env::set_var("PATH", &path) };
+        // The fake only shadows pytest; PATH is restored after the test.
+        let _path = EnvGuard::set("PATH", &path);
         std::fs::set_permissions(
             ws.join("pytest"),
             std::os::unix::fs::PermissionsExt::from_mode(0o755),
@@ -456,9 +482,8 @@ mod sensors {
         let (_d, ws) = ws();
         let file = put(&ws, "a.txt", "x\n");
         script(&ws, "env.sh", "env; exit 3");
-        // SAFETY: set before any child of this test starts; other tests only
-        // read the variable through their own scrubbed children.
-        unsafe { std::env::set_var("ANTHROPIC_API_KEY", "sk-ant-api03-testtesttesttest") };
+        // Set before any child of this test starts, removed after it.
+        let _key = EnvGuard::set("ANTHROPIC_API_KEY", "sk-ant-api03-testtesttesttest");
         let b = brief("## Commands\nlint: sh env.sh\n");
         let s = Sensors::new(&b, &ws, Duration::from_secs(20));
         let r = s.after_edit(&[file]).await;
@@ -471,11 +496,9 @@ mod sensors {
     async fn env_allow_names_pass_through_but_secrets_never() {
         let (_d, ws) = ws();
         let file = put(&ws, "a.txt", "x\n");
-        // SAFETY: test-only variables, read by this test's child only.
-        unsafe {
-            std::env::set_var("GOVRUN_SENSE_ALLOWED", "yes-allowed");
-            std::env::set_var("GOVRUN_SENSE_TOKEN", "nope");
-        }
+        // Test-only variables, read by this test's child only.
+        let _allowed = EnvGuard::set("GOVRUN_SENSE_ALLOWED", "yes-allowed");
+        let _token = EnvGuard::set("GOVRUN_SENSE_TOKEN", "nope");
         script(
             &ws,
             "env2.sh",

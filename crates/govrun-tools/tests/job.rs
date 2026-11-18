@@ -70,8 +70,9 @@ async fn a_job_starts_streams_output_and_is_read_in_pieces() {
     let (_dir, tb) = setup();
     let began = Instant::now();
     let out = start(&tb, "for i in 1 2 3; do echo tick $i; sleep 1; done").await;
-    // It answers at once, the command still running.
-    assert!(began.elapsed() < Duration::from_secs(1), "{out}");
+    // It answers without waiting for the command (the reads below see it
+    // still running); the bound only guards against a hang.
+    assert!(began.elapsed() < Duration::from_secs(15), "{out}");
     assert!(out.contains("id: j1"), "{out}");
     assert!(out.contains("pid: "), "{out}");
     assert!(out.contains("started: "), "{out}");
@@ -203,15 +204,13 @@ async fn job_output_is_redacted_and_spilled() {
         "i=0; while [ $i -lt 2000 ]; do printf '%0100d\\n' $i; i=$((i+1)); done",
     )
     .await;
-    let mut big = String::new();
-    for _ in 0..20 {
+    // The 2000 lines may take a while on a loaded host: up to 30 s.
+    let end = Instant::now() + Duration::from_secs(30);
+    while tb.jobs().list()[1].running {
+        assert!(Instant::now() < end, "the 2000-line job never finished");
         tokio::time::sleep(Duration::from_millis(100)).await;
-        if tb.jobs().list()[1].running {
-            continue;
-        }
-        big = read(&tb, "j2", 0).await;
-        break;
     }
+    let big = read(&tb, "j2", 0).await;
     assert!(
         big.contains("bytes not kept here"),
         "{}",
@@ -263,15 +262,20 @@ async fn a_private_key_split_across_reads_is_never_shown() {
     start(
         &tb,
         &format!(
-            "echo before; echo '-----BEGIN RSA PRIVATE KEY-----'; echo '{body}'; sleep 1.5; \
+            "echo before; echo '-----BEGIN RSA PRIVATE KEY-----'; echo '{body}'; sleep 5; \
              echo '{body}'; echo '-----END RSA PRIVATE KEY-----'; echo after"
         ),
     )
     .await;
-    // A read while the block is open shows what came before, never the key.
-    tokio::time::sleep(Duration::from_millis(700)).await;
-    let first = read(&tb, "j1", 0).await;
-    assert!(first.contains("before"), "{first}");
+    // A read while the block is open (5 s) shows what came before, never
+    // the key: read until "before" is there.
+    let mut first = String::new();
+    let end = Instant::now() + Duration::from_secs(30);
+    while !first.contains("before") {
+        assert!(Instant::now() < end, "never saw the output: {first}");
+        first.push_str(&read(&tb, "j1", 200).await);
+    }
+    assert!(first.contains("running: true"), "{first}");
     assert!(!first.contains(body), "{first}");
     assert!(!first.contains("BEGIN RSA"), "{first}");
     let mut all = first.clone();

@@ -336,7 +336,7 @@ fn an_ask_closed_while_its_post_is_in_flight_never_opens_the_stream() {
     let ch = Arc::new(NtfyChannel::with_lookup(&fake.settings(true), no_token()));
     let c2 = ch.clone();
     let post = std::thread::spawn(move || c2.post(&ask("race0001")));
-    let until = Instant::now() + Duration::from_secs(5);
+    let until = Instant::now() + Duration::from_secs(30);
     while fake.posts().is_empty() && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(10));
     }

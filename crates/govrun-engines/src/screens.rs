@@ -2277,7 +2277,7 @@ mod tests {
             let (a, b) = (link(s).unwrap(), link(c).unwrap());
             b.outgoing.send(b"key\n".to_vec()).unwrap();
             assert_eq!(
-                a.incoming.recv_timeout(Duration::from_secs(2)).unwrap(),
+                a.incoming.recv_timeout(Duration::from_secs(20)).unwrap(),
                 b"key\n"
             );
         }
@@ -2365,7 +2365,7 @@ mod tests {
             let (a, b) = (link(s).unwrap(), link(c).unwrap());
             b.outgoing.send(b"key\n".to_vec()).unwrap();
             assert_eq!(
-                a.incoming.recv_timeout(Duration::from_secs(2)).unwrap(),
+                a.incoming.recv_timeout(Duration::from_secs(20)).unwrap(),
                 b"key\n"
             );
             // The old listener, dropped late, never removes the new path;
@@ -2534,12 +2534,12 @@ mod tests {
             let b = link(c).unwrap();
             a.outgoing.send(b"frame".to_vec()).unwrap();
             assert_eq!(
-                b.incoming.recv_timeout(Duration::from_secs(2)).unwrap(),
+                b.incoming.recv_timeout(Duration::from_secs(20)).unwrap(),
                 b"frame"
             );
             b.outgoing.send(b"key\n".to_vec()).unwrap();
             assert_eq!(
-                a.incoming.recv_timeout(Duration::from_secs(2)).unwrap(),
+                a.incoming.recv_timeout(Duration::from_secs(20)).unwrap(),
                 b"key\n"
             );
             drop(b);

@@ -215,8 +215,24 @@ fn seed_lesson(r: &Rig) {
 #[test]
 fn clear_ends_the_session_and_begins_a_fresh_one_with_the_repository_kept() {
     let r = rig();
-    // The lessons come from the audit folder this test points them at.
-    // SAFETY: this file's other tests never read it.
+    // The lessons come from the audit folder this test points them at (no
+    // Setup field carries it). Put back when the test ends, a failure too;
+    // meanwhile other tests' harnesses find no lesson for their own
+    // workspaces in it.
+    struct Restore(Option<std::ffi::OsString>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            // SAFETY: test-only; std's own env lock orders this with reads.
+            unsafe {
+                match &self.0 {
+                    Some(v) => std::env::set_var("GOVRUN_AUDIT_DIR", v),
+                    None => std::env::remove_var("GOVRUN_AUDIT_DIR"),
+                }
+            }
+        }
+    }
+    let _restore = Restore(std::env::var_os("GOVRUN_AUDIT_DIR"));
+    // SAFETY: as above.
     unsafe { std::env::set_var("GOVRUN_AUDIT_DIR", r.audit.dir()) };
     seed_lesson(&r);
     // The repository's memory and brief carry over.

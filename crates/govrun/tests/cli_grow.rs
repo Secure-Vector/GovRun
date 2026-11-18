@@ -174,6 +174,34 @@ impl Term {
         self.input.flush().unwrap();
     }
 
+    /// Types `text`, waits until the input box shows it (so the harness
+    /// read it as typing, not as part of a paste with the Enter), then
+    /// presses Enter.
+    fn line(&mut self, text: &str) {
+        let shown = format!("│ {text}");
+        let before = self.text().matches(&shown).count();
+        self.keys(text);
+        self.until(&format!("the typed {text:?}"), |s| {
+            s.matches(&shown).count() > before
+        });
+        self.keys("\r");
+    }
+
+    /// Ctrl-G: the launcher back in GovRun mode, its own keys on the footer.
+    fn rail(&mut self) {
+        self.keys("\x07");
+        self.until("the launcher's keys", |s| {
+            s.contains("q quit") && !s.contains(TYPING)
+        });
+    }
+
+    /// Ctrl-C, its "again" hint, then the second Ctrl-C.
+    fn ctrl_c_twice(&mut self) {
+        self.keys("\x03");
+        self.until("the Ctrl-C hint", |s| s.contains("Ctrl-C again"));
+        self.keys("\x03");
+    }
+
     /// Waits up to 30 s for `ok` on the screen.
     fn until(&self, what: &str, ok: impl Fn(&str) -> bool) {
         let end = Instant::now() + Duration::from_secs(30);
@@ -195,6 +223,8 @@ impl Drop for Term {
 }
 
 const LAUNCHER: &str = "GovRun Launcher";
+/// The launcher's footer in terminal mode (keys go to the tile).
+const TYPING: &str = "Ctrl-G agents";
 const BACK: &str = "this terminal shows the session again";
 
 #[test]
@@ -207,16 +237,12 @@ fn launcher_and_n_n_grow_the_harness_in_place_and_q_gives_it_back() {
     t.until("the harness", |s| s.contains("type a task"));
     assert!(!t.text().contains(LAUNCHER));
     // One turn.
-    t.keys("say hello");
-    std::thread::sleep(Duration::from_millis(300));
-    t.keys("\r");
+    t.line("say hello");
     t.until("the answer", |s| s.contains(ANSWER));
 
     // `/launcher`: the launcher on this terminal, the session its tile 1
     // with the transcript, never a "closed" line.
-    t.keys("/launcher");
-    std::thread::sleep(Duration::from_millis(300));
-    t.keys("\r");
+    t.line("/launcher");
     t.until("the launcher", |s| {
         s.contains(LAUNCHER) && s.contains(ANSWER) || s.contains("the launcher closed")
     });
@@ -228,8 +254,7 @@ fn launcher_and_n_n_grow_the_harness_in_place_and_q_gives_it_back() {
 
     // `q` (from the launcher's own keys): the launcher closes, the harness
     // takes its terminal back with the transcript intact.
-    t.keys("\x07");
-    std::thread::sleep(Duration::from_millis(300));
+    t.rail();
     t.keys("q");
     t.until("the harness again", |s| {
         s.contains(BACK) && !s.contains(LAUNCHER)
@@ -239,22 +264,19 @@ fn launcher_and_n_n_grow_the_harness_in_place_and_q_gives_it_back() {
 
     // `n n` reaches the same place.
     t.keys("n");
-    std::thread::sleep(Duration::from_millis(300));
+    t.until("the grow hint", |s| s.contains("n again adds a session"));
     t.keys("n");
     t.until("the launcher again", |s| {
         s.contains(LAUNCHER) && s.contains(ANSWER)
     });
-    t.keys("\x07");
-    std::thread::sleep(Duration::from_millis(300));
+    t.rail();
     t.keys("q");
     t.until("the harness once more", |s| {
         !s.contains(LAUNCHER) && s.contains(ANSWER)
     });
 
     // The session ends as it always did.
-    t.keys("\x03");
-    std::thread::sleep(Duration::from_millis(300));
-    t.keys("\x03");
+    t.ctrl_c_twice();
     let end = Instant::now() + Duration::from_secs(30);
     while t.child.try_wait().ok().flatten().is_none() && Instant::now() < end {
         std::thread::sleep(Duration::from_millis(100));
@@ -328,31 +350,21 @@ fn launcher_off_shrinks_back_in_place_and_refuses_with_another_session_open() {
     let alone = modes(&t);
     assert!(alone.4.is_some(), "the terminal's flags can be read");
     // In a plain harness: not in a launcher.
-    t.keys("/launcher off");
-    std::thread::sleep(Duration::from_millis(300));
-    t.keys("\r");
+    t.line("/launcher off");
     t.until("the refusal", |s| s.contains("not in a launcher"));
     // One turn, then grow.
-    t.keys("say hello");
-    std::thread::sleep(Duration::from_millis(300));
-    t.keys("\r");
+    t.line("say hello");
     t.until("the answer", |s| s.contains(ANSWER));
-    t.keys("/launcher on");
-    std::thread::sleep(Duration::from_millis(300));
-    t.keys("\r");
+    t.line("/launcher on");
     t.until("the launcher", |s| {
         s.contains(LAUNCHER) && s.contains(ANSWER)
     });
-    t.keys("/launcher status");
-    std::thread::sleep(Duration::from_millis(300));
-    t.keys("\r");
+    t.line("/launcher status");
     t.until("the status", |s| s.contains("grown from this harness"));
 
     // `/launcher off` typed in the tile: the launcher lets go, the harness
     // takes the terminal back full screen with its transcript.
-    t.keys("/launcher off");
-    std::thread::sleep(Duration::from_millis(300));
-    t.keys("\r");
+    t.line("/launcher off");
     t.until("the harness again", |s| {
         s.contains(OFF) && !s.contains(LAUNCHER)
     });
@@ -377,51 +389,46 @@ fn launcher_off_shrinks_back_in_place_and_refuses_with_another_session_open() {
         "the launcher that let go is the one vouched for"
     );
     // The session goes on: a second turn in the same terminal.
-    t.keys("again");
-    std::thread::sleep(Duration::from_millis(300));
-    t.keys("\r");
+    t.line("again");
     t.until("the second answer", |s| s.matches(ANSWER).count() >= 2);
 
     // Grown again, with a second session open beside it: off refuses.
-    t.keys("/launcher");
-    std::thread::sleep(Duration::from_millis(300));
-    t.keys("\r");
+    t.line("/launcher");
     t.until("the launcher again", |s| {
         s.contains(LAUNCHER) && s.contains(ANSWER)
     });
     // Ctrl-G to the rail, `n` and Enter: a second harness in a tile.
-    t.keys("\x07");
-    std::thread::sleep(Duration::from_millis(300));
+    t.rail();
     t.keys("n");
-    std::thread::sleep(Duration::from_millis(500));
+    t.until("the new-agent form", |s| s.contains("Enter launch"));
     t.keys("\r");
-    std::thread::sleep(Duration::from_millis(2500));
+    // The second harness has begun its session, and the form is gone.
+    let end = Instant::now() + Duration::from_secs(30);
+    while audit_rows(home.path(), "task_started").len() < 2 {
+        assert!(Instant::now() < end, "no second session:\n{}", t.text());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    t.until("the form closed", |s| !s.contains("Enter launch"));
     // Back to the first session (`k` walks the agents up; the launcher
     // is in GovRun mode after the form) and into it.
     t.keys("k");
-    std::thread::sleep(Duration::from_millis(300));
     t.keys("\r");
-    std::thread::sleep(Duration::from_millis(300));
-    t.keys("/launcher off");
-    std::thread::sleep(Duration::from_millis(300));
-    t.keys("\r");
+    t.until("typing into the tile", |s| s.contains(TYPING));
+    t.line("/launcher off");
     t.until("the refusal in the launcher", |s| {
         s.contains("other sessions are open in this launcher") && s.contains(LAUNCHER)
     });
 
     // Ctrl-G then `q` twice (it asks while the second session runs): the
     // launcher stops that session and lets go; the harness ends as always.
-    t.keys("\x07");
-    std::thread::sleep(Duration::from_millis(300));
+    t.rail();
     t.keys("q");
-    std::thread::sleep(Duration::from_millis(300));
+    t.until("the quit question", |s| s.contains("q again quits"));
     t.keys("q");
     t.until("the harness after the quit", |s| {
         !s.contains(LAUNCHER) && s.contains(ANSWER)
     });
-    t.keys("\x03");
-    std::thread::sleep(Duration::from_millis(300));
-    t.keys("\x03");
+    t.ctrl_c_twice();
     let end = Instant::now() + Duration::from_secs(30);
     while t.child.try_wait().ok().flatten().is_none() && Instant::now() < end {
         std::thread::sleep(Duration::from_millis(100));
@@ -440,53 +447,50 @@ fn launcher_on_after_clear_finds_the_new_session_and_a_tile_follows_a_clear() {
     let url = provider();
     let mut t = Term::start(ws.path(), home.path(), &url);
     t.until("the harness", |s| s.contains("type a task"));
-    t.keys("say hello");
-    std::thread::sleep(Duration::from_millis(300));
-    t.keys("\r");
+    t.line("say hello");
     t.until("the answer", |s| s.contains(ANSWER));
-    t.keys("/clear");
-    std::thread::sleep(Duration::from_millis(300));
-    t.keys("\r");
+    t.line("/clear");
     t.until("the clear", |s| s.contains("context cleared"));
 
     // The launcher reaches the session under its new id.
-    t.keys("/launcher on");
-    std::thread::sleep(Duration::from_millis(300));
-    t.keys("\r");
-    t.until("the launcher", |s| {
-        s.contains(LAUNCHER) || s.contains("the launcher closed")
+    t.line("/launcher on");
+    t.until("the launcher with its tile", |s| {
+        s.contains(LAUNCHER) && s.contains("context cleared") && s.contains(TYPING)
+            || s.contains("the launcher closed")
     });
-    std::thread::sleep(Duration::from_millis(500));
     let s = t.text();
     assert!(!s.contains("the launcher closed"), "{s}");
     assert!(!s.contains("did not answer"), "{s}");
-    t.keys("/launcher off");
-    std::thread::sleep(Duration::from_millis(300));
-    t.keys("\r");
+    t.line("/launcher off");
     t.until("the harness again", |s| {
         s.contains(OFF) && !s.contains(LAUNCHER)
     });
 
     // Grown again, `/clear` in the tile: accepted, the tile stays on the
     // session (now the new one) and `/launcher off` still lets go.
-    t.keys("/launcher on");
-    std::thread::sleep(Duration::from_millis(300));
-    t.keys("\r");
-    t.until("the launcher again", |s| s.contains(LAUNCHER));
-    std::thread::sleep(Duration::from_millis(500));
-    t.keys("/clear");
-    std::thread::sleep(Duration::from_millis(300));
-    t.keys("\r");
+    t.line("/launcher on");
+    t.until("the launcher again, typing into the tile", |s| {
+        s.contains(LAUNCHER) && s.contains(TYPING)
+    });
+    t.line("/clear");
     t.until("the clear in the tile", |s| {
         s.contains(LAUNCHER) && s.contains("context cleared")
     });
     let s = t.text();
     assert!(!s.contains("children end instead"), "{s}");
-    // Give the launcher a poll to follow the new task.
+    // The cleared session's successor is on record (the third start);
+    // then give the launcher a poll or two to follow it.
+    let end = Instant::now() + Duration::from_secs(30);
+    while audit_rows(home.path(), "task_started").len() < 3 {
+        assert!(
+            Instant::now() < end,
+            "no session after the clear:\n{}",
+            t.text()
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
     std::thread::sleep(Duration::from_millis(1500));
-    t.keys("/launcher off");
-    std::thread::sleep(Duration::from_millis(300));
-    t.keys("\r");
+    t.line("/launcher off");
     t.until("the harness after the tile's clear", |s| {
         s.contains(OFF) && !s.contains(LAUNCHER)
     });
@@ -509,9 +513,7 @@ fn launcher_on_after_clear_finds_the_new_session_and_a_tile_follows_a_clear() {
         assert!(ids.contains(c), "{c} continues a recorded task");
     }
 
-    t.keys("\x03");
-    std::thread::sleep(Duration::from_millis(300));
-    t.keys("\x03");
+    t.ctrl_c_twice();
     let end = Instant::now() + Duration::from_secs(30);
     while t.child.try_wait().ok().flatten().is_none() && Instant::now() < end {
         std::thread::sleep(Duration::from_millis(100));

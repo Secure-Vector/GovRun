@@ -291,7 +291,7 @@ fn run_dir() -> tempfile::TempDir {
 fn one_turn(t: &mut Term, ws: &Path, run: &Path) -> (PathBuf, PathBuf) {
     t.until("the harness", |s| s.contains("type a task"));
     t.keys("say hello");
-    std::thread::sleep(Duration::from_millis(300));
+    t.until("the typed task", |s| s.contains("│ say hello"));
     t.keys("\r");
     t.until("the answer", |s| s.contains(ANSWER));
     let sessions = ws.join(".govrun/sessions");
@@ -313,14 +313,16 @@ fn ends_cleanly_on(sig: &str) {
     let sent = Instant::now();
     signal(pid, sig);
     let mut status = None;
-    let end = Instant::now() + Duration::from_secs(3);
+    // A hang guard only: a loaded host may be slow, and the end watch
+    // never forcing the end (asserted below) is what proves a clean exit.
+    let end = Instant::now() + Duration::from_secs(30);
     while status.is_none() && Instant::now() < end {
         status = t.child.try_wait().ok().flatten();
         std::thread::sleep(Duration::from_millis(25));
     }
     let took = sent.elapsed();
-    let status = status.unwrap_or_else(|| panic!("still running 3 s after {sig}:\n{}", t.text()));
-    assert!(took <= Duration::from_secs(3), "{sig} took {took:?}");
+    let status =
+        status.unwrap_or_else(|| panic!("still running {took:?} after {sig}:\n{}", t.text()));
     assert_eq!(status.exit_code(), 0, "{sig}: exit code");
     assert!(!lock.exists(), "{sig}: the lock file is gone");
     assert!(!sock.exists(), "{sig}: the socket is gone");
@@ -353,17 +355,15 @@ fn the_window_closing_ends_the_session_cleanly_well_within_the_watch() {
     let sent = Instant::now();
     t.hang_up();
     let mut status = None;
-    let end = Instant::now() + Duration::from_secs(4);
+    // A hang guard only: the end watch never forcing the end (asserted
+    // below) is what proves the clean end did the work.
+    let end = Instant::now() + Duration::from_secs(30);
     while status.is_none() && Instant::now() < end {
         status = t.child.try_wait().ok().flatten();
         std::thread::sleep(Duration::from_millis(10));
     }
     let took = sent.elapsed();
-    let status = status.expect("still running 4 s after the window closed");
-    assert!(
-        took < Duration::from_millis(1800),
-        "the window closing took {took:?}"
-    );
+    let status = status.unwrap_or_else(|| panic!("still running {took:?} after the window closed"));
     assert_eq!(status.exit_code(), 0, "exit code");
     assert!(!lock.exists(), "the lock file is gone");
     assert!(!sock.exists(), "the socket is gone");

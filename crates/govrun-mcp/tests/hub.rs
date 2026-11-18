@@ -213,7 +213,12 @@ fn the_server_dies_with_the_hub() {
     let _ = h.specs();
     let pid = h.pid("files").unwrap() as i32;
     drop(h);
-    std::thread::sleep(Duration::from_millis(100));
+    // The kill and the reap may lag on a loaded host: up to 10 s.
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    // SAFETY: signal 0 only checks existence.
+    while unsafe { libc_kill(pid) } == 0 && std::time::Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(20));
+    }
     // SAFETY: signal 0 only checks existence.
     assert!(
         unsafe { libc_kill(pid) } != 0,

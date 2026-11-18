@@ -1080,15 +1080,16 @@ async fn a_slow_steady_stream_outlives_the_idle_limit_and_a_stalled_one_does_not
             "claude-sonnet-5",
         )
         .unwrap()
-        .with_read_timeout(Duration::from_millis(400))
+        .with_read_timeout(Duration::from_secs(2))
     };
-    // 1.5 s in all, an event every 100 ms: never 400 ms without one.
-    let slow = provider(paced_server(100, Some(12)));
+    // About 3.5 s in all, an event every 100 ms: longer than the 2 s limit
+    // overall, yet never near 2 s without one (20x slack for a slow host).
+    let slow = provider(paced_server(100, Some(30)));
     let r = slow
         .complete(&sample_request(), &mut VecSink::default())
         .await
         .unwrap();
-    assert_eq!(r.blocks, vec![Block::Text("ab".repeat(12))]);
+    assert_eq!(r.blocks, vec![Block::Text("ab".repeat(30))]);
     let stalled = provider(paced_server(100, None));
     let e = stalled
         .complete(&sample_request(), &mut VecSink::default())

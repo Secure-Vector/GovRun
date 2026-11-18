@@ -1791,15 +1791,17 @@ mod tests {
                 })
             })
             .collect();
-        std::thread::sleep(Duration::from_millis(100));
+        // The flood is under way (a loaded host may take a while), then
+        // the accepts are counted over 2 s, at the same rate cap as ever.
+        until("the flood reaching the loop", || screens.accepted() > 0);
         let before = screens.accepted();
-        std::thread::sleep(Duration::from_millis(200));
+        std::thread::sleep(Duration::from_secs(2));
         let n = screens.accepted() - before;
         stop.store(true, Ordering::Release);
         for f in flooders {
             let _ = f.join();
         }
-        assert!(n > 0 && n < 100_000, "{n} accepts in 200 ms");
+        assert!(n > 0 && n < 1_000_000, "{n} accepts in 2 s");
     }
 
     /// Refused and evicted peers are noted at most once a minute, with

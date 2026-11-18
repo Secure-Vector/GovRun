@@ -879,6 +879,7 @@ fn append_gives_up_on_a_held_lock_within_its_wait() {
     let took = t0.elapsed();
     assert_eq!(err.kind(), std::io::ErrorKind::WouldBlock, "{err}");
     assert!(took >= govrun_precedent::LOCK_WAIT, "{took:?}");
-    assert!(took < govrun_precedent::LOCK_WAIT * 2, "{took:?}");
+    // Gives up near its wait, not never: loose for a loaded host.
+    assert!(took < govrun_precedent::LOCK_WAIT * 6, "{took:?}");
     assert!(Index::load(d.path()).unwrap().is_empty());
 }

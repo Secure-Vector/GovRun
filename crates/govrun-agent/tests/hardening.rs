@@ -397,10 +397,11 @@ async fn interrupted_streams_are_charged_and_the_budget_stops_the_session() {
 
 // ---- 8 a crash keeps the spend ---------------------------------------------
 
-/// Answers from a script, then never answers again.
+/// Answers from a script, then never answers again (and says so).
 struct ThenStall {
     model: ModelInfo,
     script: Mutex<VecDeque<Response>>,
+    stalled: Arc<tokio::sync::Notify>,
 }
 
 #[async_trait::async_trait]
@@ -416,7 +417,10 @@ impl Provider for ThenStall {
         let next = self.script.lock().unwrap().pop_front();
         match next {
             Some(r) => Ok(r),
-            None => std::future::pending().await,
+            None => {
+                self.stalled.notify_one();
+                std::future::pending().await
+            }
         }
     }
 }
@@ -431,23 +435,28 @@ async fn a_crash_after_two_calls_keeps_both_on_replay() {
     let mut second = tools("", &[read("r2", "b.rs")]);
     second.usage = usage(100_000);
     let mut deps = rig.deps(&Setup::default());
+    let stalled = Arc::new(tokio::sync::Notify::new());
     deps.provider = Arc::new(ThenStall {
         model: govrun_provider::Catalog::bundled()
             .get(MODEL)
             .unwrap()
             .clone(),
         script: Mutex::new(vec![first, second].into()),
+        stalled: stalled.clone(),
     });
     let mut agent = Agent::from_deps(rig.config(), deps).unwrap();
-    let killed = tokio::time::timeout(
-        std::time::Duration::from_millis(500),
-        agent.run_turn("two reads", go()),
-    )
-    .await;
-    assert!(
-        killed.is_err(),
-        "the turn should still be in its third call"
-    );
+    // The turn is dropped (the crash) once its third call has begun.
+    let killed = {
+        let turn = agent.run_turn("two reads", go());
+        tokio::pin!(turn);
+        tokio::select! {
+            _ = &mut turn => false,
+            r = tokio::time::timeout(std::time::Duration::from_secs(30), stalled.notified()) => {
+                r.is_ok()
+            }
+        }
+    };
+    assert!(killed, "the turn should still be in its third call");
     let spent = agent.session_cost();
     assert!(spent > 0);
     let mut l = ledger(Budget::default());

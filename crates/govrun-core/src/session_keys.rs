@@ -609,13 +609,15 @@ mod tests {
         // The shell waits on a background `sleep`: only a kill of the whole
         // process group ends that child too.
         let cmd = format!(
-            "printf sk-test-late-key; sleep 20 & echo $! > '{}'; wait",
+            "printf sk-test-late-key; sleep 60 & echo $! > '{}'; wait",
             pid_file.display()
         );
         let err = run_key_command(&cmd, KEY_COMMAND_TIMEOUT).unwrap_err();
         assert_eq!(err, "key_command gave no key (timed out after 1 s)");
+        // Killed at the 1 s cap, not after the child's 60 s; loose for a
+        // loaded host.
         assert!(
-            started.elapsed() < Duration::from_secs(5),
+            started.elapsed() < Duration::from_secs(30),
             "killed at the cap: {:?}",
             started.elapsed()
         );

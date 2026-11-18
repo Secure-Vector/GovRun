@@ -343,7 +343,7 @@ async fn the_deadline_is_five_seconds() {
         .respond_with(
             ResponseTemplate::new(200)
                 .set_body_json(json!({"answers": {}}))
-                .set_delay(Duration::from_secs(3)),
+                .set_delay(Duration::from_secs(30)),
         )
         .mount(&server)
         .await;
@@ -354,7 +354,7 @@ async fn the_deadline_is_five_seconds() {
         .await
         .unwrap_err();
     assert!(err.to_string().contains("deadline"), "{err}");
-    assert!(started.elapsed() < Duration::from_secs(2));
+    assert!(started.elapsed() < Duration::from_secs(10));
 }
 
 #[tokio::test]

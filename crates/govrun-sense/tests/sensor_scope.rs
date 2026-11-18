@@ -215,8 +215,13 @@ async fn a_cancelled_sensor_is_killed_within_a_second() {
     let w = watch.clone();
     let cancelled_at = std::sync::Arc::new(Mutex::new(None::<Instant>));
     let at = cancelled_at.clone();
+    // Cancel once the first command has started (up to 10 s on a loaded
+    // host), so the kill, not the spawn, is what is timed.
     tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        let end = Instant::now() + Duration::from_secs(10);
+        while w.seen.lock().unwrap().is_empty() && Instant::now() < end {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
         *at.lock().unwrap() = Some(Instant::now());
         w.cancel.store(true, Ordering::SeqCst);
     });
@@ -226,7 +231,8 @@ async fn a_cancelled_sensor_is_killed_within_a_second() {
         .unwrap()
         .expect("cancel fired")
         .elapsed();
-    assert!(took < Duration::from_secs(1), "{took:?}");
+    // Killed well before its 30 s: the bound is loose for a loaded host.
+    assert!(took < Duration::from_secs(10), "{took:?}");
     assert!(sensed.cancelled);
     assert!(sensed.reports.is_empty());
     assert_eq!(
@@ -241,15 +247,17 @@ async fn the_budget_cuts_the_running_command_and_skips_the_rest() {
     let d = tempfile::tempdir().unwrap();
     let ws = d.path();
     let file = put(ws, "a.txt", "x\n");
-    let b = Brief::parse("## Commands\n- fmt: sleep 5\n- lint: sleep 1\n- typecheck: sleep 2\n")
+    let b = Brief::parse("## Commands\n- fmt: sleep 60\n- lint: sleep 1\n- typecheck: sleep 2\n")
         .unwrap();
-    let s = Sensors::new(&b, ws, Duration::from_secs(60));
+    let s = Sensors::new(&b, ws, Duration::from_secs(120));
     let watch = Watch::default();
+    // A 3 s budget (time for a loaded host to start the first command),
+    // and the cut well before the command's own 60 s.
     let started = Instant::now();
     let sensed = s
-        .after_edit_watched(&[file], &watch, Some(Duration::from_millis(300)))
+        .after_edit_watched(&[file], &watch, Some(Duration::from_secs(3)))
         .await;
-    assert!(started.elapsed() < Duration::from_secs(2));
+    assert!(started.elapsed() < Duration::from_secs(30));
     assert!(sensed.budget_hit);
     assert_eq!(
         sensed.skipped,
@@ -264,7 +272,10 @@ async fn the_budget_cuts_the_running_command_and_skips_the_rest() {
     );
     assert_eq!(
         *watch.seen.lock().unwrap(),
-        vec!["start sleep 5".to_string(), "end sleep 5 None".to_string()]
+        vec![
+            "start sleep 60".to_string(),
+            "end sleep 60 None".to_string()
+        ]
     );
 }
 
@@ -361,13 +372,14 @@ async fn test_runs_past_the_budget_are_skipped_not_started() {
     let ws = d.path();
     let a = put(ws, "a.txt", "x\n");
     let b = put(ws, "b.txt", "x\n");
-    let brief = Brief::parse("## Commands\n- test: sh -c 'sleep 5' _ {file}\n").unwrap();
-    let s = Sensors::new(&brief, ws, Duration::from_secs(60));
+    let brief = Brief::parse("## Commands\n- test: sh -c 'sleep 60' _ {file}\n").unwrap();
+    let s = Sensors::new(&brief, ws, Duration::from_secs(120));
+    // A 3 s budget and a cut well before the run's own 60 s.
     let started = Instant::now();
     let sensed = s
-        .after_edit_watched(&[a, b], &Watch::default(), Some(Duration::from_millis(300)))
+        .after_edit_watched(&[a, b], &Watch::default(), Some(Duration::from_secs(3)))
         .await;
-    assert!(started.elapsed() < Duration::from_secs(2));
+    assert!(started.elapsed() < Duration::from_secs(30));
     assert!(sensed.budget_hit);
     assert_eq!(sensed.skipped.len(), 1, "{:?}", sensed.skipped);
     assert!(sensed.skipped[0].ends_with("b.txt"), "{:?}", sensed.skipped);

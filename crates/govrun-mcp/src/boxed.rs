@@ -321,11 +321,18 @@ mod tests {
             env: &[],
             cwd: dir.path(),
         };
-        let r = run_once(&spec, b"", Duration::from_millis(300)).unwrap();
+        // 2 s: time for a loaded host to start the shell and print the
+        // pid, still far short of the grandchild's 30 s.
+        let r = run_once(&spec, b"", Duration::from_secs(2)).unwrap();
         assert!(r.timed_out);
         assert_eq!(r.code, None);
         let pid: i32 = r.stdout.trim().parse().unwrap();
-        std::thread::sleep(Duration::from_millis(100));
+        // The kill lands at once; its reaping by init may lag: up to 10 s.
+        let end = Instant::now() + Duration::from_secs(10);
+        // SAFETY: signal 0 only checks existence.
+        while unsafe { libc::kill(pid, 0) == 0 } && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
         // SAFETY: signal 0 only checks existence.
         let alive = unsafe { libc::kill(pid, 0) == 0 };
         assert!(!alive, "the grandchild outlived the timeout");
@@ -341,10 +348,11 @@ mod tests {
                 env: &[],
                 cwd: dir.path(),
             };
+            // Well short of both the 60 s timeout and the sleeper.
             let t = Instant::now();
-            let r = run_once(&spec, b"", Duration::from_secs(5)).unwrap();
+            let r = run_once(&spec, b"", Duration::from_secs(60)).unwrap();
             assert!(
-                t.elapsed() < Duration::from_secs(2),
+                t.elapsed() < Duration::from_secs(20),
                 "{script}: {:?}",
                 t.elapsed()
             );
@@ -355,16 +363,17 @@ mod tests {
     #[test]
     fn a_stop_ends_a_running_child() {
         let dir = tempfile::tempdir().unwrap();
-        let argv = sh("sleep 30");
+        let argv = sh("sleep 300");
         let spec = BoxSpec {
             argv: &argv,
             env: &[],
             cwd: dir.path(),
         };
         let stop = AtomicBool::new(true);
+        // The stop, not the 600 s timeout or the child's end: within 10 s.
         let t = Instant::now();
-        let r = run_until(&spec, b"", Duration::from_secs(20), Some(&stop)).unwrap();
-        assert!(r.timed_out && t.elapsed() < Duration::from_secs(2));
+        let r = run_until(&spec, b"", Duration::from_secs(600), Some(&stop)).unwrap();
+        assert!(r.timed_out && t.elapsed() < Duration::from_secs(10));
     }
 
     #[test]

@@ -130,13 +130,32 @@ fn folding_never_shifts_the_tail() {
 
 #[test]
 fn only_absolute_path_entries_are_searched() {
-    let dir = tempfile::tempdir().unwrap();
+    // A relative PATH entry that names, from the folder the tests run in,
+    // a folder holding `bash.exe` (the cwd itself is never changed: it is
+    // shared by every test in this binary). Under cargo's target tmp dir,
+    // so it is on the same drive as the cwd on Windows too.
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     std::fs::write(dir.path().join("bash.exe"), "").unwrap();
     let here = std::env::current_dir().unwrap();
-    std::env::set_current_dir(dir.path()).unwrap();
-    let path = std::ffi::OsString::from(".");
-    let found = find_program("bash", &path, &[".exe"]);
-    std::env::set_current_dir(here).unwrap();
+    let there = dir.path();
+    let common = here
+        .components()
+        .zip(there.components())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let mut rel = std::path::PathBuf::new();
+    for _ in here.components().skip(common) {
+        rel.push("..");
+    }
+    for c in there.components().skip(common) {
+        rel.push(c);
+    }
+    assert!(rel.is_relative(), "{rel:?}");
+    assert!(
+        rel.join("bash.exe").is_file(),
+        "the entry names it: {rel:?}"
+    );
+    let found = find_program("bash", rel.as_os_str(), &[".exe"]);
     assert_eq!(found, None, "a relative PATH entry never wins");
 }
 

@@ -989,6 +989,15 @@ mod pty_tests {
         }
     }
 
+    /// Waits up to 10 s for the shell's `ready` line: its traps are set.
+    fn wait_ready(screen: &Arc<Mutex<vt100::Parser>>) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !lock(screen).screen().contents().contains("ready") {
+            assert!(Instant::now() < deadline, "the shell never got ready");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     #[test]
     fn echo_reaches_the_screen() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -1027,7 +1036,7 @@ mod pty_tests {
             OwnedPty::spawn(
                 id,
                 audit.clone(),
-                &sh("trap 'exit 0' TERM; while :; do sleep 0.05; done"),
+                &sh("trap 'exit 0' TERM; echo ready; while :; do sleep 0.05; done"),
                 &std::env::temp_dir(),
                 10,
                 40,
@@ -1075,8 +1084,8 @@ mod pty_tests {
 
         // Only the view is killed: the running task is closed at once.
         let a = Uuid::new_v4();
-        let (mut pa, _s) = spawn(&audit, a, None);
-        std::thread::sleep(Duration::from_millis(200));
+        let (mut pa, sa) = spawn(&audit, a, None);
+        wait_ready(&sa);
         finalize_abrupt_where(|id| id == a, Duration::from_secs(5));
         assert_eq!(finishes(&audit, a), [Some(FinishReason::Interrupted)]);
         pa.stop();
@@ -1095,8 +1104,8 @@ mod pty_tests {
         // abrupt exit waits for it, and it reads `interrupted`.
         let b = Uuid::new_v4();
         let (tx, rx) = std::sync::mpsc::channel();
-        let (pb, _s) = spawn(&audit, b, Some(rx));
-        std::thread::sleep(Duration::from_millis(200));
+        let (pb, sb) = spawn(&audit, b, Some(rx));
+        wait_ready(&sb);
         let pid = libc::pid_t::try_from(pb.pid.expect("pid")).expect("pid");
         // SAFETY: kill only sends a signal, to the child this test spawned.
         unsafe {
@@ -1126,10 +1135,10 @@ mod pty_tests {
         let audit = LocalAudit::open(dir.path()).expect("audit");
         let dirty = Arc::new(AtomicBool::new(false));
         // The shell ignores SIGHUP, so the stop has to escalate to SIGTERM.
-        let (mut pty, _screen) = OwnedPty::spawn(
+        let (mut pty, screen) = OwnedPty::spawn(
             Uuid::new_v4(),
             audit,
-            &sh("trap '' HUP; sleep 30 & wait"),
+            &sh("trap '' HUP; echo ready; sleep 30 & wait"),
             &std::env::temp_dir(),
             10,
             40,
@@ -1137,10 +1146,10 @@ mod pty_tests {
             |_| {},
         )
         .expect("spawn");
-        std::thread::sleep(Duration::from_millis(200));
+        wait_ready(&screen);
         pty.stop();
         assert_eq!(pty.stop_state(), StopState::Stopping);
-        let deadline = Instant::now() + Duration::from_secs(8);
+        let deadline = Instant::now() + Duration::from_secs(30);
         while pty.exit_code().is_none() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(50));
         }

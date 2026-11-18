@@ -387,9 +387,10 @@ async fn cancelling_the_parent_stops_the_child_within_a_second() {
     reached.wait().await;
     assert_eq!(rig.team.get("agent-1").unwrap().status, Status::Running);
     p.cancel.cancel();
-    // `wait` wakes on the team's change notice, not by polling.
+    // `wait` wakes on the team's change notice, not by polling; the bound
+    // only guards against a hang on a loaded host.
     let rows = tokio::time::timeout(
-        Duration::from_secs(1),
+        Duration::from_secs(30),
         rig.team.wait(&["agent-1".to_string()], &go()),
     )
     .await

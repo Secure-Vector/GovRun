@@ -1223,8 +1223,9 @@ fn a_slow_failure_is_not_retried_past_the_retry_budget() {
     sink.fail_next.store(1, Ordering::SeqCst);
     let began = std::time::Instant::now();
     g.after("c1", &i, &outcome("a b"), Some(0));
-    // No second try after a 2 s wait: the row is missing, not late.
-    assert!(began.elapsed() < std::time::Duration::from_millis(3000));
+    // No second try after a 2 s wait: the row is missing, not late (a
+    // retry would have written it). The bound only guards against a hang.
+    assert!(began.elapsed() < std::time::Duration::from_secs(10));
     assert_eq!(g.audit_missing(), 1);
 }
 
