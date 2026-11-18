@@ -856,13 +856,53 @@ pub(crate) fn shell_mount_unplaceable(t: &str) -> bool {
     }
     let lower = t.to_ascii_lowercase();
     let first = lower[1..].split(['/', '\\']).next().unwrap_or("");
-    let stream = matches!(
-        lower.as_str(),
+    matches!(first, "tmp" | "usr" | "bin" | "etc" | "home" | "dev") && !stream_text(&lower)
+}
+
+/// [`stream_text`] of `t` as the disk reads names: case folds on Windows
+/// and macOS; elsewhere `/DEV/NULL` is a file of its own.
+pub(crate) fn stream_name(t: &str) -> bool {
+    if cfg!(any(windows, target_os = "macos")) {
+        stream_text(&t.to_ascii_lowercase())
+    } else {
+        stream_text(t)
+    }
+}
+
+/// Whether `lower` (lower-cased text) is exactly a stream device and
+/// nothing more: `/dev/null`, `/dev/stdout`, `/dev/stderr`, `/dev/stdin`,
+/// `/dev/tty`, `/dev/fd/N` with N all digits, or `/dev/tcp/host/port` and
+/// `/dev/udp/host/port` with a plain host and a numeric port. Anything
+/// longer, climbing (`..`) or carrying a pattern (`{..,..}`, `*`, `$x`) is
+/// a path: it is placed and judged like any other.
+pub(crate) fn stream_text(lower: &str) -> bool {
+    if matches!(
+        lower,
         "/dev/null" | "/dev/stdout" | "/dev/stderr" | "/dev/stdin" | "/dev/tty"
-    ) || ["/dev/fd/", "/dev/tcp/", "/dev/udp/"]
-        .iter()
-        .any(|d| lower.starts_with(d));
-    matches!(first, "tmp" | "usr" | "bin" | "etc" | "home" | "dev") && !stream
+    ) {
+        return true;
+    }
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if let Some(n) = lower.strip_prefix("/dev/fd/") {
+        return digits(n);
+    }
+    let Some(rest) = lower
+        .strip_prefix("/dev/tcp/")
+        .or_else(|| lower.strip_prefix("/dev/udp/"))
+    else {
+        return false;
+    };
+    let mut parts = rest.split('/');
+    let (Some(host), Some(port), None) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    let plain = !host.is_empty()
+        && host != "."
+        && host != ".."
+        && host.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b':' | b'[' | b']')
+        });
+    plain && digits(port)
 }
 
 /// Whether `t`, a drive-relative path (`C:x`, `C:..\x`), names a drive

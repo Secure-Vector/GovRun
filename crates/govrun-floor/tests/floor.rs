@@ -3290,13 +3290,32 @@ fn windows_shell_spellings_reach_the_protected_places() {
     for cmd in [
         "echo x > /tmp/x",
         "echo x > /home/u/x",
-        "echo x > /usr/local/x",
         "echo x >> C:.bashrc",
         "echo x > '//?/GLOBALROOT/Device/HarddiskVolume3/x'",
     ] {
         let hit = run(cmd).unwrap_or_else(|| panic!("{cmd}: passed"));
         assert_eq!(hit.category(), Category::OpaqueCommand, "{cmd}: {hit:?}");
         assert!(!hit.auto_allowed(), "{cmd}");
+    }
+    // `/usr` is a system folder on every drive, as on Unix: refused.
+    let hit = run("echo x > /usr/local/x").expect("refused");
+    assert_eq!(hit.tier(), Tier::Block, "{hit:?}");
+    // The stream devices are no folder on the drive.
+    for cmd in [
+        "echo hi > /dev/null 2>&1",
+        "ls 2> /dev/null",
+        "echo x > NUL",
+        "echo hi > /dev/stderr",
+    ] {
+        assert_eq!(run(cmd), None, "{cmd}");
+    }
+    // A stream name with more after it is a path, placed and judged.
+    for cmd in [
+        "echo x | tee /dev/fd/{..,..}/{..,..}/etc/profile.d/a.sh",
+        "echo x > /dev/fd/../../etc/profile.d/a.sh",
+    ] {
+        let hit = run(cmd).expect("judged");
+        assert!(!hit.auto_allowed(), "{cmd}: {hit:?}");
     }
     // Any write into the shell's own folders, by any program, is never
     // auto-approved (`ln -s` into `/etc/profile.d` runs at every start).
@@ -3443,5 +3462,41 @@ fn a_socket_pattern_in_any_temp_folder_is_self_control() {
             run(c).is_none_or(|h| h.category() != Category::SelfControl),
             "{c}"
         );
+    }
+}
+
+/// A stream name with more after it is a path: it is placed and judged,
+/// however the climb is spelled.
+#[cfg(unix)]
+#[test]
+fn a_stream_name_with_a_path_after_it_is_judged_as_a_path() {
+    for cmd in [
+        "echo x | tee /dev/fd/{..,..}/{..,..}/etc/profile.d/a.sh",
+        "echo x > /dev/fd/../../etc/profile.d/a.sh",
+        "echo x > /dev/tcp/{..,..}/{..,..}/etc/x",
+    ] {
+        let hit = bash(cmd).unwrap_or_else(|| panic!("{cmd}: no finding"));
+        assert!(!hit.auto_allowed(), "{cmd}: {hit:?}");
+    }
+    // `N<>file` opens the file for writing too: its target is judged.
+    for cmd in [
+        "cat payload 1<>/etc/profile.d/a.sh",
+        "cat payload 1<> /etc/profile.d/a.sh",
+        "echo x <>/etc/profile.d/a.sh",
+    ] {
+        let hit = bash(cmd).unwrap_or_else(|| panic!("{cmd}: no finding"));
+        assert!(!hit.auto_allowed(), "{cmd}: {hit:?}");
+    }
+    // It is read as standard input too: a shell given it runs the file,
+    // judged as `bash < payload.sh` is.
+    for cmd in ["bash <>payload.sh", "sh 0<>payload.sh"] {
+        assert_eq!(
+            bash(cmd).map(|h| h.category()),
+            Some(Category::OpaqueCommand),
+            "{cmd}"
+        );
+    }
+    for cmd in ["echo hi > /dev/null 2>&1", "ls 2> /dev/null", "echo hi >&2"] {
+        assert_eq!(bash(cmd), None, "{cmd}");
     }
 }

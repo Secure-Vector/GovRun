@@ -4598,21 +4598,13 @@ mod tests {
             .find(|l| !l.trim().is_empty())
             .expect("an npm first line");
         assert_eq!(npm_first, govrun_tui::LEAD);
-        let optional = readme
-            .find("## Optional: running other harnesses")
-            .expect("the optional section");
-        let top = &readme[..optional];
-        // The other engines wait for the optional section; the launcher
-        // is how a session grows, so it is named on
-        // top.
+        // The README is about the harness alone: no other engine and no
+        // launcher is named in it (they have their own page in `docs/`).
         for name in ["Claude Code", "Codex", "Gemini CLI", "OpenCode"] {
-            assert!(!top.contains(name), "{name} before the optional section");
+            assert!(!readme.contains(name), "{name} in the README");
         }
-        assert!(top.contains("`n` or `/launcher` adds a session"), "{top}");
-        assert!(
-            !top.contains('|') || !top.contains("| Engine |"),
-            "no engine table on top"
-        );
+        assert!(!readme.to_lowercase().contains("launcher"), "the launcher");
+        assert!(!readme.contains("| Engine |"), "no engine table");
         let npm = include_str!("../../../npm/package.json");
         assert!(npm.contains(govrun_tui::LEAD), "npm description");
         assert!(

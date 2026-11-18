@@ -744,10 +744,21 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         obs.emit(tool_call("ls"));
-        let (line, _) = rx
-            .recv_timeout(Duration::from_secs(3))
-            .expect("call-audit request");
-        assert!(line.starts_with("POST /api/tool-permissions/call-audit "));
+        // Other requests the client makes once connected (a probe that
+        // sends nothing, the synced overrides) may come first: the
+        // call-audit is waited for, with a deadline.
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            let (line, _) = rx.recv_timeout(left).expect("call-audit request");
+            if line.starts_with("POST /api/tool-permissions/call-audit ") {
+                break;
+            }
+            assert!(
+                line.is_empty() || line.starts_with("GET /api/") || line.starts_with("POST /api/"),
+                "an unexpected request: {line}"
+            );
+        }
         link.stop();
     }
 

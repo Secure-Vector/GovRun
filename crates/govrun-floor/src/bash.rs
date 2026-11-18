@@ -29,7 +29,7 @@ const BREAKS: &[&str] = &[
 ];
 /// Tokens that pipe one segment into the next.
 const PIPES: &[&str] = &["|", "|&"];
-const IN_REDIRECTS: &[&str] = &["<", "<<", "<<<"];
+const IN_REDIRECTS: &[&str] = &["<", "<>", "<<", "<<<"];
 
 const KEYWORDS: &[&str] = &[
     "do", "then", "else", "elif", "if", "while", "until", "!", "time", "{", "}",
@@ -1099,6 +1099,8 @@ fn segments(argv: &[String]) -> Vec<Seg> {
         Append,
         /// `<`: a file on standard input.
         InFile,
+        /// `<>`: a file opened for reading and writing, so also a target.
+        ReadWrite,
         /// `<<`: the delimiter word.
         InDelim,
         /// `<<<`: a string on standard input.
@@ -1235,6 +1237,14 @@ fn segments(argv: &[String]) -> Vec<Seg> {
                 pending = Pending::None;
                 continue;
             }
+            Pending::ReadWrite => {
+                // Read as standard input too: `bash <>payload.sh` runs it.
+                cur.ins.push(t.to_string());
+                cur.stdin_files.push(t.to_string());
+                cur.outs.push(t.to_string());
+                pending = Pending::None;
+                continue;
+            }
             Pending::InDelim => {
                 cur.ins.push(t.to_string());
                 pending = Pending::None;
@@ -1252,6 +1262,7 @@ fn segments(argv: &[String]) -> Vec<Seg> {
             pending = match t {
                 "<<" => Pending::InDelim,
                 "<<<" => Pending::InString,
+                "<>" => Pending::ReadWrite,
                 _ => Pending::InFile,
             };
             continue;
@@ -1968,8 +1979,10 @@ fn tamper(segs: &[Seg], heads: &[Head], ctx: &Context, out: &mut Found) {
             // `chmod`, `rm`, an unknown tool), the floor cannot place it.
             // An operand only read (`dd if=`, `ssh -i`) is no such target,
             // unless a redirect also writes it.
-            let read = only_read(prog.as_deref(), args(s, h), &t) && !s.outs.contains(&t);
-            if cfg!(windows) && shell_mount_unplaceable(&t) && !read {
+            if cfg!(windows)
+                && shell_mount_unplaceable(&t)
+                && !(only_read(prog.as_deref(), args(s, h), &t) && !s.outs.contains(&t))
+            {
                 never_auto(
                     out,
                     Category::OpaqueCommand,
@@ -3246,31 +3259,43 @@ fn self_control(s: &Seg, h: &Head, ctx: &Context, out: &mut Found) {
         })
         .cloned()
         .collect();
-    let temps = temp_roots(ctx);
-    // The shell is in a temp folder: a bare `govrun-…` word lands there.
-    let cwd_is_temp = s
+    // The temp folders are worked out only for a word, or a folder the
+    // shell is in, that names `govrun-`: nothing else can be the sockets,
+    // and a command of thousands of words stays cheap.
+    let temps: std::cell::OnceCell<Vec<PathBuf>> = std::cell::OnceCell::new();
+    let cwd_names = s
         .cwd
         .as_deref()
-        .is_some_and(|c| temps.iter().any(|t| same_protected_path(&normalize(c), t)));
+        .is_some_and(|c| fold_name(&c.to_string_lossy()).contains("govrun-"));
     for w in s.words.iter().chain(&s.outs).chain(&s.ins) {
         let t = fold_name(w).replace(['{', '}', '"', '\''], "");
         // Braces kept: `govrun-{501,x}` and `govrun-{500..502}` are patterns.
         let braced = fold_name(w).replace(['"', '\''], "");
-        let resolved = resolve(w, ctx, s.cwd.as_deref());
+        let names = cwd_names || braced.contains("govrun-");
+        let resolved = (names || !short.is_empty())
+            .then(|| resolve(w, ctx, s.cwd.as_deref()))
+            .flatten();
         let in_short = !short.is_empty()
             && resolved
                 .as_ref()
                 .is_some_and(|p| short.iter().any(|d| is_under_protected(p, d)));
         // However the temp folder was spelled (`$TMPDIR/govrun-*`, or a
         // bare `govrun-{501,0}` from inside it), the name is judged.
-        let in_temp = resolved
-            .as_ref()
-            .is_some_and(|p| temp_socket_like(p, &temps));
+        let in_temp = names
+            && resolved
+                .as_ref()
+                .is_some_and(|p| temp_socket_like(p, temps.get_or_init(|| temp_roots(ctx))));
         let bare = braced.trim_start_matches("./");
-        let bare_in_temp = cwd_is_temp
-            && bare
-                .strip_prefix("govrun-")
-                .is_some_and(|r| socket_name_or_pattern(r.split('/').next().unwrap_or("")));
+        // The shell is in a temp folder: a bare `govrun-…` word lands there.
+        let bare_in_temp = bare
+            .strip_prefix("govrun-")
+            .is_some_and(|r| socket_name_or_pattern(r.split('/').next().unwrap_or("")))
+            && s.cwd.as_deref().is_some_and(|c| {
+                temps
+                    .get_or_init(|| temp_roots(ctx))
+                    .iter()
+                    .any(|t| same_protected_path(&normalize(c), t))
+            });
         let sockets = (t.contains("$xdg_runtime_dir/govrun")
             || (t.contains("/run/user/") && t.contains("/govrun"))
             || t.contains("/govrun/run")
@@ -3654,7 +3679,9 @@ fn write_outside(s: &Seg, h: &Head, ctx: &Context, out: &mut Found) {
     let temps = temp_roots(ctx);
     let mut asked = false;
     for t in targets {
-        if resolve(&t, ctx, s.cwd.as_deref()).is_some_and(|p| is_stream(&p)) {
+        // A stream device by its text, before any placing: on Windows a
+        // rooted `/dev/null` would land on the drive's `\dev`.
+        if stream_target(&t) || resolve(&t, ctx, s.cwd.as_deref()).is_some_and(|p| is_stream(&p)) {
             continue;
         }
         let placed = place(&t, ctx, s.cwd.as_deref(), true);
@@ -4345,15 +4372,21 @@ fn tar_writes(a: &[String]) -> Vec<String> {
 }
 
 /// What a redirect names that is not a file: `/dev/null`, `/dev/stdout`,
-/// `/dev/stderr`, `/dev/tty`, `/dev/fd/N`, and bash's `/dev/tcp/...` and
-/// `/dev/udp/...` sockets (judged as network by [`dev_socket`]).
+/// `/dev/stderr`, `/dev/stdin`, `/dev/tty`, `/dev/fd/N`, and bash's
+/// `/dev/tcp/host/port` and `/dev/udp/host/port` sockets (judged as
+/// network by [`dev_socket`]). Exactly these: `/dev/fd/{..,..}/x` is a path.
 fn is_stream(p: &Path) -> bool {
-    matches!(
-        p.to_str(),
-        Some("/dev/null" | "/dev/stdout" | "/dev/stderr" | "/dev/tty")
-    ) || p.starts_with("/dev/fd")
-        || p.starts_with("/dev/tcp")
-        || p.starts_with("/dev/udp")
+    p.to_str().is_some_and(crate::stream_name)
+}
+
+/// A redirect or write target that is a stream device, read from its text
+/// alone, before any placing (on Windows a rooted `/dev/null` would land
+/// on the drive's `\dev`). The same exact names as [`is_stream`]. `NUL`
+/// and `CON` are not among them: the shell there writes a plain file of
+/// that name, so they are placed like any file.
+pub(crate) fn stream_target(t: &str) -> bool {
+    let t = t.trim_matches(|c| c == '"' || c == '\'');
+    crate::stream_name(t)
 }
 
 /// The system temp folder, the one place outside the workspace a shell
@@ -5590,6 +5623,51 @@ mod operand_tests {
 
     fn words(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn stream_devices_are_known_by_their_text() {
+        for t in [
+            "/dev/null",
+            "'/dev/null'",
+            "/dev/stderr",
+            "/dev/stdin",
+            "/dev/tty",
+            "/dev/fd/3",
+            "/dev/tcp/example.com/443",
+            "/dev/udp/10.0.0.1/53",
+        ] {
+            assert!(stream_target(t), "{t}");
+            assert!(is_stream(Path::new(t.trim_matches('\''))), "{t}");
+        }
+        // Another case is the same device only where names fold.
+        assert_eq!(
+            stream_target("/DEV/NULL"),
+            cfg!(any(windows, target_os = "macos"))
+        );
+        for t in [
+            "/dev/sda",
+            "/dev/null/x",
+            "/dev/fd/",
+            "/dev/fd/3/x",
+            "/dev/fd/../../etc/passwd",
+            "/dev/fd/{..,..}/{..,..}/etc/profile.d/a.sh",
+            "/dev/fd/*",
+            "/dev/fd/$x",
+            "/dev/tcp/../../etc/passwd",
+            "/dev/tcp/{..,..}/{..,..}/etc/x",
+            "/dev/tcp/host/80/x",
+            "/dev/tcp/host",
+            "/devx/null",
+            "null",
+            "NUL",
+            "con:",
+            "./nul.txt",
+            r"\dev\null",
+        ] {
+            assert!(!stream_target(t), "{t}");
+            assert!(!is_stream(Path::new(t)), "{t}");
+        }
     }
 
     #[test]

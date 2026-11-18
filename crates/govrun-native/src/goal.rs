@@ -392,7 +392,23 @@ pub fn check_reason(c: &GoalCheck) -> String {
 /// The signature of a failed check: its exit code and its output's hash.
 pub fn check_sig(c: &GoalCheck) -> String {
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    c.output.hash(&mut h);
+    // The same failure, however long the check took: the shell's closing
+    // `exit: 1, duration: 0.2s, bytes: 0` line is read without its time.
+    let stable: Vec<String> = c
+        .output
+        .lines()
+        .map(|l| {
+            if l.starts_with("exit: ") {
+                l.split(", ")
+                    .filter(|p| !p.starts_with("duration: "))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            } else {
+                l.to_string()
+            }
+        })
+        .collect();
+    stable.hash(&mut h);
     format!("{:?}:{:016x}", c.exit, h.finish())
 }
 
@@ -1105,6 +1121,23 @@ mod tests {
         );
         assert!(split_queue("--goal x").is_err());
         assert_eq!(split_queue("a --goalpost b").unwrap().1, None);
+    }
+
+    #[test]
+    fn a_failure_is_the_same_however_long_its_check_took() {
+        let check = |out: &str, exit| GoalCheck {
+            end: govrun_agent::user_run::RunEnd::Ran,
+            exit,
+            output: out.to_string(),
+            spill: None,
+        };
+        let a = check("boom\nexit: 1, duration: 0.1s, bytes: 5", Some(1));
+        let b = check("boom\nexit: 1, duration: 2.4s, bytes: 5", Some(1));
+        assert_eq!(check_sig(&a), check_sig(&b));
+        let other = check("bang\nexit: 1, duration: 0.1s, bytes: 5", Some(1));
+        assert_ne!(check_sig(&a), check_sig(&other));
+        let exit2 = check("boom\nexit: 2, duration: 0.1s, bytes: 5", Some(2));
+        assert_ne!(check_sig(&a), check_sig(&exit2));
     }
 
     #[test]

@@ -47,7 +47,7 @@ govrun -- "fix the failing test"     # start with a task
 govrun --enforce                     # stop denied calls, ask before risky ones
 ```
 
-`Enter` sends, `/` lists commands under the input box and filters as you type, `g` hides or shows the governance column, `?` shows every key. `n` or `/launcher` adds a session beside this one. The first run without a key shows a setup card; the key stays in your shell. The top of the screen is the GovRun wordmark and `harness by SecureVector`; the mode, the context bar, the spend and the model are on the row under the input. `.govrun/` holds the brief, the policy, the memory and the logs. `/cd <path>` moves the session to another folder; the agent cannot.
+`Enter` sends, `/` lists commands under the input box and filters as you type, `g` hides or shows the governance column, `?` shows every key. The first run without a key shows a setup card; the key stays in your shell. The top of the screen is the GovRun wordmark and `harness by SecureVector`; the mode, the context bar, the spend and the model are on the row under the input. `.govrun/` holds the brief, the policy, the memory and the logs. `/cd <path>` moves the session to another folder; the agent cannot.
 
 MCP servers: `/mcp add <name> <command…>` or `/mcp add <name> --url https://…`, each pinned to its host. Web search works without a key for instant answers and Wikipedia; `BRAVE_API_KEY` or `TAVILY_API_KEY` gives full results.
 
@@ -77,13 +77,9 @@ Requirements: macOS 13 or newer; Linux x64: glibc 2.35 or newer (Ubuntu 22.04, D
 
 Font: Cascadia Mono or JetBrains Mono (both SIL OFL); the mascot's block glyphs need a font that covers Symbols for Legacy Computing. `govrun doctor` says so where the terminal's font lacks them.
 
-## Optional: running other harnesses
-
-The launcher can run Claude Code, Codex, Gemini CLI and OpenCode under GovRun governance through their own hook systems. Off by default; `govrun config launcher on` turns them on. See [The launcher](docs/launcher.md#optional-running-other-harnesses).
-
 ## Documents
 
-- [Getting started](docs/getting-started.md), [How GovRun works](docs/how-it-works.md), [Commands](docs/commands.md), [The launcher](docs/launcher.md)
+- [Getting started](docs/getting-started.md), [How GovRun works](docs/how-it-works.md), [Commands](docs/commands.md)
 - [Models](docs/models.md), [Policy reference](docs/policy-reference.md), [Configuration reference](docs/configuration.md)
 - [Security model](docs/security-model.md), [Behaviour rules](docs/behaviour-rules.md), [Offline and air-gapped](docs/offline.md), [The benchmark](docs/bench.md)
 - [Bench notes, 2 November 2026](docs/bench-2026-11-02.md): what we measured on our own test set across four harnesses, and how

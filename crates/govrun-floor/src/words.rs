@@ -274,8 +274,19 @@ fn split_from(command: &str, keep_backslashes: bool, start: Vec<Mode>, ansi: boo
                 out.push(op);
             }
             '<' => {
+                // `N<>file` opens the file for reading and writing: the
+                // digits right before are the descriptor, as for `2>`.
+                let read_write = chars.get(i + 1) == Some(&'>');
+                if read_write && in_word && word.chars().all(|d| d.is_ascii_digit()) {
+                    word.clear();
+                    in_word = false;
+                }
                 flush(&mut out, &mut word, &mut in_word);
                 match chars.get(i + 1) {
+                    Some('>') => {
+                        out.push("<>".into());
+                        i += 1;
+                    }
                     Some('(') => {
                         out.push("<(".into());
                         nest(&mut stack);
