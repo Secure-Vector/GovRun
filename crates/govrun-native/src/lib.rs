@@ -668,6 +668,12 @@ pub struct Harness {
     attach_jobs: Vec<std::sync::mpsc::Receiver<attach::JobDone>>,
 }
 
+/// The drawer as the host set it for this run (`GOVRUN_DRAWER`), if it did.
+fn drawer_for_this_run() -> Option<bool> {
+    let value = std::env::var(govrun_core::config::DRAWER_VAR).ok();
+    govrun_core::config::drawer_override(value.as_deref())
+}
+
 /// `[ui] governance = "open"` or `"closed"` in the user's config at
 /// `path`, edited in place (comments and other keys kept).
 pub fn remember_governance(path: &std::path::Path, open: bool) -> Result<(), String> {
@@ -4705,6 +4711,10 @@ impl Harness {
         let Some(open) = self.pane.take_drawer_pref(Instant::now()) else {
             return;
         };
+        // Set for this run by the host: the saved choice is left alone.
+        if drawer_for_this_run().is_some() {
+            return;
+        }
         if let Some(path) = &self.user_config
             && let Err(why) = remember_governance(path, open)
         {
@@ -8017,7 +8027,11 @@ fn drive(h: &mut Harness, prompt: Option<String>) -> std::io::Result<Finish> {
     };
     // The governance drawer starts open where it fits beside the
     // transcript, unless the user hid it with `g` last time.
-    let open = match govrun_core::config::governance_setting(h.user_config.as_deref()) {
+    let saved = match drawer_for_this_run() {
+        Some(open) => Ok(open),
+        None => govrun_core::config::governance_setting(h.user_config.as_deref()),
+    };
+    let open = match saved {
         Ok(open) => open,
         Err(line) => {
             h.pane.apply(PaneEvent::Muted(line));

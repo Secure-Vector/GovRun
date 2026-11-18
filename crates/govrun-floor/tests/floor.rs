@@ -3335,7 +3335,15 @@ fn windows_shell_spellings_reach_the_protected_places() {
         r"echo k >> '\\.\C:\Users\*\.ssh\authorized_keys'",
     ] {
         let hit = run(cmd).unwrap_or_else(|| panic!("{cmd}: passed"));
-        assert_eq!(hit.category(), Category::OpaqueCommand, "{cmd}: {hit:?}");
+        // Unplaced, or already known to name GovRun's own folder: either
+        // way it is never auto-approved.
+        assert!(
+            matches!(
+                hit.category(),
+                Category::OpaqueCommand | Category::AuditTamper
+            ),
+            "{cmd}: {hit:?}"
+        );
         assert!(!hit.auto_allowed(), "{cmd}");
     }
     // Reading from the shell's own folders writes nothing there.

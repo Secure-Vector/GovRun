@@ -1228,8 +1228,8 @@ async fn a_running_sub_agents_spend_reaches_the_total_before_it_ends() {
     );
     let p = view(&rig, 0, None);
     let m = rig.team.spawn(input("work"), &p).unwrap();
-    assert_eq!(rig.team.children_cost(), 0);
-    // The first call is priced; the second is held in flight.
+    // The child runs from the moment it is spawned, so nothing is read
+    // here: the first call is priced, then the second is held in flight.
     reached.wait().await;
     let row = rig.team.get(&m.name).unwrap();
     assert!(row.status.is_live(), "{:?}", row.status);

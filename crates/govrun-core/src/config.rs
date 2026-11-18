@@ -1176,6 +1176,21 @@ pub fn governance_setting(path: Option<&std::path::Path>) -> std::result::Result
     governance_open_from(&text)
 }
 
+/// The variable that sets the governance drawer for one run: `closed` or
+/// `open`. A host that shows governance itself (a desktop window) sets
+/// `closed`; the user's saved choice is neither read nor changed.
+pub const DRAWER_VAR: &str = "GOVRUN_DRAWER";
+
+/// What [`DRAWER_VAR`]'s `value` asks for: `Some(false)` for `closed`,
+/// `Some(true)` for `open`, `None` for anything else (the config decides).
+pub fn drawer_override(value: Option<&str>) -> Option<bool> {
+    match value?.trim().to_ascii_lowercase().as_str() {
+        "closed" => Some(false),
+        "open" => Some(true),
+        _ => None,
+    }
+}
+
 /// The variable that releases the mouse for one run.
 pub const NO_MOUSE_VAR: &str = "GOVRUN_NO_MOUSE";
 
@@ -1615,6 +1630,10 @@ mod tests {
             assert!(Config::from_toml_str(&text).is_ok(), "{text}");
         }
         assert_eq!(governance_open_from(""), Ok(true));
+        assert_eq!(drawer_override(Some(" Closed ")), Some(false));
+        assert_eq!(drawer_override(Some("open")), Some(true));
+        assert_eq!(drawer_override(Some("half")), None);
+        assert_eq!(drawer_override(None), None);
         assert_eq!(
             governance_open_from("[ui]\ngovernance = \"closed\"\n"),
             Ok(false)

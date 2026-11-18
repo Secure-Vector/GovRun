@@ -234,7 +234,7 @@ The agent's `govrun` call goes ahead only when it is the command alone (no `;`, 
 | `mouse` | true or false | on | `false` never captures the mouse, so the terminal's own text selection works. Setting `GOVRUN_NO_MOUSE` to `1`, `true` or `on` does the same for one run. |
 | `theme` | `"dark"`, `"light"` or `"auto"` | `"dark"` | `auto` reads the terminal's `COLORFGBG` variable, and uses dark when it is not set. |
 | `creatures` | any | none | Retired: children on the agents strip show as Guardians. The key is accepted and ignored so an old config still loads; `govrun doctor` warns while it is set. |
-| `governance` | `"open"` or `"closed"` | `"open"` | The governance drawer at session start. Open, it shows beside the transcript where the terminal is at least 100 columns wide; narrower, it stays closed until `g`. Pressing `g` writes this key: `closed` when it hides the drawer, `open` when it shows it. Only your user config sets it, never a repository's policy. |
+| `governance` | `"open"` or `"closed"` | `"open"` | The governance drawer at session start. Open, it shows beside the transcript where the terminal is at least 100 columns wide; narrower, it stays closed until `g`. Pressing `g` writes this key: `closed` when it hides the drawer, `open` when it shows it. Only your user config sets it, never a repository's policy. `GOVRUN_DRAWER=closed` (or `open`) sets it for one run and leaves the saved choice alone. |
 
 ```toml
 [ui]
