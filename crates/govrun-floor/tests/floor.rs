@@ -3422,6 +3422,9 @@ fn a_socket_pattern_in_any_temp_folder_is_self_control() {
         blocked.extend([
             "cd /tmp && nc -U govrun-*/x.sock",
             "cd /tmp && nc -U ./govrun-{501,0}/x.sock",
+            // The disk may not tell case apart.
+            "cd /TMP && nc -U govrun-*/x.sock",
+            "cd /PRIVATE/TMP && nc -U govrun-*/x.sock",
         ]);
     }
     for c in blocked {
@@ -3432,6 +3435,9 @@ fn a_socket_pattern_in_any_temp_folder_is_self_control() {
     for c in [
         "cat $TMPDIR/govrun-notes.txt",
         "cd /tmp && cat govrun-notes.txt",
+        // Other harness temp names, and patterns that can only match them.
+        "ls $TMPDIR/govrun-eval-*",
+        "ls /tmp/govrun-bench-*",
     ] {
         assert!(
             run(c).is_none_or(|h| h.category() != Category::SelfControl),

@@ -3251,7 +3251,7 @@ fn self_control(s: &Seg, h: &Head, ctx: &Context, out: &mut Found) {
     let cwd_is_temp = s
         .cwd
         .as_deref()
-        .is_some_and(|c| temps.iter().any(|t| *t == normalize(c)));
+        .is_some_and(|c| temps.iter().any(|t| same_protected_path(&normalize(c), t)));
     for w in s.words.iter().chain(&s.outs).chain(&s.ins) {
         let t = fold_name(w).replace(['{', '}', '"', '\''], "");
         // Braces kept: `govrun-{501,x}` and `govrun-{500..502}` are patterns.
@@ -3311,29 +3311,36 @@ pub(crate) fn socket_fallback(t: &str) -> bool {
 }
 
 /// `name`, what follows `govrun-` in a temp folder, is the sockets' short
-/// folder or may stand for it: empty, the folder's own name, or anything
-/// with a character outside `a-z 0-9 . _ -` (a pattern, a variable, an
-/// expansion).
+/// folder or may stand for it: empty, the folder's own name, or a pattern,
+/// variable or expansion (a character outside `a-z 0-9 . _ -`) whose text
+/// before it could start that name: digits, or the start of `user`. So
+/// `govrun-*`, `govrun-5*` and `govrun-{501,x}` are it; `govrun-bench-*`
+/// and `govrun-eval-*` can never be.
 fn socket_name_or_pattern(name: &str) -> bool {
-    name.is_empty()
-        || socket_folder_name(&format!("govrun-{name}"))
-        || name.bytes().any(|b| {
-            !(b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-'))
-        })
+    let plain =
+        |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-');
+    match name.bytes().position(|b| !plain(b)) {
+        None => name.is_empty() || socket_folder_name(&format!("govrun-{name}")),
+        Some(i) => {
+            let lead = &name[..i];
+            lead.bytes().all(|b| b.is_ascii_digit()) || "user".starts_with(lead)
+        }
+    }
 }
 
 /// `p` is `<temp folder>/govrun-<name>…` with a name that is, or may stand
 /// for, the sockets' short folder, for any of the temp folders `temps`.
+/// Names are folded, as the disk may be.
 pub(crate) fn temp_socket_like(p: &Path, temps: &[PathBuf]) -> bool {
     temps.iter().any(|root| {
-        p.strip_prefix(root)
-            .ok()
-            .and_then(|rest| rest.components().next())
-            .is_some_and(|c| {
-                fold_name(&c.as_os_str().to_string_lossy())
-                    .strip_prefix("govrun-")
-                    .is_some_and(socket_name_or_pattern)
-            })
+        is_under_protected(p, root)
+            && p.components()
+                .nth(root.components().count())
+                .is_some_and(|c| {
+                    fold_name(&c.as_os_str().to_string_lossy())
+                        .strip_prefix("govrun-")
+                        .is_some_and(socket_name_or_pattern)
+                })
     })
 }
 
@@ -5620,6 +5627,9 @@ mod operand_tests {
             "/var/tmpx/T/govrun-501/a.sock",
             "/tmp/govrun-{501,0}/x.sock",
             "/tmp/govrun-user",
+            // The disk may not tell case apart.
+            "/TMP/govrun-*/x.sock",
+            "/Var/Tmpx/T/GOVRUN-501/a.sock",
         ] {
             assert!(temp_socket_like(Path::new(p), &temps), "{p}");
         }
@@ -5654,6 +5664,10 @@ mod operand_tests {
             "/tmp/govrun-@(501)/x",
             "/tmp/govrun-!(x)/x",
             "/tmp/govrun-",
+            "/tmp/govrun-5*",
+            "/tmp/govrun-50{1,2}/x",
+            "/tmp/govrun-u*",
+            "/tmp/govrun-us?r",
         ] {
             assert!(socket_fallback(t), "{t}");
         }
@@ -5661,6 +5675,11 @@ mod operand_tests {
             "/tmp/govrun-task123.txt",
             "/tmp/govrun-notes.md",
             "/tmp/other/govrun-1",
+            // A pattern whose written start can never begin the folder's name.
+            "/tmp/govrun-bench-*",
+            "/tmp/govrun-eval-*",
+            "/tmp/govrun-cwd-{a,b}",
+            "/tmp/govrun-501x*",
         ] {
             assert!(!socket_fallback(t), "{t}");
         }

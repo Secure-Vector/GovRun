@@ -88,6 +88,11 @@ The agent is told, first in its instructions, to stay within the law and the tas
 
 The floor matches the shapes of commands. An encoded or indirect command can pass it: `base64 -d | sh`, tricks with `$IFS`, `eval`, or a script written first and run second. It follows links that exist when it checks a call (dangling ones by hand; a loop asks), looks up `~name` and expands globs and brace groups against the disk, in path words and in the command word, within one budget per call (5,000 expanded paths, 2,000 folder reads, 64 user names; past it the call asks as `opaque-command`). It reads `$'...'` quoting, the substitutions in an unquoted here-document and in `$(( ))`, and `case` inside `$(...)`, but it cannot see a link that an earlier command in the same call creates (the `ln` check covers that link), nor the value of a variable set outside the command. The floor asks on a pipe into an interpreter, on `eval` or `sh -c` of only a variable, and on commands nested deeper than it reads. The shell guard and the workspace fence narrow the gap. It is not closed.
 
+The harness's own temp folders (the session sockets' short folder, the sensor cache and the language-server cache) are refused by their real paths, and a pattern or variable that may name the socket folder is refused however the temp folder is written. Two routes are outside what the command text shows:
+
+- A name found at run time: `find /tmp -name 'govrun-*' -exec …`, `ls /tmp | xargs …`.
+- A pattern for the socket folder reached through a link to the temp folder that an earlier call made.
+
 ## The order of a decision
 
 1. The floor. A block-tier hit refuses the call. An ask-tier hit pauses it.
