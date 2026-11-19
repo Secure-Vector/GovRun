@@ -61,7 +61,7 @@ const USAGE: &str = govrun_tui::brand::USAGE;
 /// `--help`: the tagline, the harness's usage, the two ways in (one line
 /// each: the harness, and the launcher), its options, then the commands;
 /// `more:` last.
-const HELP_TEMPLATE: &str = "{about-with-newline}\n{usage-heading} {usage}\n\n  govrun          the harness: n or /launcher adds a session beside it\n  govrun launch   the launcher: sessions and engines, with the governance column\n\nArguments:\n{positionals}\n\nOptions:\n{options}\n\nCommands:\n{subcommands}\n{after-help}";
+const HELP_TEMPLATE: &str = "{about-with-newline}\n{usage-heading} {usage}\n\n  govrun          the harness: /launcher adds a session beside it\n  govrun launch   the launcher: sessions and engines, with the governance column\n\nArguments:\n{positionals}\n\nOptions:\n{options}\n\nCommands:\n{subcommands}\n{after-help}";
 
 /// `launch`'s line under `more:` in `--help`. The other engines' switch
 /// is named by `govrun config`, not here.
@@ -4289,7 +4289,7 @@ mod tests {
                 .count()
         };
         assert_eq!(
-            way("govrun          the harness: n or /launcher adds a session beside it"),
+            way("govrun          the harness: /launcher adds a session beside it"),
             1,
             "{help}"
         );

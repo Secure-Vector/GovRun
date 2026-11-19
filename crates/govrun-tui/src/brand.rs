@@ -227,7 +227,7 @@ pub const HOSTED_WELCOME_MID: &str =
 
 /// The harness welcome's line under the hints, alone (plain `govrun`):
 /// how the session grows into the launcher. One line at 80 columns.
-pub const GROW_WELCOME: &str = "n or /launcher adds a session beside this one";
+pub const GROW_WELCOME: &str = "/launcher adds a session beside this one";
 
 /// Where the SecureVector app is installed from: the website's
 /// "Install Free Local App" button points at this public releases page.

@@ -6,7 +6,7 @@
 
 | Command | What it does |
 |---|---|
-| `govrun` | The governed harness, full screen at any size. `n` or `/launcher` adds a session beside it and brings up the launcher. |
+| `govrun` | The governed harness, full screen at any size. `/launcher` adds a session beside it and brings up the launcher. |
 | `govrun launch` | The launcher directly: sessions side by side, the rail, the governance column, and sessions from other windows attached as tiles. |
 | `govrun init` | Write `.govrun/` here: a brief, the policy, memory. |
 | `govrun models` | The model catalog with windows, the providers' prices per 1M tokens and their sources; `--json` for scripts. |

@@ -5381,10 +5381,7 @@ mod tests {
     #[test]
     fn plain_govrun_is_the_harness_alone_and_drops_the_launcher_hint() {
         use govrun_tui::brand::GROW_WELCOME;
-        assert_eq!(
-            GROW_WELCOME,
-            "n or /launcher adds a session beside this one"
-        );
+        assert_eq!(GROW_WELCOME, "/launcher adds a session beside this one");
         // At every size: the harness's own screen, no launcher chrome (no
         // rail title, no tabs), and no launcher hint on the welcome.
         for (w, h) in [(160, 50), (120, 40), (80, 24)] {

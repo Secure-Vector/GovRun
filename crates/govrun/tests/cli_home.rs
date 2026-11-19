@@ -55,7 +55,7 @@ fn help_documents_the_harness_and_the_launcher_in_one_line_each() {
         // `govrun` opens the harness; `govrun launch` the launcher
         // (one product that grows).
         assert_eq!(
-            count("govrun          the harness: n or /launcher adds a session beside it"),
+            count("govrun          the harness: /launcher adds a session beside it"),
             1,
             "{help}"
         );
