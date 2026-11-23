@@ -76,6 +76,8 @@ The npm package is not published by the tag on its own: the Release workflow cre
 3. Run "Publish npm package" by hand (Actions, Run workflow), on the tag `v<version>`.
 4. Approve the `production-npm` environment when the run waits for it.
 
+A tag with a suffix, such as `v0.1.0-rc.1`, builds the same archives as a pre-release that never becomes the latest release. It is for checking the release build; the npm package is not published from it, since its version is not the one in `npm/package.json`.
+
 ## Reporting a security problem
 
 Do not use a public issue. Follow `SECURITY.md`.
