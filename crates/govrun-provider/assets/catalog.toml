@@ -934,6 +934,126 @@ source_date = "2026-10-16"
 note = "US geo cross-region profile. 1-hour cache write $6.60. Window and output: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-sonnet-4-5.html."
 
 [[model]]
+id = "global.openai.gpt-6.2-astra"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "gpt"
+smoke = "pending"
+display = "GPT-6.2 Astra (Bedrock, global)"
+effort = "none"
+vision = false
+context_window = 1050000
+max_output = 128000
+input_per_mtok = 8.0
+output_per_mtok = 40.0
+cache_read_per_mtok = 0.4
+cache_write_per_mtok = 10.0
+source_url = "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-2-astra.html"
+source_date = "2026-11-25"
+note = "Global cross-region profile. cache_write is the 30-minute write; Converse sends no cache points for GPT (implicit caching only). A long-context rate applies over 272K input tokens."
+
+[[model]]
+id = "us.openai.gpt-6.2-astra"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "gpt"
+smoke = "pending"
+display = "GPT-6.2 Astra (Bedrock, US)"
+effort = "none"
+vision = false
+context_window = 1050000
+max_output = 128000
+input_per_mtok = 8.8
+output_per_mtok = 44.0
+cache_read_per_mtok = 0.44
+cache_write_per_mtok = 11.0
+source_url = "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-2-astra.html"
+source_date = "2026-11-25"
+note = "US geo cross-region profile, 1.1x the global rate (the page's Geo CRIS column). cache_write is the 30-minute write; Converse sends no cache points for GPT (implicit caching only). A long-context rate applies over 272K input tokens."
+
+[[model]]
+id = "global.openai.gpt-6.2-sol"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "gpt"
+smoke = "pending"
+display = "GPT-6.2 Sol (Bedrock, global)"
+effort = "none"
+vision = false
+context_window = 1050000
+max_output = 128000
+input_per_mtok = 2.0
+output_per_mtok = 10.0
+cache_read_per_mtok = 0.1
+cache_write_per_mtok = 2.5
+source_url = "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-2-sol.html"
+source_date = "2026-11-25"
+note = "Global cross-region profile. cache_write is the 30-minute write; Converse sends no cache points for GPT (implicit caching only). A long-context rate applies over 272K input tokens."
+
+[[model]]
+id = "us.openai.gpt-6.2-sol"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "gpt"
+smoke = "pending"
+display = "GPT-6.2 Sol (Bedrock, US)"
+effort = "none"
+vision = false
+context_window = 1050000
+max_output = 128000
+input_per_mtok = 2.2
+output_per_mtok = 11.0
+cache_read_per_mtok = 0.11
+cache_write_per_mtok = 2.75
+source_url = "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-2-sol.html"
+source_date = "2026-11-25"
+note = "US geo cross-region profile, 1.1x the global rate (the page's Geo CRIS column). cache_write is the 30-minute write; Converse sends no cache points for GPT (implicit caching only). A long-context rate applies over 272K input tokens."
+
+[[model]]
+id = "global.openai.gpt-6.1-terra"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "gpt"
+smoke = "pending"
+display = "GPT-6.1 Terra (Bedrock, global)"
+effort = "none"
+vision = false
+context_window = 1050000
+max_output = 128000
+input_per_mtok = 1.0
+output_per_mtok = 5.0
+cache_read_per_mtok = 0.05
+cache_write_per_mtok = 1.25
+source_url = "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-1-terra.html"
+source_date = "2026-11-25"
+note = "Global cross-region profile. cache_write is the 30-minute write; Converse sends no cache points for GPT (implicit caching only). A long-context rate applies over 272K input tokens."
+
+[[model]]
+id = "us.openai.gpt-6.1-terra"
+provider = "bedrock"
+api = "bedrock"
+auth = "aws"
+family = "gpt"
+smoke = "pending"
+display = "GPT-6.1 Terra (Bedrock, US)"
+effort = "none"
+vision = false
+context_window = 1050000
+max_output = 128000
+input_per_mtok = 1.1
+output_per_mtok = 5.5
+cache_read_per_mtok = 0.055
+cache_write_per_mtok = 1.375
+source_url = "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-1-terra.html"
+source_date = "2026-11-25"
+note = "US geo cross-region profile, 1.1x the global rate (the page's Geo CRIS column). cache_write is the 30-minute write; Converse sends no cache points for GPT (implicit caching only). A long-context rate applies over 272K input tokens."
+
+[[model]]
 id = "global.openai.gpt-6.1-sol"
 provider = "bedrock"
 api = "bedrock"
@@ -1110,8 +1230,8 @@ output_per_mtok = 20.0
 cache_read_per_mtok = 0.4
 cache_write_per_mtok = 5.0
 source_url = "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-56-sol.html"
-source_date = "2026-10-16"
-note = "Global cross-region profile. cache_write is the 30-minute write; Converse sends no cache points for GPT (implicit caching only). A long-context rate applies over 272K input tokens."
+source_date = "2026-11-25"
+note = "Global cross-region profile. cache_write is the 30-minute write; Converse sends no cache points for GPT (implicit caching only). A long-context rate applies over 272K input tokens. Promotional price until 2026-11-30 per https://aws.amazon.com/bedrock/pricing/; the post-promotion rate is not stated (read 2026-11-25)."
 
 [[model]]
 id = "us.openai.gpt-5.6-sol"
@@ -1130,8 +1250,8 @@ output_per_mtok = 22.0
 cache_read_per_mtok = 0.44
 cache_write_per_mtok = 5.5
 source_url = "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-56-sol.html"
-source_date = "2026-10-16"
-note = "US geo cross-region profile. cache_write is the 30-minute write; Converse sends no cache points for GPT (implicit caching only). A long-context rate applies over 272K input tokens."
+source_date = "2026-11-25"
+note = "US geo cross-region profile. cache_write is the 30-minute write; Converse sends no cache points for GPT (implicit caching only). A long-context rate applies over 272K input tokens. Promotional price until 2026-11-30 per https://aws.amazon.com/bedrock/pricing/; the post-promotion rate is not stated (read 2026-11-25)."
 
 [[model]]
 id = "global.openai.gpt-5.6-terra"
@@ -1376,6 +1496,50 @@ source_date = "2026-11-11"
 note = "Short context <=272K input tokens; above 272K: $20 in / $2 cached / $75 out."
 
 [[model]]
+id = "gpt-6.2-astra"
+smoke = "pending"
+provider = "openai"
+api = "openai"
+key_env = "OPENAI_API_KEY"
+display = "GPT-6.2 Astra"
+effort = "openai-responses"
+wire = "responses"
+effort_max = "max"
+reasoning = true
+vision = true
+context_window = 1050000
+max_output = 128000
+input_per_mtok = 8.0
+output_per_mtok = 40.0
+cache_read_per_mtok = 0.4
+cache_write_per_mtok = 10.0
+source_url = "https://developers.openai.com/api/docs/pricing"
+source_date = "2026-11-25"
+note = "Short context <=272K input tokens; above 272K: $16 in / $0.80 cached / $60 out. Cache write is the 30-minute rate (12-hour write $20). Ultrafast mode is priced separately (https://developers.openai.com/api/docs/models/gpt-6.2-astra)."
+
+[[model]]
+id = "gpt-6.2-sol"
+smoke = "pending"
+provider = "openai"
+api = "openai"
+key_env = "OPENAI_API_KEY"
+display = "GPT-6.2 Sol"
+effort = "openai-responses"
+wire = "responses"
+effort_max = "max"
+reasoning = true
+vision = true
+context_window = 1050000
+max_output = 128000
+input_per_mtok = 2.0
+output_per_mtok = 10.0
+cache_read_per_mtok = 0.1
+cache_write_per_mtok = 2.5
+source_url = "https://developers.openai.com/api/docs/pricing"
+source_date = "2026-11-25"
+note = "Short context <=272K input tokens; above 272K: $4 in / $0.20 cached / $15 out. Cache write is the 30-minute rate."
+
+[[model]]
 id = "gpt-6.1-sol"
 provider = "openai"
 api = "openai"
@@ -1494,8 +1658,8 @@ output_per_mtok = 20.0
 cache_read_per_mtok = 0.4
 cache_write_per_mtok = 5.0
 source_url = "https://developers.openai.com/api/docs/pricing"
-source_date = "2026-11-11"
-note = "Promotional price guaranteed at least through 2026-11-21, later price not stated. Short context <=272K input tokens; above 272K: $8 / $0.80 / $30."
+source_date = "2026-11-25"
+note = "Promotional price until 2026-11-30; the page does not state the rate after it (https://developers.openai.com/api/docs/pricing, read 2026-11-25). Short context <=272K input tokens; above 272K: $8 / $0.80 / $30."
 
 [[model]]
 id = "gpt-5.6-terra"
@@ -1650,8 +1814,8 @@ output_per_mtok = 10.0
 cache_read_per_mtok = 0.125
 cache_write_per_mtok = 0.0
 source_url = "https://developers.openai.com/api/docs/pricing"
-source_date = "2026-10-07"
-note = "Previous model. Deprecated: shuts down 2026-12-11, replacement gpt-5.6-sol (https://developers.openai.com/api/docs/deprecations, read 2026-11-10)."
+source_date = "2026-11-25"
+note = "Previous model. Deprecated: shuts down 2026-12-11, replacement gpt-6.1-sol (https://developers.openai.com/api/docs/deprecations, read 2026-11-25)."
 
 [[model]]
 id = "gpt-5-mini"
@@ -1669,8 +1833,8 @@ output_per_mtok = 2.0
 cache_read_per_mtok = 0.025
 cache_write_per_mtok = 0.0
 source_url = "https://developers.openai.com/api/docs/pricing"
-source_date = "2026-10-07"
-note = "Deprecated: shuts down 2026-12-11, replacement gpt-5.6-terra (https://developers.openai.com/api/docs/deprecations, read 2026-11-10)."
+source_date = "2026-11-25"
+note = "Deprecated: shuts down 2026-12-11, replacement gpt-6.1-terra (https://developers.openai.com/api/docs/deprecations, read 2026-11-25)."
 
 [[model]]
 id = "gpt-5-nano"
@@ -1688,8 +1852,8 @@ output_per_mtok = 0.4
 cache_read_per_mtok = 0.005
 cache_write_per_mtok = 0.0
 source_url = "https://developers.openai.com/api/docs/pricing"
-source_date = "2026-10-07"
-note = "Deprecated: shuts down 2026-12-11, replacement gpt-5.6-luna (https://developers.openai.com/api/docs/deprecations, read 2026-11-10)."
+source_date = "2026-11-25"
+note = "Deprecated: shuts down 2026-12-11, replacement gpt-6-luna (https://developers.openai.com/api/docs/deprecations, read 2026-11-25)."
 
 [[model]]
 id = "gpt-4.1"
@@ -1746,6 +1910,40 @@ note = "Reasoning model, succeeded by GPT-5. Deprecated: shuts down 2026-12-11, 
 
 
 # ---------------------------------------------------------------- google
+[[model]]
+id = "gemini-4-neon"
+provider = "google"
+api = "google"
+key_env = "GEMINI_API_KEY"
+display = "Gemini 4 Neon"
+vision = true
+context_window = 1048576
+max_output = 65536
+input_per_mtok = 3.0
+output_per_mtok = 15.0
+cache_read_per_mtok = 0.15
+cache_write_per_mtok = 0.0
+source_url = "https://aistudio.google.com/docs/pricing"
+source_date = "2026-11-25"
+note = "Standard tier. Not available on the free tier. Output limit listed as 64K / 1M tokens (1,048,576 with long decode)."
+
+[[model]]
+id = "gemini-4-hydrogen"
+provider = "google"
+api = "google"
+key_env = "GEMINI_API_KEY"
+display = "Gemini 4 Hydrogen"
+vision = true
+context_window = 1048576
+max_output = 65536
+input_per_mtok = 1.5
+output_per_mtok = 7.5
+cache_read_per_mtok = 0.075
+cache_write_per_mtok = 0.0
+source_url = "https://aistudio.google.com/docs/pricing"
+source_date = "2026-11-25"
+note = "Standard tier. Output limit listed as 64K / 1M tokens (1,048,576 with long decode)."
+
 [[model]]
 id = "gemini-4-carbon"
 provider = "google"
@@ -1972,8 +2170,8 @@ output_per_mtok = 1.5
 cache_read_per_mtok = 0.05
 cache_write_per_mtok = 0.0
 source_url = "https://docs.mistral.ai/inference/pricing"
-source_date = "2026-10-07"
-note = "Pricing page id mistral-large-3-25-12. Deprecated 2026-10-31, retires 2027-04-30; Mistral Large 4 is the listed alternative (https://docs.mistral.ai/getting-started/models/models_overview/, read 2026-11-10)."
+source_date = "2026-11-25"
+note = "Pricing page id mistral-large-3-25-12. Models page (https://docs.mistral.ai/getting-started/models/models_overview/, read 2026-11-25) lists deprecation 06/09/2026 and retirement 05/03/2027 (format not stated, DD/MM or MM/DD unclear); Mistral Large 4 is the listed alternative (https://docs.mistral.ai/getting-started/models/models_overview/, read 2026-11-10)."
 
 [[model]]
 id = "mistral-medium-2604"
@@ -1990,8 +2188,8 @@ output_per_mtok = 7.5
 cache_read_per_mtok = 0.15
 cache_write_per_mtok = 0.0
 source_url = "https://docs.mistral.ai/inference/pricing"
-source_date = "2026-10-07"
-note = "Pricing page id mistral-medium-3-5-26-04, API id mistral-medium-2604 (renamed from mistral-medium-3-5); Mistral's recommended coding model (Devstral 2 deprecated in its favour). Deprecated 2026-10-31, retires 2027-04-30. On 2026-11-10 the models page lists the API id as mistral-medium-3-5 and the pricing page has no Medium row (https://docs.mistral.ai/getting-started/models/models_overview/)."
+source_date = "2026-11-25"
+note = "Pricing page id mistral-medium-3-5-26-04, API id mistral-medium-2604 (renamed from mistral-medium-3-5); Mistral's recommended coding model (Devstral 2 deprecated in its favour). Models page (https://docs.mistral.ai/getting-started/models/models_overview/, read 2026-11-25) lists deprecation 06/09/2026 and retirement 05/03/2027 (format not stated, DD/MM or MM/DD unclear). On 2026-11-10 the models page lists the API id as mistral-medium-3-5 and the pricing page has no Medium row (https://docs.mistral.ai/getting-started/models/models_overview/)."
 
 [[model]]
 id = "mistral-small-2603"
@@ -2005,11 +2203,11 @@ context_window = 256000
 max_output = 0
 input_per_mtok = 0.15
 output_per_mtok = 0.6
-cache_read_per_mtok = 0.015
+cache_read_per_mtok = 0.15
 cache_write_per_mtok = 0.0
 source_url = "https://docs.mistral.ai/inference/pricing"
-source_date = "2026-10-07"
-note = "Pricing page id mistral-small-4-0-26-03."
+source_date = "2026-11-25"
+note = "Pricing page id mistral-small-4-0-26-03. No cached-input price listed, so cached tokens are billed at the input price."
 
 [[model]]
 id = "codestral-2508"
@@ -2023,11 +2221,11 @@ context_window = 128000
 max_output = 0
 input_per_mtok = 0.3
 output_per_mtok = 0.9
-cache_read_per_mtok = 0.03
+cache_read_per_mtok = 0.3
 cache_write_per_mtok = 0.0
 source_url = "https://docs.mistral.ai/inference/pricing"
-source_date = "2026-10-07"
-note = "Code completion and FIM model; codestral-latest alias exists."
+source_date = "2026-11-25"
+note = "Code completion and FIM model; codestral-latest alias exists. No cached-input price listed, so cached tokens are billed at the input price."
 
 [[model]]
 id = "ministral-14b-2512"
@@ -2041,11 +2239,11 @@ context_window = 256000
 max_output = 0
 input_per_mtok = 0.2
 output_per_mtok = 0.2
-cache_read_per_mtok = 0.02
+cache_read_per_mtok = 0.2
 cache_write_per_mtok = 0.0
 source_url = "https://docs.mistral.ai/inference/pricing"
-source_date = "2026-10-07"
-note = "Pricing page id ministral-3-14b-25-12."
+source_date = "2026-11-25"
+note = "Pricing page id ministral-3-14b-25-12. No cached-input price listed, so cached tokens are billed at the input price."
 
 
 # ---------------------------------------------------------------- xai

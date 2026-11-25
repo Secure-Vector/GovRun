@@ -435,14 +435,20 @@ fn on_wire_clears_the_field_off_openai_and_keeps_the_map_on_it() {
 fn bundled_responses_rows_are_openai_rows_with_a_passed_smoke() {
     let cat = Catalog::bundled();
     let mut n = 0;
+    let mut pending = Vec::new();
     for m in cat.iter().filter(|m| m.uses_responses()) {
         n += 1;
         assert_eq!(m.provider, "openai", "{}", m.id);
         assert!(m.base_url.is_none(), "{}", m.id);
-        assert!(!m.tool_use_untested(), "{}", m.id);
+        if m.tool_use_untested() {
+            pending.push(m.id.as_str());
+        }
         assert_eq!(m.effort, EffortMap::OpenaiResponses, "{}", m.id);
     }
-    assert_eq!(n, 11);
+    assert_eq!(n, 13);
+    // Added after the live smoke of 12 November 2026: marked until they run.
+    pending.sort_unstable();
+    assert_eq!(pending, ["gpt-6.2-astra", "gpt-6.2-sol"]);
     for id in ["gpt-5.4-mini", "gpt-5.4-nano", "gpt-5.2", "gpt-4.1"] {
         assert!(!cat.get(id).unwrap().uses_responses(), "{id}");
     }

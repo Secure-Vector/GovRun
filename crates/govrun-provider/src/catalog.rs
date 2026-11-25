@@ -1660,7 +1660,7 @@ mod tests {
                 count(BedrockFamily::Gpt),
                 count(BedrockFamily::Nova)
             ),
-            (31, 16, 5)
+            (31, 22, 5)
         );
         let h = c
             .get("us.anthropic.claude-haiku-4-5-20251001-v1:0")
@@ -1707,7 +1707,7 @@ mod tests {
                 assert_eq!(m.effort, EffortMap::None, "{}", m.id);
             }
         }
-        assert_eq!(seen, 52);
+        assert_eq!(seen, 58);
         // Claude's smoke has passed; GPT and Nova wait for theirs.
         assert!(
             !c.get("us.anthropic.claude-haiku-5-5")
