@@ -38,6 +38,8 @@ python3 scripts/export_public.py --check
 
 The export check reads committed content, so commit first, then run it.
 
+`prices/prices.json` is the price file `govrun prices check` reads. It is generated from the catalog, never edited by hand: after a price change in `crates/govrun-provider/assets/catalog.toml`, run `python3 scripts/prices_export.py` and commit both files (`--check` fails when the file is out of date).
+
 ## The eval suite
 
 The evals drive a release build of the `govrun` binary in a pseudo-terminal against a fake model provider on the loopback interface. They need no real model and make no calls to a real provider.

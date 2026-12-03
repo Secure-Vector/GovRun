@@ -15,6 +15,7 @@ pub mod images;
 pub mod ollama;
 pub mod openai;
 pub mod pin;
+pub mod prices;
 pub mod responses;
 mod transport;
 pub mod types;

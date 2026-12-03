@@ -3140,7 +3140,8 @@ fn nested_agent(s: &Seg, h: &Head, ctx: &Context, out: &mut Found) {
 
 /// The setup command `args` (a `govrun` command line after the program
 /// word) runs, as `mcp add`, `hook remove`, `config`, `init`: `mcp|hook
-/// add|remove|approve`, `config …`, `init`. None for any other.
+/// add|remove|approve`, `config …`, `init`, `prices check|reset`. None
+/// for any other.
 fn setup_words(args: &[String]) -> Option<String> {
     let words: Vec<&str> = args
         .iter()
@@ -3154,6 +3155,8 @@ fn setup_words(args: &[String]) -> Option<String> {
             ..,
         ] => Some(format!("{group} {action}")),
         ["config" | "init", ..] => Some(words[0].to_string()),
+        // A price check may write the user's price file; `show` only reads.
+        ["prices", action @ ("check" | "reset"), ..] => Some(format!("prices {action}")),
         _ => None,
     }
 }
@@ -3296,7 +3299,9 @@ pub fn harness_config_alone(command: &str) -> bool {
         .collect();
     matches!(
         opts.as_slice(),
-        ["hook" | "mcp", "add" | "approve" | "remove", ..] | ["config" | "init", ..]
+        ["hook" | "mcp", "add" | "approve" | "remove", ..]
+            | ["config" | "init", ..]
+            | ["prices", "check" | "reset", ..]
     )
 }
 

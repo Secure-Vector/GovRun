@@ -1,0 +1,24 @@
+  ◆ GovRun 0.1.0 · harness by SecureVector
+
+  apply the prices? · Esc skips
+
+  ▸ Apply all (1 within the rules)  2 changes · 1 held · 0 not checked
+    Apply for chosen providers (0)
+    Skip                            nothing changes
+    openai                          1 change · gpt-5.6-sol in $5.00 → $10.00
+    gpt-6.2-sol                     in $2.00 → $20.00 · input more than 5x th…
+
+
+
+
+
+
+
+
+
+  ╭──────────────────────────────────────────────────────────────────────────╮
+  │ type a task                                                              │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+   ◉_◉  …<tmpdir>/repo · <branch> · claude-sonnet-5 · watch only
+  0 recorded · auto-approve · context – · $0.00
+                                       ↑/↓ j/k choose   Enter pick   Esc close

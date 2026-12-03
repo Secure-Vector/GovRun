@@ -109,6 +109,62 @@ pub struct Config {
     /// `auto_submit`). Only this user config sets it.
     #[serde(default, skip_serializing_if = "VoiceConfig::is_unset")]
     pub voice: VoiceConfig,
+    /// `[prices]`: where `govrun prices check` reads the published price
+    /// file (`url`) and whether it may check on its own (`refresh`). Only
+    /// this user config sets it; a repository's policy cannot.
+    #[serde(default, skip_serializing_if = "PricesConfig::is_unset")]
+    pub prices: PricesConfig,
+}
+
+/// `[prices] refresh`: `off` (the default: prices are read only when the
+/// user runs the command) or `weekly`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PriceRefresh {
+    #[default]
+    Off,
+    /// Parsed, not acted on yet: nothing checks on its own in this build.
+    Weekly,
+}
+
+/// `[prices]` in the user config.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct PricesConfig {
+    /// Replaces the built-in address of the price file (https only; the
+    /// command checks it before any request).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    pub refresh: PriceRefresh,
+}
+
+impl PricesConfig {
+    fn is_unset(&self) -> bool {
+        *self == PricesConfig::default()
+    }
+}
+
+/// The user's `[prices]` from the config text; the defaults when it is
+/// unset or does not read. Only the `[prices]` table is read.
+pub fn prices_from(text: &str) -> PricesConfig {
+    #[derive(Deserialize, Default)]
+    struct Only {
+        #[serde(default)]
+        prices: PricesConfig,
+    }
+    let Some(p) = text
+        .parse::<toml::Table>()
+        .ok()
+        .and_then(|t| t.get("prices").cloned())
+    else {
+        return PricesConfig::default();
+    };
+    let mut only = toml::Table::new();
+    only.insert("prices".to_string(), p);
+    toml::Value::Table(only)
+        .try_into::<Only>()
+        .map(|o| o.prices)
+        .unwrap_or_default()
 }
 
 /// `[voice]` in the user config (unset: off, hold mode, never sent on its
@@ -1533,6 +1589,31 @@ mod tests {
         // Another table's error is not this one's.
         assert!(super::voice_from("[voice]\nenabled = true\n[ui]\nmouse = 3\n").enabled);
         assert!(Config::from_toml_str("[voice]\nloud = true\n").is_err());
+    }
+
+    #[test]
+    fn prices_section_parses_and_defaults_off() {
+        let d = Config::from_toml_str("").unwrap();
+        assert_eq!(d.prices.refresh, super::PriceRefresh::Off);
+        assert!(d.prices.url.is_none());
+        let c = Config::from_toml_str(
+            "[prices]\nurl = \"https://prices.example/p.json\"\nrefresh = \"weekly\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            c.prices.url.as_deref(),
+            Some("https://prices.example/p.json")
+        );
+        assert_eq!(c.prices.refresh, super::PriceRefresh::Weekly);
+        assert!(Config::from_toml_str("[prices]\nrefresh = \"daily\"\n").is_err());
+        assert!(Config::from_toml_str("[prices]\nhost = \"x\"\n").is_err());
+        // Read on its own: another table's error is not this one's.
+        let p = super::prices_from("[prices]\nurl = \"https://a.example/x\"\n[ui]\nmouse = 3\n");
+        assert_eq!(p.url.as_deref(), Some("https://a.example/x"));
+        assert_eq!(
+            super::prices_from("not toml ["),
+            super::PricesConfig::default()
+        );
     }
 
     #[test]

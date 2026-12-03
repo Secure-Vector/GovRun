@@ -136,6 +136,22 @@ source_url = "config"
 source_date = "2026-10-07"
 ```
 
+## `[prices]`
+
+Where `govrun prices check` reads the price file, and whether it may check on its own. Only this file sets it; a repository's policy with a `[prices]` table is refused.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `url` | string | the price file in the GovRun repository | Another address for the price file, for example a mirror. https only, no user name or password. |
+| `refresh` | `"off"` or `"weekly"` | `"off"` | `off`: prices are read only when you run the command. `weekly` is accepted but not acted on in this version: nothing checks on its own. |
+
+The prices you apply are written to `prices.toml` beside `config.toml` (owner-only; the file it replaces is kept as `prices.prev.toml`, and `govrun prices reset` puts it back). Each entry carries only the four prices of a model GovRun ships, its source address and date, and when it was read. Any other key (an endpoint, a key variable, a model setting), an unknown model, a price of zero where the built-in is not, or a source that is not https makes GovRun ignore the whole file and use the built-in prices; `govrun prices show` names the problem. Your own `[models."<id>"]` prices above still win over it.
+
+```toml
+[prices]
+refresh = "off"
+```
+
 ## `[egress]`
 
 | Key | Type | Default | Meaning |

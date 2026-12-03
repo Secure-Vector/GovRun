@@ -38,6 +38,8 @@ pub mod observer;
 pub mod pane;
 pub mod perms;
 pub mod place;
+pub mod prices_cli;
+pub mod prices_pane;
 pub mod queue;
 pub mod receipt;
 pub mod remember;
@@ -586,6 +588,10 @@ pub struct Harness {
     /// The availability check; `None` is the real one
     /// ([`wiring::bedrock_access`]).
     pub access_check: Option<access::AccessCheck>,
+    /// `/prices` reading the price file off the UI thread.
+    prices_run: Option<std::sync::mpsc::Receiver<Result<prices_cli::Prepared, String>>>,
+    /// The table shown and not yet applied or skipped.
+    prices_pending: Option<prices_cli::Prepared>,
     /// The factory the session's calls are built with: the key check
     /// builds its provider from it (same endpoint, pin, TLS and key).
     key_providers: Option<ProviderFactory>,
@@ -1354,6 +1360,8 @@ pub fn prepare(setup: Setup) -> Result<Harness, String> {
         key_run: None,
         access_run: None,
         access_check: None,
+        prices_run: None,
+        prices_pending: None,
         key_providers: Some(key_providers),
         key_start: Some(key_start),
         key_check_run: None,
@@ -3765,7 +3773,7 @@ impl Harness {
     /// A `key_command` started for a pick finished: the pick goes on, as
     /// `/model` would (the switch, or the card with why there is no key).
     fn poll_key_run(&mut self) -> bool {
-        let access = self.poll_access_run() | self.poll_key_check();
+        let access = self.poll_access_run() | self.poll_key_check() | self.poll_prices();
         let done = match &self.key_run {
             Some((_, rx)) => !matches!(rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)),
             None => return access,
@@ -5001,6 +5009,21 @@ impl Harness {
                 if let Some(l) = cost_decisions_line(&self.pane) {
                     info(self, l);
                 }
+                // Where the prices come from, and a hint once they are old.
+                if let Some((config, data, user, offline)) = self.prices_dirs() {
+                    let ctx = prices_cli::Ctx {
+                        config_dir: &config,
+                        data_dir: &data,
+                        user_config: &user,
+                        offline,
+                        tty: false,
+                        session: prices_cli::Session::Outside,
+                        now: chrono::Utc::now(),
+                    };
+                    for l in prices_cli::cost_lines(&ctx) {
+                        self.pane.apply(PaneEvent::Muted(l));
+                    }
+                }
                 if let Some(c) = cache {
                     info(self, c);
                 }
@@ -5118,6 +5141,7 @@ impl Harness {
                 }
             }
             Ok(slash::Slash::ModelCost(arg)) => self.model_cost(arg),
+            Ok(slash::Slash::Prices(arg)) => self.prices_cmd(arg),
             Ok(slash::Slash::Model(None)) if self.full_ui() => {
                 if self.pane.running {
                     info(self, "a turn is running · switch after it".to_string());
@@ -5341,6 +5365,207 @@ impl Harness {
         }
         if wrote && self.cmds.send(Cmd::Reprice).is_ok() {
             self.awaiting += 1;
+        }
+    }
+
+    /// The surroundings of a `/prices` run: the user's own command, so it
+    /// runs as outside a session (the agent's shell path is the CLI's).
+    fn prices_dirs(&self) -> Option<(std::path::PathBuf, std::path::PathBuf, String, bool)> {
+        let config = govrun_core::paths::config_dir()?;
+        let data = govrun_core::paths::data_dir()?;
+        let user = self
+            .user_config
+            .as_deref()
+            .and_then(|p| setup::read_optional(p).ok().flatten())
+            .unwrap_or_default();
+        Some((config, data, user, self.offline()))
+    }
+
+    /// `/prices`, `/prices all|<provider> ...|reset|show`.
+    fn prices_cmd(&mut self, arg: prices_pane::PricesArg) {
+        use prices_pane::PricesArg;
+        let info = |h: &mut Harness, s: String| h.pane.apply(PaneEvent::Info(s));
+        let Some((config, data, user, offline)) = self.prices_dirs() else {
+            info(self, "prices: no config folder could be found".to_string());
+            return;
+        };
+        let ctx = prices_cli::Ctx {
+            config_dir: &config,
+            data_dir: &data,
+            user_config: &user,
+            offline,
+            tty: false,
+            session: prices_cli::Session::Outside,
+            now: chrono::Utc::now(),
+        };
+        match arg {
+            PricesArg::Ask if self.full_ui() => {
+                let known = prices_cli::known_providers(&govrun_provider::Catalog::bundled());
+                self.pane.open_list(prices_pane::pick_list(&known));
+            }
+            PricesArg::Ask => info(
+                self,
+                "prices · /prices all or /prices <provider> ...".to_string(),
+            ),
+            PricesArg::Show => {
+                for l in prices_cli::show_lines(&ctx) {
+                    info(self, l);
+                }
+            }
+            PricesArg::Reset => {
+                let gate = self.gate_now();
+                let mut record = |what: &str| -> Result<(), String> {
+                    match &gate {
+                        Some(g) => g.record_price_file(what).map_err(|e| e.to_string()),
+                        None => Err("no audit for this session".to_string()),
+                    }
+                };
+                let l = match prices_cli::reset_lines(&ctx, Ok(&mut record)) {
+                    Ok(l) | Err(l) => l,
+                };
+                info(self, l);
+                if self.cmds.send(Cmd::Reprice).is_ok() {
+                    self.awaiting += 1;
+                }
+            }
+            PricesArg::Check(providers) => {
+                if self.prices_run.is_some() {
+                    info(self, "prices · a check is already running".to_string());
+                    return;
+                }
+                if offline {
+                    // One line, no request: the same refusal as the command.
+                    let refused = prices_cli::prepare(&ctx, &providers, &mut |_| {
+                        Err(govrun_tools::getfile::GetError::Refused("offline".into()))
+                    });
+                    if let Err((_, l)) = refused {
+                        info(self, l);
+                    }
+                    return;
+                }
+                let (tx, rx) = std::sync::mpsc::channel();
+                let handle = self.runtime.handle().clone();
+                std::thread::spawn(move || {
+                    let ctx = prices_cli::Ctx {
+                        config_dir: &config,
+                        data_dir: &data,
+                        user_config: &user,
+                        offline,
+                        tty: false,
+                        session: prices_cli::Session::Outside,
+                        now: chrono::Utc::now(),
+                    };
+                    let mut fetch = |req: &govrun_tools::getfile::Request<'_>| {
+                        handle.block_on(govrun_tools::getfile::get_file(
+                            req,
+                            govrun_provider::prices::FILE_CAP,
+                            std::time::Duration::from_secs(20),
+                            &govrun_tools::getfile::Seam::default(),
+                        ))
+                    };
+                    let r = prices_cli::prepare(&ctx, &providers, &mut fetch).map_err(|(_, l)| l);
+                    let _ = tx.send(r);
+                });
+                self.prices_run = Some(rx);
+                self.awaiting += 1;
+                info(self, "prices · reading the price file".to_string());
+            }
+        }
+    }
+
+    /// A finished `/prices` read: the table, then the apply list.
+    fn poll_prices(&mut self) -> bool {
+        let got = match &self.prices_run {
+            Some(rx) => match rx.try_recv() {
+                Ok(r) => r,
+                Err(std::sync::mpsc::TryRecvError::Empty) => return false,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    Err("prices · the check stopped".to_string())
+                }
+            },
+            None => return false,
+        };
+        self.prices_run = None;
+        self.awaiting = self.awaiting.saturating_sub(1);
+        match got {
+            Err(l) => self.pane.apply(PaneEvent::Info(l)),
+            // Full screen the table is drawn under the apply list's
+            // choices; the transcript gets the outcome once chosen.
+            Ok(p) if self.full_ui() && !p.cmp.changes.is_empty() => {
+                self.pane.open_list(prices_pane::apply_list(&p));
+                self.prices_pending = Some(p);
+            }
+            Ok(p) => {
+                for l in &p.lines {
+                    self.pane.apply(PaneEvent::Info(l.clone()));
+                }
+                if p.cmp.changes.is_empty() {
+                    self.pane.apply(PaneEvent::Info(
+                        "prices are current · nothing to apply".into(),
+                    ));
+                } else {
+                    self.pane.apply(PaneEvent::Info(
+                        "nothing applied · govrun prices check in a terminal applies them".into(),
+                    ));
+                }
+            }
+        }
+        true
+    }
+
+    /// The apply list's answer ([`prices_pane::choice_of`]): the chosen
+    /// changes go to the price file, audited first, and the model in use
+    /// is repriced at once.
+    fn prices_apply(&mut self, key: &str) {
+        let info = |h: &mut Harness, s: String| h.pane.apply(PaneEvent::Info(s));
+        let Some(p) = self.prices_pending.take() else {
+            info(
+                self,
+                "prices · nothing to apply · /prices checks first".to_string(),
+            );
+            return;
+        };
+        let Some(choice) = prices_pane::choice_of(key) else {
+            info(self, "skipped · nothing changed".to_string());
+            return;
+        };
+        let chosen = prices_pane::chosen(&p, &choice);
+        if chosen.is_empty() {
+            info(self, "nothing chosen · nothing changed".to_string());
+            return;
+        }
+        let Some((config, data, user, offline)) = self.prices_dirs() else {
+            info(self, "prices: no config folder could be found".to_string());
+            return;
+        };
+        let ctx = prices_cli::Ctx {
+            config_dir: &config,
+            data_dir: &data,
+            user_config: &user,
+            offline,
+            tty: false,
+            session: prices_cli::Session::Outside,
+            now: chrono::Utc::now(),
+        };
+        let gate = self.gate_now();
+        let mut record = |what: &str| -> Result<(), String> {
+            match &gate {
+                Some(g) => g.record_price_file(what).map_err(|e| e.to_string()),
+                None => Err("no audit for this session".to_string()),
+            }
+        };
+        match prices_cli::apply(&ctx, &p, &chosen, &mut record) {
+            Ok(l) => {
+                info(self, l);
+                info(
+                    self,
+                    "the new prices count from this session's next call".to_string(),
+                );
+                if self.cmds.send(Cmd::Reprice).is_ok() {
+                    self.awaiting += 1;
+                }
+            }
+            Err(l) => info(self, l),
         }
     }
 
@@ -6855,6 +7080,7 @@ impl Harness {
                 }
                 let _ = self.slash(&format!("/model {key}"));
             }
+            ListKind::PricesApply => self.prices_apply(key),
             ListKind::Resume => {
                 if let Some(why) = resume_refusal(self.pane.running, self.members_live()) {
                     info(self, why.to_string());

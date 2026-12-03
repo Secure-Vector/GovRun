@@ -13,10 +13,11 @@ GovRun can run with a local model through Ollama, no web tools and no phone appr
 | The SecureVector app | Loopback only: port 8741, or `GOVRUN_APP_URL` | When the app is running | No switch; loopback only |
 | Probes and a route pick | A TCP connect to `127.0.0.1:11434` when setup, `/model` or `govrun doctor` looks for Ollama; a `GET /health` on the app's loopback address; a UDP `connect` to a documentation address (192.0.2.1, 2001:db8::1) that sends nothing | The Ollama check on those commands; the health check at every start, which no setting turns off; the UDP connect when the floor checks an IP address in a shell command | None needed: none of them leaves the machine |
 | The npm installer | GitHub, to fetch the binary | At install time only | `GOVRUN_SKIP_DOWNLOAD=1` with the binary already on `PATH` |
+| The price file | The GovRun repository on GitHub, or your `[prices] url` | Only when you run `govrun prices check` | Do not run it. Under the offline profile it refuses with one line and sends nothing |
 
 The `lsp` tool works offline when a language server is installed; it starts a local process and sends nothing over the network.
 
-Prices are built into the binary. There is no `govrun update` command and no telemetry.
+Prices are built into the binary; `govrun prices check` reads newer ones only when you run it, and never under the offline profile. There is no `govrun update` command and no telemetry.
 
 ## The offline profile
 

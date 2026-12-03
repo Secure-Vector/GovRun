@@ -67,6 +67,24 @@ Talk instead of typing. Speech becomes text on this machine; audio is never save
 - If holding Space never starts recording, use `/voice tap`, or raise Key Repeat in System Settings > Keyboard.
 - macOS for now.
 
+## Keeping prices current
+
+Brings model prices up to date between releases, on your yes.
+
+```
+/prices                              # pick providers, see the table, apply
+govrun prices check [provider ...]   # the same from a shell
+govrun prices reset                  # put the previous prices back
+```
+
+<p align="center"><img src="docs/govrun-prices.png" width="900" alt="The /prices table: each changed model with its old and new input and output price and source date, a held change listed on its own with the rule that held it, the counts, and the list to apply all, apply for chosen providers, or skip."></p>
+
+<p align="center"><sub>The prices in this picture are example data.</sub></p>
+
+- Downloads one file from the GovRun repository, nothing else.
+- Changes only prices, and only the ones you accept.
+- Prices are estimates; the provider's own page is the authority.
+
 ## Install
 
 `npm i -g @securevector/govrun`, a binary from the [GitHub Release](https://github.com/Secure-Vector/GovRun/releases) with `SHA256SUMS` beside it, or `cargo install --path crates/govrun` in a clone. macOS, Linux and Windows 10 1809+; Bedrock needs `--features bedrock` at build time.

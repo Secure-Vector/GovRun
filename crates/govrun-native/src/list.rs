@@ -46,6 +46,10 @@ pub enum ListKind {
     App,
     /// `/mcp`: the MCP servers; `e` on/off, `r` remove (y/n), `t` test.
     Mcp,
+    /// `/prices`: all providers, or the ones Enter marks.
+    Prices,
+    /// After `/prices`'s table: apply all, the marked providers, or skip.
+    PricesApply,
 }
 
 /// One row.

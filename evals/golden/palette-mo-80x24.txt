@@ -18,7 +18,7 @@
     /permissions  [<tool> allow|ask|…   allow, ask or deny per tool for this …
     /provider                           pick the provider, then a model
     /decide       [<question>|model|…   ask a decision model (Jev or GPT-6 Lu…
-    5 more
+    6 more
    ◉_◉  …<tmpdir>/repo · <branch> · claude-sonnet-5 · watch only
   0 recorded · auto-approve · context – · $0.00
                                               Enter send   / commands   ? keys

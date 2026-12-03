@@ -554,6 +554,19 @@ fn a_setup_change_is_an_audit_row() {
 }
 
 #[test]
+fn a_price_change_from_the_pane_is_an_audit_row() {
+    let ws = tempfile::tempdir().unwrap();
+    let (g, sink) = gate_with(Policy::default(), Mode::Enforce, ws.path(), vec![]);
+    g.record_price_file("applied openai · gpt-5.6-sol · input $5.00 → $10.00")
+        .unwrap();
+    let rows = format!("{:?}", sink.kinds());
+    assert!(
+        rows.contains("price-file") && rows.contains("gpt-5.6-sol"),
+        "{rows}"
+    );
+}
+
+#[test]
 fn the_floor_asks_before_the_agent_changes_its_setup() {
     let ws = tempfile::tempdir().unwrap();
     for c in [

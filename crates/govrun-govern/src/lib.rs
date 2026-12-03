@@ -3446,6 +3446,20 @@ impl Gate {
         });
     }
 
+    /// Records a change to the user's price file made from the pane
+    /// (`/prices`): `what` is one line naming the model, the old and new
+    /// prices and the file's address and hash. `Err` when the row did not
+    /// land: the change is then not made.
+    pub fn record_price_file(&self, what: &str) -> std::io::Result<()> {
+        self.try_emit(EventKind::Flag {
+            severity: govrun_core::Severity::Low,
+            rule: "price-file".to_string(),
+            // Whole: the address and hash are the record (escaped, not cut).
+            what: govrun_core::visible::visible(what),
+            where_to: None,
+        })
+    }
+
     pub fn record_handover(&self, to: &str, pid: u32) {
         self.emit(EventKind::Handover {
             to: to.to_string(),

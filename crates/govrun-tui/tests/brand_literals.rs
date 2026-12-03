@@ -12,7 +12,7 @@ const BRAND_WORDS: [&str; 4] = ["govrun", "securevector", "harness by", "v0."];
 /// Literals outside this task's crates that are prose about the product's
 /// own files, not brand display (the safety floor's reasons and one error
 /// message). Each is `(path under crates/, the literal's text)`.
-const PROSE: [(&str, &str); 5] = [
+const PROSE: [(&str, &str); 6] = [
     // The conduct line tells the model it is not the harness.
     (
         "govrun-floor/src/lib.rs",
@@ -34,6 +34,11 @@ const PROSE: [(&str, &str); 5] = [
     (
         "govrun-core/src/error.rs",
         "not connected to the SecureVector app",
+    ),
+    // The address of the published price file: a URL, never shown as copy.
+    (
+        "govrun-provider/src/prices.rs",
+        "https://raw.githubusercontent.com/Secure-Vector/GovRun/master/prices/prices.json",
     ),
 ];
 

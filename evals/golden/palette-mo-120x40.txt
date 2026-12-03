@@ -34,6 +34,6 @@
     /permissions  [<tool> allow|ask|deny|reset]   allow, ask or deny per tool for this session
     /provider                                     pick the provider, then a model
     /decide       [<question>|model|off|delega…   ask a decision model (Jev or GPT-6 Luna) one question; it answers w…
-    5 more
+    6 more
    ◉_◉  …<tmpdir>/repo · <branch> · claude-sonnet-5 · watch only
   0 recorded · auto-approve · context – · $0.00                                      Enter send   Tab drawer   g close

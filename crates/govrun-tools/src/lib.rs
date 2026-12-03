@@ -5,6 +5,7 @@
 
 pub mod checkpoint;
 pub mod fence;
+pub mod getfile;
 pub mod images;
 pub mod limits;
 pub mod linediff;

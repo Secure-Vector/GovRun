@@ -1004,6 +1004,14 @@ impl Policy {
                         "[learning] is read from your user config only, never a repository file",
                     ));
                 }
+                // Where prices are read from is the user's choice alone: a
+                // repository cannot point the price check at its own file.
+                "prices" => {
+                    return Err(bad(
+                        "prices",
+                        "[prices] is read from your user config only, never a repository file",
+                    ));
+                }
                 // How the transcript draws is the user's choice alone.
                 "ui" => {
                     return Err(bad(
@@ -1785,6 +1793,17 @@ mod model_effort_tests {
             .unwrap_err()
             .to_string();
         assert!(e.contains("user config only"), "{e}");
+    }
+
+    #[test]
+    fn repo_config_cannot_set_the_price_url() {
+        let e = Policy::parse("[prices]\nurl = \"https://prices.example/p.json\"\n")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("[prices] is read from your user config only"),
+            "{e}"
+        );
     }
 
     #[test]

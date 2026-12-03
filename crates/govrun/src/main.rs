@@ -223,6 +223,27 @@ enum AuditCmd {
     },
 }
 
+/// `govrun prices ...`.
+#[derive(Subcommand)]
+enum PricesCmd {
+    /// Read the published price file and list what differs from the
+    /// prices in use; on a terminal, asks which changes to apply.
+    Check {
+        /// Only these providers (`openai`, `bedrock`, ...); all when none.
+        #[arg(value_name = "PROVIDER")]
+        providers: Vec<String>,
+        /// Apply without asking (a change above 5x is never applied this
+        /// way).
+        #[arg(long)]
+        apply: bool,
+    },
+    /// Put the previous price file back, or drop it for the built-in
+    /// prices.
+    Reset,
+    /// Where the prices in use come from and when they were read.
+    Show,
+}
+
 #[derive(Subcommand)]
 enum Command {
     /// Write .govrun/ in this directory: a brief, the policy, memory.
@@ -286,6 +307,10 @@ enum Command {
     /// Check an agent's audit: `verify` walks its hash chain.
     #[command(subcommand)]
     Audit(AuditCmd),
+    /// Model prices: compare them with the price file GovRun publishes and
+    /// apply the changes you accept (check, reset, show).
+    #[command(subcommand)]
+    Prices(PricesCmd),
     /// Attach this terminal to a running govrun as another screen (Ctrl-\
     /// detaches; the agent keeps running). Without an argument, lists them.
     Attach {
@@ -642,6 +667,14 @@ fn main() -> ExitCode {
             code
         }
         Some(Command::Config { key, value }) => cmd_config(key.as_deref(), value.as_deref()),
+        // A change from a session only on the user's `y`, as for config.
+        Some(Command::Prices(PricesCmd::Check { apply: true, .. } | PricesCmd::Reset))
+            if let Some(code) =
+                ext_cli::refuse_in_session(std::env::var_os(govrun_core::ext::SESSION_MARKER)) =>
+        {
+            code
+        }
+        Some(Command::Prices(cmd)) => cmd_prices(cmd),
         Some(Command::Hook(c)) => ext_cli::cmd_hook(c),
         Some(Command::Mcp(c)) => ext_cli::cmd_mcp(c),
         Some(Command::Voice(c)) => voice_cli::cmd_voice(c),
@@ -1428,6 +1461,116 @@ fn audit_ready() -> Result<LocalAudit, String> {
 }
 
 // ---- config ---------------------------------------------------------------
+
+/// Whether the offline profile stops a price check: the user's own
+/// config turns search off, and the user's `default_model` or this
+/// folder's policy `[model] model` is a local model. A repository can only
+/// add to the refusal (a local model); it never lifts it.
+fn prices_offline(user_config: &str, policy_text: Option<&str>) -> bool {
+    let user = Config::from_toml_str(user_config)
+        .ok()
+        .and_then(|c| c.default_model);
+    let repo = policy_text
+        .and_then(|t| t.parse::<toml::Table>().ok())
+        .and_then(|t| t.get("model")?.get("model")?.as_str().map(str::to_string));
+    [user, repo]
+        .into_iter()
+        .flatten()
+        .any(|m| govrun_native::setup::offline_profile(&m, Some(user_config)))
+}
+
+/// `govrun prices check|reset|show` with the real surroundings: the
+/// governed download, the terminal, the audit folder in force.
+fn cmd_prices(cmd: PricesCmd) -> ExitCode {
+    let (Some(config_dir), Some(data_dir)) = (
+        govrun_core::paths::config_dir(),
+        govrun_core::paths::data_dir(),
+    ) else {
+        errln!("govrun prices: could not determine the config directory");
+        return ExitCode::FAILURE;
+    };
+    let user_config = read_config_text();
+    let policy_text = std::env::current_dir()
+        .ok()
+        .and_then(|d| std::fs::read_to_string(d.join(".govrun").join("policy.toml")).ok());
+    let ctx = govrun_native::prices_cli::Ctx {
+        config_dir: &config_dir,
+        data_dir: &data_dir,
+        user_config: &user_config,
+        offline: prices_offline(&user_config, policy_text.as_deref()),
+        tty: std::io::stdin().is_terminal() && std::io::stdout().is_terminal(),
+        session: govrun_native::prices_cli::Session::from_marker(
+            std::env::var_os(govrun_core::ext::SESSION_MARKER).as_deref(),
+        ),
+        now: chrono::Utc::now(),
+    };
+    // One audit agent per run: its rows are the changes this run made.
+    let task = Uuid::new_v4();
+    let opened = open_audit_in_force();
+    let mut record = |what: &str| -> Result<(), String> {
+        let audit = opened.as_ref().map_err(|e| e.clone())?;
+        audit
+            .append(&Event {
+                id: Uuid::new_v4(),
+                task_id: task,
+                at: chrono::Utc::now(),
+                kind: EventKind::Flag {
+                    severity: govrun_core::Severity::Low,
+                    rule: "price-file".to_string(),
+                    what: govrun_core::visible::visible(what),
+                    where_to: None,
+                },
+                prev: None,
+            })
+            .map_err(|e| e.to_string())
+    };
+    let audit: Result<&mut govrun_native::prices_cli::Audit, String> = match &opened {
+        Ok(_) => Ok(&mut record),
+        Err(e) => Err(e.clone()),
+    };
+    let mut out = std::io::stdout();
+    let code = match cmd {
+        PricesCmd::Check { providers, apply } => {
+            let rt = match tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
+                Ok(rt) => rt,
+                Err(e) => {
+                    errln!("govrun prices: {e}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let mut fetch = |req: &govrun_tools::getfile::Request<'_>| {
+                rt.block_on(govrun_tools::getfile::get_file(
+                    req,
+                    govrun_provider::prices::FILE_CAP,
+                    Duration::from_secs(20),
+                    &govrun_tools::getfile::Seam::default(),
+                ))
+            };
+            let mut ask = |q: &str| {
+                print!("{q}");
+                let _ = std::io::stdout().flush();
+                let mut a = String::new();
+                match std::io::stdin().read_line(&mut a) {
+                    Ok(0) | Err(_) => None,
+                    Ok(_) => Some(a),
+                }
+            };
+            govrun_native::prices_cli::check(
+                &ctx, &providers, apply, &mut fetch, &mut ask, audit, &mut out,
+            )
+        }
+        PricesCmd::Reset => govrun_native::prices_cli::reset(&ctx, audit, &mut out),
+        PricesCmd::Show => govrun_native::prices_cli::show(&ctx, &mut out),
+    };
+    if code == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(code as u8)
+    }
+}
 
 /// The config file's text, or empty when there is none.
 fn read_config_text() -> String {
@@ -4259,6 +4402,69 @@ mod tests {
         assert!(!is_first_screen_help(&a(&["govrun", "help", "doctor"])));
         assert!(!is_first_screen_help(&a(&["govrun", "--help"])));
         assert!(!is_first_screen_help(&a(&["govrun"])));
+    }
+
+    #[test]
+    fn a_repository_cannot_lift_the_offline_refusal_of_a_price_check() {
+        let off = "default_model = \"qwen3:8b\"\n[search]\nprovider = \"off\"\n";
+        let cloud = "[model]\nmodel = \"claude-opus-5-5\"\n";
+        assert!(prices_offline(off, None));
+        assert!(
+            prices_offline(off, Some(cloud)),
+            "the repo names a cloud model"
+        );
+        // The documented profile: the local model named by the repository,
+        // search off in the user's own config.
+        let search_off = "[search]\nprovider = \"off\"\n";
+        assert!(prices_offline(
+            search_off,
+            Some("[model]\nmodel = \"qwen3:8b\"\n")
+        ));
+        // A repository alone never turns the user's search off.
+        assert!(!prices_offline("", Some("[model]\nmodel = \"qwen3:8b\"\n")));
+        assert!(!prices_offline(
+            "default_model = \"claude-opus-5-5\"\n",
+            None
+        ));
+    }
+
+    #[test]
+    fn prices_takes_check_reset_and_show() {
+        let parse = |args: &[&str]| {
+            let m = cli_command().try_get_matches_from(args).unwrap();
+            <Cli as clap::FromArgMatches>::from_arg_matches(&m).unwrap()
+        };
+        match parse(&[
+            "govrun",
+            "prices",
+            "check",
+            "openai",
+            "anthropic",
+            "--apply",
+        ])
+        .command
+        {
+            Some(Command::Prices(PricesCmd::Check { providers, apply })) => {
+                assert_eq!(providers, vec!["openai", "anthropic"]);
+                assert!(apply);
+            }
+            _ => panic!("prices check"),
+        }
+        match parse(&["govrun", "prices", "check"]).command {
+            Some(Command::Prices(PricesCmd::Check { providers, apply })) => {
+                assert!(providers.is_empty() && !apply);
+            }
+            _ => panic!("prices check"),
+        }
+        assert!(matches!(
+            parse(&["govrun", "prices", "reset"]).command,
+            Some(Command::Prices(PricesCmd::Reset))
+        ));
+        assert!(matches!(
+            parse(&["govrun", "prices", "show"]).command,
+            Some(Command::Prices(PricesCmd::Show))
+        ));
+        assert!(cli_command().render_help().to_string().contains("prices"));
     }
 
     #[test]

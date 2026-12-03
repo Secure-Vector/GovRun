@@ -1,0 +1,39 @@
+    •╲     ╱•
+     ▄█████▄     █▀▀ █▀█ █ █ █▀▄ █ █ █▄ █
+    █ ◉ _ ◉ █    █▄█ █▄█ ▀▄▀ █▀▄ █▄█ █ ▀█
+     ▀█████▀     0.1.0 · harness by SecureVector
+
+  apply the prices? · Esc skips
+                                                                                Governance              auto-approve
+  ▸ Apply all (1 within the rules)  2 changes · 1 held · 0 not checked          listening
+    Apply for chosen providers (0)
+    Skip                            nothing changes                             ▸ Tool Calls (0)
+    openai                          1 change · gpt-5.6-sol in $5.00 → $10.00    ▸ Timeline (no turns yet)
+    gpt-6.2-sol                     in $2.00 → $20.00 · input more than 5x …    ▸ Context & Cost (claude-sonnet-5)
+                                                                                ▸ Egress (in the audit)
+                                                                                ▸ Approval Inbox (0)
+
+
+
+
+
+
+
+
+
+  price file from raw.githubusercontent.com · generated 2026-12-03 · checked
+  <date> <timer> UTC
+  model                 input           output           source date
+  openai · gpt-5.6-sol  $5.00 → $10.00  $30.00 → $30.00  2026-12-03
+  source https://developers.openai.com/api/docs/pricing
+  held, each needs its own yes:
+  openai · gpt-6.2-sol  $2.00 → $20.00  $10.00 → $10.00  2026-11-25
+  source https://developers.openai.com/api/docs/pricing
+  held: input more than 5x the price in use
+  2 changed · <n> current · 0 not checked (no row in the file)
+  Prices are estimates; the provider's own page is the authority.
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ type a task                                                                                                      │
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+   ◉_◉  …<tmpdir>/repo · <branch> · claude-sonnet-5 · watch only
+  0 recorded · auto-approve · context – · $0.00                                ↑/↓ j/k choose   Enter pick   Esc close

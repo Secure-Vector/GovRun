@@ -1203,7 +1203,52 @@ impl Catalog {
         let models = govrun_core::Config::load()
             .map(|c| c.models)
             .unwrap_or_default();
-        Self::bundled().with_user_models(&models)
+        Self::for_user_in(govrun_core::paths::config_dir().as_deref(), &models)
+    }
+
+    /// [`Catalog::for_user`] for the config folder `config_dir` and the
+    /// user config's `[models]` entries: the bundled catalog, then the
+    /// user's price file (`govrun prices check`, `/prices`) in that folder,
+    /// then the entries. A price file that does not read adds nothing.
+    pub fn for_user_in(
+        config_dir: Option<&std::path::Path>,
+        models: &BTreeMap<String, govrun_core::ModelOverride>,
+    ) -> Self {
+        let bundled = Self::bundled();
+        let prices =
+            config_dir.and_then(|d| crate::prices::load_override(d, &bundled).ok().flatten());
+        match prices {
+            Some(f) => bundled.with_price_file(&f),
+            None => bundled,
+        }
+        .with_user_models(models)
+    }
+
+    /// Applies the user's price file ([`crate::prices::PriceFile`], read
+    /// and checked by [`crate::prices::read_override`]): the four prices
+    /// of each model it names, with their source. Nothing else changes.
+    pub fn with_price_file(mut self, f: &crate::prices::PriceFile) -> Self {
+        for (id, row) in &f.models {
+            if let Some(m) = self.models.get_mut(id) {
+                let was = format!(
+                    "{} from {} ({})",
+                    m.price_text(),
+                    m.source_url,
+                    m.source_date
+                );
+                m.input_per_mtok = row.input_per_mtok;
+                m.output_per_mtok = row.output_per_mtok;
+                m.cache_read_per_mtok = row.cache_read_per_mtok;
+                m.cache_write_per_mtok = row.cache_write_per_mtok;
+                m.source_url = row.source_url.clone();
+                m.source_date = row.source_date.clone();
+                m.note = Some(format!(
+                    "price from the published price file, read {}; the catalog had {was}",
+                    row.retrieved
+                ));
+            }
+        }
+        self
     }
 
     /// Applies the user config's overrides to the models the catalog

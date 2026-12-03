@@ -3086,7 +3086,14 @@ pub(crate) fn list_lines_owned(
         .iter()
         .flat_map(|f| crate::pane::wrap(f, width.max(20)))
         .collect();
-    let reserve = if !foot.is_empty() && height >= foot.len() + 4 {
+    // `/prices`'s table yields to its choices: drawn only when every row
+    // fits as well (each row says what it changes).
+    let keep = if l.kind == crate::list::ListKind::PricesApply {
+        l.rows.len() + 2
+    } else {
+        3
+    };
+    let reserve = if !foot.is_empty() && height >= foot.len() + 1 + keep {
         foot.len() + 1
     } else {
         0
@@ -4002,6 +4009,42 @@ mod tests {
         // The block's reaction has played out.
         s.reaction = None;
         s
+    }
+
+    /// `/prices`'s apply list keeps every choice in view: the table under
+    /// it is drawn only when the rows fit too (each row says what it
+    /// changes, so a small screen never applies blind).
+    #[test]
+    fn the_price_table_never_pushes_the_choices_out_of_view() {
+        use crate::list::{ListKind, ListOverlay, ListRow};
+        let rows: Vec<ListRow> = (0..6)
+            .map(|i| ListRow::item(&format!("k{i}"), &format!("choice {i}"), ""))
+            .collect();
+        let mut l = ListOverlay::new(ListKind::PricesApply, "apply?", rows);
+        l.footer = (0..12).map(|i| format!("table {i}")).collect();
+        let text = |h: usize| {
+            list_lines(&l, 76, h, Pal(false))
+                .iter()
+                .map(|line| {
+                    line.spans
+                        .iter()
+                        .map(|s| s.content.to_string())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let small = text(18);
+        assert!(
+            (0..6).all(|i| small.contains(&format!("choice {i}"))),
+            "{small}"
+        );
+        assert!(!small.contains("table 0"), "{small}");
+        let tall = text(30);
+        assert!(
+            tall.contains("choice 5") && tall.contains("table 11"),
+            "{tall}"
+        );
     }
 
     fn draw(s: &PaneState, w: u16, h: u16) -> Buffer {

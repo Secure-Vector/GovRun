@@ -237,6 +237,10 @@ Proxies: `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` from your environment apply
 
 To run with no web tools and a local model, see [Offline and air-gapped](offline.md).
 
+### The price file
+
+`govrun prices check` downloads one file: `prices/prices.json` from the GovRun repository on GitHub, or the https address in your own `[prices] url` (a repository's policy cannot set it). It runs only when you run the command, never under the offline profile, and goes through the same rules as `fetch`: https only, public addresses only, no redirect followed, at most 8 MB, 20 seconds, and a client name of `govrun/<version>` with nothing about you or the machine. The file is treated as untrusted data: it is parsed into fixed types, a wrong type refuses it whole, and its text is shown with control characters escaped. A price you accept can change only the four prices of a model GovRun ships, with its source and date; never an endpoint, a key variable, a model id or a capability. Each applied change, and each `govrun prices reset`, is written to the audit log with the file's address and hash.
+
 ## OpenAI Responses API
 
 Models on OpenAI's Responses API (see [Models](models.md#openai-responses-api)) are sent with `store: false`, so OpenAI does not keep them as stored responses. OpenAI may still keep abuse-monitoring logs unless your organisation has Zero Data Retention. The model's reasoning state is held in memory only and goes back only to the host that issued it.

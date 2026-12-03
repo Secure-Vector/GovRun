@@ -63,6 +63,7 @@ SUITES = {
     "e29": ("suites.e29_notebook", "notebooks by cell"),
     "e30": ("suites.e30_test", "test, only the failures"),
     "e31": ("suites.e31_remember", "remember, one fact, undoable"),
+    "e32": ("suites.e32_prices", "price refresh, without the network"),
 }
 EYE = "◉"
 # Every feature name a check may need (for --expect). The probe detects the

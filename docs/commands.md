@@ -10,6 +10,8 @@
 | `govrun launch` | The launcher directly: sessions side by side, the rail, the governance column, and sessions from other windows attached as tiles. |
 | `govrun init` | Write `.govrun/` here: a brief, the policy, memory. |
 | `govrun models` | The model catalog with windows, the providers' prices per 1M tokens and their sources; `--json` for scripts. |
+| `govrun prices check [provider ...]` | Reads the price file GovRun publishes and lists each model whose price differs from the one in use: old and new input and output, cache prices when they changed, the source and its date. On a terminal it asks: apply all, choose providers, or skip; a change above 5x needs a second yes. Not on a terminal nothing is applied unless `--apply` is given, and `--apply` never takes a change above 5x. Applied prices go to your own `prices.toml` (see [Configuration](configuration.md#prices)). |
+| `govrun prices reset` / `govrun prices show` | `reset` puts the previous `prices.toml` back, or removes it so the built-in prices apply. `show` says where the prices in use come from and when they were read. |
 | `govrun doctor` | Version, config, app connection, key and model readiness; lists the live session sockets and, with `--fix`, removes stale ones. |
 | `govrun agents` | Recorded agents, newest first. |
 | `govrun flags <agent>` / `govrun summary <agent>` | An agent's flags, or its end-of-run summary; `govrun summary --month` sums what this machine's sessions saved this month. |
@@ -52,6 +54,7 @@
 | Command | What it does |
 |---|---|
 | `/cost` | Tokens, spend and the prompt cache this session, then what the session saved by source, each with its basis. |
+| `/prices [all\|<provider> ...\|reset\|show]` | Checks the model prices against the price file GovRun publishes. Alone it asks which providers: Enter marks one or more, or pick all. The table shows each changed price, old and new, with its source; then apply all, apply for the providers you mark, or skip. A held change (more than 5x away, or under half the built-in) applies only when you mark its own row. Applied prices count from the session's next call. `reset` puts the previous price file back; `show` says where the prices in use come from. |
 | `/app [retry]` | The SecureVector app: connected, installed but not running, or not installed; the loopback address tried, when it last answered, and how many events were sent to it this session. `r` on the card or `/app retry` looks for the app now (otherwise GovRun looks every 30 seconds). |
 | `/receipt` | What this session did, decided, cost, saved and learned, as one message; `y` or `/copy` copies it as markdown. See [The receipt](#the-receipt). |
 | `/rate 1\|2\|3` | Rate the last finished task for the learning record: 1 bad, 2 ok, 3 good. Says `rated 3 · thanks`, or `nothing to rate yet`. Rating again replaces the earlier answer. Recorded in the row and as a `rating` audit row with the approach. |

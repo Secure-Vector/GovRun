@@ -4396,6 +4396,22 @@ impl PaneState {
                     }
                     PaneAction::None
                 }
+                ListKind::Prices | ListKind::PricesApply => {
+                    let Some(l) = self.list.as_mut() else {
+                        return PaneAction::None;
+                    };
+                    match crate::prices_pane::on_pick(l, &r.key) {
+                        crate::prices_pane::Step::Stay => PaneAction::None,
+                        crate::prices_pane::Step::Slash(cmd) => {
+                            self.list = None;
+                            PaneAction::Slash(cmd)
+                        }
+                        crate::prices_pane::Step::Apply(key) => {
+                            self.list = None;
+                            PaneAction::ListPick { kind, key }
+                        }
+                    }
+                }
                 ListKind::Plans => {
                     self.list = None;
                     self.input = format!("/run {} ", r.key);

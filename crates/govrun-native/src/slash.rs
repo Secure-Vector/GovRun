@@ -44,6 +44,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "learn from past sessions and propose savings (apply N, deep, record)",
     ),
     ("/cost", "tokens and spend this session"),
+    (
+        "/prices",
+        "check model prices against the published price file: /prices [all|<provider> ...|reset|show]",
+    ),
     ("/app", govrun_tui::brand::APP_COMMAND_HELP),
     (
         "/receipt",
@@ -197,6 +201,7 @@ pub const PALETTE_GROUPS: &[(&str, &[&str])] = &[
         "See",
         &[
             "/cost",
+            "/prices",
             "/app",
             "/receipt",
             "/rate",
@@ -458,6 +463,8 @@ pub enum Slash {
     /// `/model cost show|update|reset|list`: the catalog prices and the
     /// user's corrections.
     ModelCost(crate::model_cost::CostArg),
+    /// `/prices`: the price check, `all`, providers, `reset`, `show`.
+    Prices(crate::prices_pane::PricesArg),
     /// `/provider`: the provider list.
     Provider,
     /// `/compact dry`, `/compact keep <topic>`, `/compact auto <pct>`.
@@ -834,6 +841,7 @@ pub fn parse(input: &str) -> Result<Slash, String> {
             })
         }
         "/cost" => Slash::Cost,
+        "/prices" => Slash::Prices(crate::prices_pane::parse(arg)),
         "/app" => match arg {
             None => Slash::App(false),
             Some("retry") => Slash::App(true),
@@ -1082,6 +1090,14 @@ pub type ArgWord = (&'static str, &'static str, &'static str);
 /// `cost`, whose own words follow. `/permissions <tool>` takes
 /// [`PERMISSION_SETTINGS`] (see [`arg_words`]).
 pub const ARGS: &[(&str, &[ArgWord])] = &[
+    (
+        "/prices",
+        &[
+            ("all", "", "check every provider"),
+            ("show", "", "where the prices in use come from"),
+            ("reset", "", "put the previous price file back"),
+        ],
+    ),
     (
         "/mode",
         &[
@@ -1799,6 +1815,29 @@ mod tests {
         for (c, _) in COMMANDS {
             assert!(parse(c).is_ok(), "{c}");
         }
+    }
+
+    #[test]
+    fn prices_parses_its_forms_and_is_listed_everywhere() {
+        use crate::prices_pane::PricesArg;
+        assert_eq!(parse("/prices"), Ok(Slash::Prices(PricesArg::Ask)));
+        assert_eq!(
+            parse("/prices all"),
+            Ok(Slash::Prices(PricesArg::Check(vec![])))
+        );
+        assert_eq!(
+            parse("/prices openai bedrock"),
+            Ok(Slash::Prices(PricesArg::Check(vec![
+                "openai".into(),
+                "bedrock".into()
+            ])))
+        );
+        assert_eq!(parse("/prices reset"), Ok(Slash::Prices(PricesArg::Reset)));
+        assert_eq!(parse("/prices show"), Ok(Slash::Prices(PricesArg::Show)));
+        assert!(COMMANDS.iter().any(|(c, _)| *c == "/prices"));
+        assert!(PALETTE_GROUPS.iter().any(|(_, cs)| cs.contains(&"/prices")));
+        assert!(ARGS.iter().any(|(c, _)| *c == "/prices"));
+        assert!(completions("/pri").contains(&"/prices"));
     }
 
     #[test]

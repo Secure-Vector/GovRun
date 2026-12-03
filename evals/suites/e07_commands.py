@@ -51,6 +51,7 @@ SLASH = {
     "/lessons": ("lessons", "lessons"),
     "/rate 2": ("nothing to rate yet", None),
     "/learn record": ("record \u00b7 ", None),
+    "/prices show": ("prices: ", None),
 }
 
 # subcommand -> (args, first-line needle (a regex on the first output line,
@@ -73,6 +74,7 @@ CLI = {
     "receipt": (["receipt", "last"], r"^# receipt · ", False),
     "lessons": (["lessons"], r"^(no lessons yet|lessons)", False),
     "learn": (["learn", "--record"], r"^record \u00b7 ", False),
+    "prices": (["prices", "show"], r"^prices: ", False),
 }
 
 

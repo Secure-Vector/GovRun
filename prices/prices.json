@@ -1,0 +1,1421 @@
+{
+  "authority": "Prices are estimates; the provider's own page is the authority.",
+  "generated": "2026-12-03",
+  "models": {
+    "anthropic": {
+      "claude-fable-5": {
+        "cache_read": 1.0,
+        "cache_write": 12.5,
+        "input": 10.0,
+        "output": 50.0,
+        "source_date": "2026-10-07",
+        "source_url": "https://platform.claude.com/docs/en/about-claude/pricing"
+      },
+      "claude-fable-5-1": {
+        "cache_read": 0.25,
+        "cache_write": 12.5,
+        "input": 10.0,
+        "output": 50.0,
+        "source_date": "2026-10-07",
+        "source_url": "https://platform.claude.com/docs/en/about-claude/pricing"
+      },
+      "claude-fable-5-2": {
+        "cache_read": 0.2,
+        "cache_write": 10.0,
+        "input": 8.0,
+        "output": 40.0,
+        "source_date": "2026-11-10",
+        "source_url": "https://platform.claude.com/docs/en/about-claude/pricing"
+      },
+      "claude-haiku-4-5": {
+        "cache_read": 0.1,
+        "cache_write": 1.25,
+        "input": 1.0,
+        "output": 5.0,
+        "source_date": "2026-09-23",
+        "source_url": "https://platform.claude.com/docs/en/about-claude/pricing"
+      },
+      "claude-haiku-4-5-20251001": {
+        "cache_read": 0.1,
+        "cache_write": 1.25,
+        "input": 1.0,
+        "output": 5.0,
+        "source_date": "2026-10-07",
+        "source_url": "https://platform.claude.com/docs/en/about-claude/pricing"
+      },
+      "claude-haiku-5-5": {
+        "cache_read": 0.01,
+        "cache_write": 0.125,
+        "input": 0.1,
+        "output": 0.5,
+        "source_date": "2026-10-07",
+        "source_url": "https://platform.claude.com/docs/en/about-claude/pricing"
+      },
+      "claude-opus-4-5-20251101": {
+        "cache_read": 0.5,
+        "cache_write": 6.25,
+        "input": 5.0,
+        "output": 25.0,
+        "source_date": "2026-10-07",
+        "source_url": "https://platform.claude.com/docs/en/about-claude/pricing"
+      },
+      "claude-opus-4-6": {
+        "cache_read": 0.5,
+        "cache_write": 6.25,
+        "input": 5.0,
+        "output": 25.0,
+        "source_date": "2026-10-07",
+        "source_url": "https://platform.claude.com/docs/en/about-claude/pricing"
+      },
+      "claude-opus-4-7": {
+        "cache_read": 0.5,
+        "cache_write": 6.25,
+        "input": 5.0,
+        "output": 25.0,
+        "source_date": "2026-10-07",
+        "source_url": "https://platform.claude.com/docs/en/about-claude/pricing"
+      },
+      "claude-opus-4-8": {
+        "cache_read": 0.5,
+        "cache_write": 6.25,
+        "input": 5.0,
+        "output": 25.0,
+        "source_date": "2026-10-07",
+        "source_url": "https://platform.claude.com/docs/en/about-claude/pricing"
+      },
+      "claude-opus-5": {
+        "cache_read": 0.5,
+        "cache_write": 6.25,
+        "input": 5.0,
+        "output": 25.0,
+        "source_date": "2026-10-07",
+        "source_url": "https://platform.claude.com/docs/en/about-claude/pricing"
+      },
+      "claude-opus-5-5": {
+        "cache_read": 0.2,
+        "cache_write": 5.0,
+        "input": 4.0,
+        "output": 20.0,
+        "source_date": "2026-10-07",
+        "source_url": "https://platform.claude.com/docs/en/about-claude/pricing"
+      },
+      "claude-sonnet-4-6": {
+        "cache_read": 0.3,
+        "cache_write": 3.75,
+        "input": 3.0,
+        "output": 15.0,
+        "source_date": "2026-10-07",
+        "source_url": "https://platform.claude.com/docs/en/about-claude/pricing"
+      },
+      "claude-sonnet-5": {
+        "cache_read": 0.2,
+        "cache_write": 2.5,
+        "input": 2.0,
+        "output": 10.0,
+        "source_date": "2026-10-07",
+        "source_url": "https://platform.claude.com/docs/en/about-claude/pricing"
+      },
+      "claude-sonnet-5-5": {
+        "cache_read": 0.1,
+        "cache_write": 2.5,
+        "input": 2.0,
+        "output": 10.0,
+        "source_date": "2026-10-07",
+        "source_url": "https://platform.claude.com/docs/en/about-claude/pricing"
+      }
+    },
+    "bedrock": {
+      "global.amazon.nova-2-lite-v1:0": {
+        "cache_read": 0.075,
+        "cache_write": 0.0,
+        "input": 0.3,
+        "output": 2.5,
+        "source_date": "2026-10-16",
+        "source_url": "https://aws.amazon.com/bedrock/pricing/"
+      },
+      "global.anthropic.claude-fable-5": {
+        "cache_read": 1.0,
+        "cache_write": 12.5,
+        "input": 10.0,
+        "output": 50.0,
+        "source_date": "2026-10-16",
+        "source_url": "https://aws.amazon.com/bedrock/pricing/"
+      },
+      "global.anthropic.claude-fable-5-1": {
+        "cache_read": 0.25,
+        "cache_write": 12.5,
+        "input": 10.0,
+        "output": 50.0,
+        "source_date": "2026-10-16",
+        "source_url": "https://aws.amazon.com/bedrock/pricing/"
+      },
+      "global.anthropic.claude-fable-5-2": {
+        "cache_read": 0.2,
+        "cache_write": 10.0,
+        "input": 8.0,
+        "output": 40.0,
+        "source_date": "2026-11-10",
+        "source_url": "https://aws.amazon.com/bedrock/pricing/"
+      },
+      "global.anthropic.claude-haiku-4-5-20251001-v1:0": {
+        "cache_read": 0.1,
+        "cache_write": 1.25,
+        "input": 1.0,
+        "output": 5.0,
+        "source_date": "2026-10-14",
+        "source_url": "https://aws.amazon.com/bedrock/pricing/"
+      },
+      "global.anthropic.claude-haiku-5-5": {
+        "cache_read": 0.01,
+        "cache_write": 0.125,
+        "input": 0.1,
+        "output": 0.5,
+        "source_date": "2026-10-14",
+        "source_url": "https://aws.amazon.com/bedrock/pricing/"
+      },
+      "global.anthropic.claude-opus-4-5-20251101-v1:0": {
+        "cache_read": 0.5,
+        "cache_write": 6.25,
+        "input": 5.0,
+        "output": 25.0,
+        "source_date": "2026-10-16",
+        "source_url": "https://aws.amazon.com/bedrock/pricing/"
+      },
+      "global.anthropic.claude-opus-4-6-v1": {
+        "cache_read": 0.5,
+        "cache_write": 6.25,
+        "input": 5.0,
+        "output": 25.0,
+        "source_date": "2026-10-16",
+        "source_url": "https://aws.amazon.com/bedrock/pricing/"
+      },
+      "global.anthropic.claude-opus-4-7": {
+        "cache_read": 0.5,
+        "cache_write": 6.25,
+        "input": 5.0,
+        "output": 25.0,
+        "source_date": "2026-10-16",
+        "source_url": "https://aws.amazon.com/bedrock/pricing/"
+      },
+      "global.anthropic.claude-opus-4-8": {
+        "cache_read": 0.5,
+        "cache_write": 6.25,
+        "input": 5.0,
+        "output": 25.0,
+        "source_date": "2026-10-16",
+        "source_url": "https://aws.amazon.com/bedrock/pricing/"
+      },
+      "global.anthropic.claude-opus-5": {
+        "cache_read": 0.5,
+        "cache_write": 6.25,
+        "input": 5.0,
+        "output": 25.0,
+        "source_date": "2026-10-16",
+        "source_url": "https://aws.amazon.com/bedrock/pricing/"
+      },
+      "global.anthropic.claude-opus-5-5": {
+        "cache_read": 0.2,
+        "cache_write": 5.0,
+        "input": 4.0,
+        "output": 20.0,
+        "source_date": "2026-10-16",
+        "source_url": "https://aws.amazon.com/bedrock/pricing/"
+      },
+      "global.anthropic.claude-sonnet-4-5-20250929-v1:0": {
+        "cache_read": 0.3,
+        "cache_write": 3.75,
+        "input": 3.0,
+        "output": 15.0,
+        "source_date": "2026-10-16",
+        "source_url": "https://aws.amazon.com/bedrock/pricing/"
+      },
+      "global.anthropic.claude-sonnet-4-6": {
+        "cache_read": 0.3,
+        "cache_write": 3.75,
+        "input": 3.0,
+        "output": 15.0,
+        "source_date": "2026-10-16",
+        "source_url": "https://aws.amazon.com/bedrock/pricing/"
+      },
+      "global.anthropic.claude-sonnet-5": {
+        "cache_read": 0.2,
+        "cache_write": 2.5,
+        "input": 2.0,
+        "output": 10.0,
+        "source_date": "2026-10-16",
+        "source_url": "https://aws.amazon.com/bedrock/pricing/"
+      },
+      "global.anthropic.claude-sonnet-5-5": {
+        "cache_read": 0.1,
+        "cache_write": 2.5,
+        "input": 2.0,
+        "output": 10.0,
+        "source_date": "2026-10-16",
+        "source_url": "https://aws.amazon.com/bedrock/pricing/"
+      },
+      "global.openai.gpt-5.6-luna": {
+        "cache_read": 0.02,
+        "cache_write": 0.25,
+        "input": 0.2,
+        "output": 1.2,
+        "source_date": "2026-10-16",
+        "source_url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-56-luna.html"
+      },
+      "global.openai.gpt-5.6-sol": {
+        "cache_read": 0.5,
+        "cache_write": 6.25,
+        "input": 5.0,
+        "output": 30.0,
+        "source_date": "2026-12-03",
+        "source_url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-56-sol.html"
+      },
+      "global.openai.gpt-5.6-terra": {
+        "cache_read": 0.2,
+        "cache_write": 2.5,
+        "input": 2.0,
+        "output": 12.0,
+        "source_date": "2026-10-16",
+        "source_url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-56-terra.html"
+      },
+      "global.openai.gpt-6-astra": {
+        "cache_read": 1.0,
+        "cache_write": 12.5,
+        "input": 10.0,
+        "output": 50.0,
+        "source_date": "2026-10-16",
+        "source_url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-astra.html"
+      },
+      "global.openai.gpt-6-luna": {
+        "cache_read": 0.01,
+        "cache_write": 0.125,
+        "input": 0.1,
+        "output": 0.5,
+        "source_date": "2026-10-16",
+        "source_url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-luna.html"
+      },
+      "global.openai.gpt-6-sol": {
+        "cache_read": 0.2,
+        "cache_write": 2.5,
+        "input": 2.0,
+        "output": 10.0,
+        "source_date": "2026-10-16",
+        "source_url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-sol.html"
+      },
+      "global.openai.gpt-6.1-sol": {
+        "cache_read": 0.1,
+        "cache_write": 2.5,
+        "input": 2.0,
+        "output": 10.0,
+        "source_date": "2026-10-16",
+        "source_url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-1-sol.html"
+      },
+      "global.openai.gpt-6.1-terra": {
+        "cache_read": 0.05,
+        "cache_write": 1.25,
+        "input": 1.0,
+        "output": 5.0,
+        "source_date": "2026-11-25",
+        "source_url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-1-terra.html"
+      },
+      "global.openai.gpt-6.2-astra": {
+        "cache_read": 0.4,
+        "cache_write": 10.0,
+        "input": 8.0,
+        "output": 40.0,
+        "source_date": "2026-11-25",
+        "source_url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-2-astra.html"
+      },
+      "global.openai.gpt-6.2-sol": {
+        "cache_read": 0.1,
+        "cache_write": 2.5,
+        "input": 2.0,
+        "output": 10.0,
+        "source_date": "2026-11-25",
+        "source_url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-2-sol.html"
+      },
+      "openai.gpt-oss-120b-1:0": {
+        "cache_read": 0.0,
+        "cache_write": 0.0,
+        "input": 0.15,
+        "output": 0.6,
+        "source_date": "2026-10-16",
+        "source_url": "https://aws.amazon.com/bedrock/pricing/"
+      },
+      "openai.gpt-oss-20b-1:0": {
+        "cache_read": 0.0,
+        "cache_write": 0.0,
+        "input": 0.07,
+        "output": 0.3,
+        "source_date": "2026-10-16",
+        "source_url": "https://aws.amazon.com/bedrock/pricing/"
+      },
+      "us.amazon.nova-2-lite-v1:0": {
+        "cache_read": 0.0825,
+        "cache_write": 0.0,
+        "input": 0.33,
+        "output": 2.75,
+        "source_date": "2026-10-16",
+        "source_url": "https://aws.amazon.com/bedrock/pricing/"
+      },
+      "us.amazon.nova-lite-v1:0": {
+        "cache_read": 0.015,
+        "cache_write": 0.0,
+        "input": 0.06,
+        "output": 0.24,
+        "source_date": "2026-10-16",
+        "source_url": "https://aws.amazon.com/bedrock/pricing/"
+      },
+      "us.amazon.nova-micro-v1:0": {
+        "cache_read": 0.00875,
+        "cache_write": 0.0,
+        "input": 0.035,
+        "output": 0.14,
+        "source_date": "2026-10-16",
+        "source_url": "https://aws.amazon.com/bedrock/pricing/"
+      },
+      "us.amazon.nova-pro-v1:0": {
+        "cache_read": 0.2,
+        "cache_write": 0.0,
+        "input": 0.8,
+        "output": 3.2,
+        "source_date": "2026-10-16",
+        "source_url": "https://aws.amazon.com/bedrock/pricing/"
+      },
+      "us.anthropic.claude-fable-5": {
+        "cache_read": 1.1,
+        "cache_write": 13.75,
+        "input": 11.0,
+        "output": 55.0,
+        "source_date": "2026-10-16",
+        "source_url": "https://aws.amazon.com/bedrock/pricing/"
+      },
+      "us.anthropic.claude-fable-5-1": {
+        "cache_read": 0.275,
+        "cache_write": 13.75,
+        "input": 11.0,
+        "output": 55.0,
+        "source_date": "2026-10-16",
+        "source_url": "https://aws.amazon.com/bedrock/pricing/"
+      },
+      "us.anthropic.claude-fable-5-2": {
+        "cache_read": 0.22,
+        "cache_write": 11.0,
+        "input": 8.8,
+        "output": 44.0,
+        "source_date": "2026-11-10",
+        "source_url": "https://aws.amazon.com/bedrock/pricing/"
+      },
+      "us.anthropic.claude-haiku-4-5-20251001-v1:0": {
+        "cache_read": 0.11,
+        "cache_write": 1.375,
+        "input": 1.1,
+        "output": 5.5,
+        "source_date": "2026-10-14",
+        "source_url": "https://aws.amazon.com/bedrock/pricing/"
+      },
+      "us.anthropic.claude-haiku-5-5": {
+        "cache_read": 0.011,
+        "cache_write": 0.1375,
+        "input": 0.11,
+        "output": 0.55,
+        "source_date": "2026-10-14",
+        "source_url": "https://aws.amazon.com/bedrock/pricing/"
+      },
+      "us.anthropic.claude-opus-4-1-20250805-v1:0": {
+        "cache_read": 1.5,
+        "cache_write": 18.75,
+        "input": 15.0,
+        "output": 75.0,
+        "source_date": "2026-10-16",
+        "source_url": "https://aws.amazon.com/bedrock/pricing/"
+      },
+      "us.anthropic.claude-opus-4-5-20251101-v1:0": {
+        "cache_read": 0.55,
+        "cache_write": 6.875,
+        "input": 5.5,
+        "output": 27.5,
+        "source_date": "2026-10-16",
+        "source_url": "https://aws.amazon.com/bedrock/pricing/"
+      },
+      "us.anthropic.claude-opus-4-6-v1": {
+        "cache_read": 0.55,
+        "cache_write": 6.875,
+        "input": 5.5,
+        "output": 27.5,
+        "source_date": "2026-10-16",
+        "source_url": "https://aws.amazon.com/bedrock/pricing/"
+      },
+      "us.anthropic.claude-opus-4-7": {
+        "cache_read": 0.55,
+        "cache_write": 6.875,
+        "input": 5.5,
+        "output": 27.5,
+        "source_date": "2026-10-16",
+        "source_url": "https://aws.amazon.com/bedrock/pricing/"
+      },
+      "us.anthropic.claude-opus-4-8": {
+        "cache_read": 0.55,
+        "cache_write": 6.875,
+        "input": 5.5,
+        "output": 27.5,
+        "source_date": "2026-10-16",
+        "source_url": "https://aws.amazon.com/bedrock/pricing/"
+      },
+      "us.anthropic.claude-opus-5": {
+        "cache_read": 0.55,
+        "cache_write": 6.875,
+        "input": 5.5,
+        "output": 27.5,
+        "source_date": "2026-10-16",
+        "source_url": "https://aws.amazon.com/bedrock/pricing/"
+      },
+      "us.anthropic.claude-opus-5-5": {
+        "cache_read": 0.22,
+        "cache_write": 5.5,
+        "input": 4.4,
+        "output": 22.0,
+        "source_date": "2026-10-16",
+        "source_url": "https://aws.amazon.com/bedrock/pricing/"
+      },
+      "us.anthropic.claude-sonnet-4-5-20250929-v1:0": {
+        "cache_read": 0.33,
+        "cache_write": 4.125,
+        "input": 3.3,
+        "output": 16.5,
+        "source_date": "2026-10-16",
+        "source_url": "https://aws.amazon.com/bedrock/pricing/"
+      },
+      "us.anthropic.claude-sonnet-4-6": {
+        "cache_read": 0.33,
+        "cache_write": 4.125,
+        "input": 3.3,
+        "output": 16.5,
+        "source_date": "2026-10-16",
+        "source_url": "https://aws.amazon.com/bedrock/pricing/"
+      },
+      "us.anthropic.claude-sonnet-5": {
+        "cache_read": 0.22,
+        "cache_write": 2.75,
+        "input": 2.2,
+        "output": 11.0,
+        "source_date": "2026-10-16",
+        "source_url": "https://aws.amazon.com/bedrock/pricing/"
+      },
+      "us.anthropic.claude-sonnet-5-5": {
+        "cache_read": 0.11,
+        "cache_write": 2.75,
+        "input": 2.2,
+        "output": 11.0,
+        "source_date": "2026-10-16",
+        "source_url": "https://aws.amazon.com/bedrock/pricing/"
+      },
+      "us.openai.gpt-5.6-luna": {
+        "cache_read": 0.022,
+        "cache_write": 0.275,
+        "input": 0.22,
+        "output": 1.32,
+        "source_date": "2026-10-16",
+        "source_url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-56-luna.html"
+      },
+      "us.openai.gpt-5.6-sol": {
+        "cache_read": 0.55,
+        "cache_write": 6.875,
+        "input": 5.5,
+        "output": 33.0,
+        "source_date": "2026-12-03",
+        "source_url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-56-sol.html"
+      },
+      "us.openai.gpt-5.6-terra": {
+        "cache_read": 0.22,
+        "cache_write": 2.75,
+        "input": 2.2,
+        "output": 13.2,
+        "source_date": "2026-10-16",
+        "source_url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-56-terra.html"
+      },
+      "us.openai.gpt-6-astra": {
+        "cache_read": 1.1,
+        "cache_write": 13.75,
+        "input": 11.0,
+        "output": 55.0,
+        "source_date": "2026-10-16",
+        "source_url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-astra.html"
+      },
+      "us.openai.gpt-6-luna": {
+        "cache_read": 0.011,
+        "cache_write": 0.1375,
+        "input": 0.11,
+        "output": 0.55,
+        "source_date": "2026-10-16",
+        "source_url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-luna.html"
+      },
+      "us.openai.gpt-6-sol": {
+        "cache_read": 0.22,
+        "cache_write": 2.75,
+        "input": 2.2,
+        "output": 11.0,
+        "source_date": "2026-10-16",
+        "source_url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-sol.html"
+      },
+      "us.openai.gpt-6.1-sol": {
+        "cache_read": 0.11,
+        "cache_write": 2.75,
+        "input": 2.2,
+        "output": 11.0,
+        "source_date": "2026-10-16",
+        "source_url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-1-sol.html"
+      },
+      "us.openai.gpt-6.1-terra": {
+        "cache_read": 0.055,
+        "cache_write": 1.375,
+        "input": 1.1,
+        "output": 5.5,
+        "source_date": "2026-11-25",
+        "source_url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-1-terra.html"
+      },
+      "us.openai.gpt-6.2-astra": {
+        "cache_read": 0.44,
+        "cache_write": 11.0,
+        "input": 8.8,
+        "output": 44.0,
+        "source_date": "2026-11-25",
+        "source_url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-2-astra.html"
+      },
+      "us.openai.gpt-6.2-sol": {
+        "cache_read": 0.11,
+        "cache_write": 2.75,
+        "input": 2.2,
+        "output": 11.0,
+        "source_date": "2026-11-25",
+        "source_url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-2-sol.html"
+      }
+    },
+    "cerebras": {
+      "gpt-oss-120b": {
+        "cache_read": 0.0,
+        "cache_write": 0.0,
+        "input": 0.35,
+        "output": 0.75,
+        "source_date": "2026-10-07",
+        "source_url": "https://inference-docs.cerebras.ai/models/openai-oss"
+      },
+      "qwen-3.8-27b": {
+        "cache_read": 0.0,
+        "cache_write": 0.0,
+        "input": 0.99,
+        "output": 1.49,
+        "source_date": "2026-10-07",
+        "source_url": "https://inference-docs.cerebras.ai/models/qwen-3.8-27b"
+      }
+    },
+    "deepseek": {
+      "deepseek-flash": {
+        "cache_read": 0.006,
+        "cache_write": 0.0,
+        "input": 0.3,
+        "output": 1.2,
+        "source_date": "2026-10-07",
+        "source_url": "https://api-docs.deepseek.com/quick_start/pricing"
+      },
+      "deepseek-v4-pro": {
+        "cache_read": 0.044,
+        "cache_write": 0.0,
+        "input": 1.32,
+        "output": 3.96,
+        "source_date": "2026-10-07",
+        "source_url": "https://api-docs.deepseek.com/quick_start/pricing"
+      }
+    },
+    "fireworks": {
+      "accounts/fireworks/models/glm-5p3": {
+        "cache_read": 0.26,
+        "cache_write": 0.0,
+        "input": 1.4,
+        "output": 4.4,
+        "source_date": "2026-10-07",
+        "source_url": "https://docs.fireworks.ai/serverless/pricing"
+      },
+      "accounts/fireworks/models/glm-5p3-flash": {
+        "cache_read": 0.03,
+        "cache_write": 0.0,
+        "input": 0.15,
+        "output": 0.5,
+        "source_date": "2026-10-07",
+        "source_url": "https://docs.fireworks.ai/serverless/pricing"
+      },
+      "accounts/fireworks/models/gpt-oss-120b": {
+        "cache_read": 0.015,
+        "cache_write": 0.0,
+        "input": 0.15,
+        "output": 0.6,
+        "source_date": "2026-10-07",
+        "source_url": "https://docs.fireworks.ai/serverless/pricing"
+      },
+      "accounts/fireworks/models/kimi-k3": {
+        "cache_read": 0.3,
+        "cache_write": 0.0,
+        "input": 3.0,
+        "output": 15.0,
+        "source_date": "2026-11-10",
+        "source_url": "https://docs.fireworks.ai/serverless/pricing"
+      },
+      "accounts/fireworks/models/kimi-k3p1-pro": {
+        "cache_read": 0.2,
+        "cache_write": 0.0,
+        "input": 2.0,
+        "output": 10.0,
+        "source_date": "2026-11-10",
+        "source_url": "https://docs.fireworks.ai/serverless/pricing"
+      },
+      "accounts/fireworks/models/minimax-m3": {
+        "cache_read": 0.06,
+        "cache_write": 0.0,
+        "input": 0.3,
+        "output": 1.2,
+        "source_date": "2026-10-07",
+        "source_url": "https://docs.fireworks.ai/serverless/pricing"
+      },
+      "accounts/fireworks/models/minimax-m3p1-flash": {
+        "cache_read": 0.015,
+        "cache_write": 0.0,
+        "input": 0.15,
+        "output": 0.6,
+        "source_date": "2026-11-10",
+        "source_url": "https://docs.fireworks.ai/serverless/pricing"
+      }
+    },
+    "google": {
+      "gemini-3.1-flash-lite": {
+        "cache_read": 0.025,
+        "cache_write": 0.0,
+        "input": 0.25,
+        "output": 1.5,
+        "source_date": "2026-10-07",
+        "source_url": "https://ai.google.dev/gemini-api/docs/pricing"
+      },
+      "gemini-3.1-pro-preview": {
+        "cache_read": 0.2,
+        "cache_write": 0.0,
+        "input": 2.0,
+        "output": 12.0,
+        "source_date": "2026-10-07",
+        "source_url": "https://ai.google.dev/gemini-api/docs/pricing"
+      },
+      "gemini-3.5-flash": {
+        "cache_read": 0.15,
+        "cache_write": 0.0,
+        "input": 1.5,
+        "output": 9.0,
+        "source_date": "2026-10-07",
+        "source_url": "https://ai.google.dev/gemini-api/docs/pricing"
+      },
+      "gemini-3.5-flash-lite": {
+        "cache_read": 0.03,
+        "cache_write": 0.0,
+        "input": 0.3,
+        "output": 2.5,
+        "source_date": "2026-10-07",
+        "source_url": "https://ai.google.dev/gemini-api/docs/pricing"
+      },
+      "gemini-3.6-flash": {
+        "cache_read": 0.075,
+        "cache_write": 0.0,
+        "input": 0.75,
+        "output": 3.75,
+        "source_date": "2026-10-07",
+        "source_url": "https://ai.google.dev/gemini-api/docs/pricing"
+      },
+      "gemini-3.7-flash": {
+        "cache_read": 0.075,
+        "cache_write": 0.0,
+        "input": 0.75,
+        "output": 3.75,
+        "source_date": "2026-10-07",
+        "source_url": "https://ai.google.dev/gemini-api/docs/pricing"
+      },
+      "gemini-3.8-flash": {
+        "cache_read": 0.075,
+        "cache_write": 0.0,
+        "input": 0.75,
+        "output": 3.75,
+        "source_date": "2026-10-07",
+        "source_url": "https://ai.google.dev/gemini-api/docs/pricing"
+      },
+      "gemini-4-argon": {
+        "cache_read": 0.2,
+        "cache_write": 0.0,
+        "input": 4.0,
+        "output": 20.0,
+        "source_date": "2026-12-03",
+        "source_url": "https://ai.google.dev/gemini-api/docs/pricing"
+      },
+      "gemini-4-carbon": {
+        "cache_read": 0.2,
+        "cache_write": 0.0,
+        "input": 4.0,
+        "output": 20.0,
+        "source_date": "2026-12-03",
+        "source_url": "https://ai.google.dev/gemini-api/docs/pricing"
+      },
+      "gemini-4-hydrogen": {
+        "cache_read": 0.075,
+        "cache_write": 0.0,
+        "input": 1.5,
+        "output": 7.5,
+        "source_date": "2026-11-25",
+        "source_url": "https://aistudio.google.com/docs/pricing"
+      },
+      "gemini-4-neon": {
+        "cache_read": 0.15,
+        "cache_write": 0.0,
+        "input": 3.0,
+        "output": 15.0,
+        "source_date": "2026-11-25",
+        "source_url": "https://aistudio.google.com/docs/pricing"
+      }
+    },
+    "groq": {
+      "openai/gpt-oss-120b": {
+        "cache_read": 0.0,
+        "cache_write": 0.0,
+        "input": 0.15,
+        "output": 0.6,
+        "source_date": "2026-10-07",
+        "source_url": "https://console.groq.com/docs/models"
+      },
+      "openai/gpt-oss-20b": {
+        "cache_read": 0.0,
+        "cache_write": 0.0,
+        "input": 0.075,
+        "output": 0.3,
+        "source_date": "2026-10-07",
+        "source_url": "https://console.groq.com/docs/models"
+      },
+      "qwen/qwen3.8-27b": {
+        "cache_read": 0.0,
+        "cache_write": 0.0,
+        "input": 0.8,
+        "output": 4.0,
+        "source_date": "2026-10-07",
+        "source_url": "https://console.groq.com/docs/models"
+      }
+    },
+    "minimax": {
+      "MiniMax-M2.5": {
+        "cache_read": 0.03,
+        "cache_write": 0.375,
+        "input": 0.3,
+        "output": 1.2,
+        "source_date": "2026-10-07",
+        "source_url": "https://platform.minimax.io/docs/guides/pricing-paygo"
+      },
+      "MiniMax-M2.7": {
+        "cache_read": 0.06,
+        "cache_write": 0.375,
+        "input": 0.3,
+        "output": 1.2,
+        "source_date": "2026-10-07",
+        "source_url": "https://platform.minimax.io/docs/guides/pricing-paygo"
+      },
+      "MiniMax-M2.7-highspeed": {
+        "cache_read": 0.06,
+        "cache_write": 0.375,
+        "input": 0.6,
+        "output": 2.4,
+        "source_date": "2026-10-07",
+        "source_url": "https://platform.minimax.io/docs/guides/pricing-paygo"
+      },
+      "MiniMax-M3": {
+        "cache_read": 0.06,
+        "cache_write": 0.0,
+        "input": 0.3,
+        "output": 1.2,
+        "source_date": "2026-10-07",
+        "source_url": "https://platform.minimax.io/docs/guides/pricing-paygo"
+      }
+    },
+    "mistral": {
+      "codestral-2508": {
+        "cache_read": 0.3,
+        "cache_write": 0.0,
+        "input": 0.3,
+        "output": 0.9,
+        "source_date": "2026-11-25",
+        "source_url": "https://docs.mistral.ai/inference/pricing"
+      },
+      "ministral-14b-2512": {
+        "cache_read": 0.2,
+        "cache_write": 0.0,
+        "input": 0.2,
+        "output": 0.2,
+        "source_date": "2026-11-25",
+        "source_url": "https://docs.mistral.ai/inference/pricing"
+      },
+      "mistral-large-2512": {
+        "cache_read": 0.05,
+        "cache_write": 0.0,
+        "input": 0.5,
+        "output": 1.5,
+        "source_date": "2026-11-25",
+        "source_url": "https://docs.mistral.ai/inference/pricing"
+      },
+      "mistral-large-4-0": {
+        "cache_read": 0.07,
+        "cache_write": 0.0,
+        "input": 0.7,
+        "output": 2.1,
+        "source_date": "2026-11-10",
+        "source_url": "https://docs.mistral.ai/inference/pricing"
+      },
+      "mistral-medium-2604": {
+        "cache_read": 0.15,
+        "cache_write": 0.0,
+        "input": 1.5,
+        "output": 7.5,
+        "source_date": "2026-11-25",
+        "source_url": "https://docs.mistral.ai/inference/pricing"
+      },
+      "mistral-small-2603": {
+        "cache_read": 0.15,
+        "cache_write": 0.0,
+        "input": 0.15,
+        "output": 0.6,
+        "source_date": "2026-11-25",
+        "source_url": "https://docs.mistral.ai/inference/pricing"
+      }
+    },
+    "moonshot": {
+      "kimi-k2.6": {
+        "cache_read": 0.16,
+        "cache_write": 0.0,
+        "input": 0.95,
+        "output": 4.0,
+        "source_date": "2026-10-07",
+        "source_url": "https://platform.kimi.ai/docs/pricing/chat"
+      },
+      "kimi-k2.7-code": {
+        "cache_read": 0.19,
+        "cache_write": 0.0,
+        "input": 0.95,
+        "output": 4.0,
+        "source_date": "2026-10-07",
+        "source_url": "https://platform.kimi.ai/docs/pricing/chat"
+      },
+      "kimi-k2.7-code-highspeed": {
+        "cache_read": 0.38,
+        "cache_write": 0.0,
+        "input": 1.9,
+        "output": 8.0,
+        "source_date": "2026-10-07",
+        "source_url": "https://platform.kimi.ai/docs/pricing/chat"
+      },
+      "kimi-k3": {
+        "cache_read": 0.3,
+        "cache_write": 0.0,
+        "input": 3.0,
+        "output": 15.0,
+        "source_date": "2026-10-07",
+        "source_url": "https://platform.kimi.ai/docs/pricing/chat"
+      }
+    },
+    "openai": {
+      "gpt-4.1": {
+        "cache_read": 0.5,
+        "cache_write": 0.0,
+        "input": 2.0,
+        "output": 8.0,
+        "source_date": "2026-10-07",
+        "source_url": "https://developers.openai.com/api/docs/pricing"
+      },
+      "gpt-4.1-mini": {
+        "cache_read": 0.1,
+        "cache_write": 0.0,
+        "input": 0.4,
+        "output": 1.6,
+        "source_date": "2026-10-07",
+        "source_url": "https://developers.openai.com/api/docs/pricing"
+      },
+      "gpt-5": {
+        "cache_read": 0.125,
+        "cache_write": 0.0,
+        "input": 1.25,
+        "output": 10.0,
+        "source_date": "2026-11-25",
+        "source_url": "https://developers.openai.com/api/docs/pricing"
+      },
+      "gpt-5-mini": {
+        "cache_read": 0.025,
+        "cache_write": 0.0,
+        "input": 0.25,
+        "output": 2.0,
+        "source_date": "2026-11-25",
+        "source_url": "https://developers.openai.com/api/docs/pricing"
+      },
+      "gpt-5-nano": {
+        "cache_read": 0.005,
+        "cache_write": 0.0,
+        "input": 0.05,
+        "output": 0.4,
+        "source_date": "2026-11-25",
+        "source_url": "https://developers.openai.com/api/docs/pricing"
+      },
+      "gpt-5.2": {
+        "cache_read": 0.175,
+        "cache_write": 0.0,
+        "input": 1.75,
+        "output": 14.0,
+        "source_date": "2026-10-07",
+        "source_url": "https://developers.openai.com/api/docs/pricing"
+      },
+      "gpt-5.4": {
+        "cache_read": 0.25,
+        "cache_write": 0.0,
+        "input": 2.5,
+        "output": 15.0,
+        "source_date": "2026-11-11",
+        "source_url": "https://developers.openai.com/api/docs/pricing"
+      },
+      "gpt-5.4-mini": {
+        "cache_read": 0.075,
+        "cache_write": 0.0,
+        "input": 0.75,
+        "output": 4.5,
+        "source_date": "2026-10-07",
+        "source_url": "https://developers.openai.com/api/docs/pricing"
+      },
+      "gpt-5.4-nano": {
+        "cache_read": 0.02,
+        "cache_write": 0.0,
+        "input": 0.2,
+        "output": 1.25,
+        "source_date": "2026-10-07",
+        "source_url": "https://developers.openai.com/api/docs/pricing"
+      },
+      "gpt-5.5": {
+        "cache_read": 0.5,
+        "cache_write": 0.0,
+        "input": 5.0,
+        "output": 30.0,
+        "source_date": "2026-11-11",
+        "source_url": "https://developers.openai.com/api/docs/pricing"
+      },
+      "gpt-5.5-pro": {
+        "cache_read": 30.0,
+        "cache_write": 0.0,
+        "input": 30.0,
+        "output": 180.0,
+        "source_date": "2026-11-11",
+        "source_url": "https://developers.openai.com/api/docs/pricing"
+      },
+      "gpt-5.6-luna": {
+        "cache_read": 0.02,
+        "cache_write": 0.25,
+        "input": 0.2,
+        "output": 1.2,
+        "source_date": "2026-11-11",
+        "source_url": "https://developers.openai.com/api/docs/pricing"
+      },
+      "gpt-5.6-sol": {
+        "cache_read": 0.5,
+        "cache_write": 6.25,
+        "input": 5.0,
+        "output": 30.0,
+        "source_date": "2026-12-03",
+        "source_url": "https://developers.openai.com/api/docs/pricing"
+      },
+      "gpt-5.6-terra": {
+        "cache_read": 0.2,
+        "cache_write": 2.5,
+        "input": 2.0,
+        "output": 12.0,
+        "source_date": "2026-11-11",
+        "source_url": "https://developers.openai.com/api/docs/pricing"
+      },
+      "gpt-6-astra": {
+        "cache_read": 1.0,
+        "cache_write": 12.5,
+        "input": 10.0,
+        "output": 50.0,
+        "source_date": "2026-11-11",
+        "source_url": "https://developers.openai.com/api/docs/pricing"
+      },
+      "gpt-6-luna": {
+        "cache_read": 0.01,
+        "cache_write": 0.125,
+        "input": 0.1,
+        "output": 0.5,
+        "source_date": "2026-11-11",
+        "source_url": "https://developers.openai.com/api/docs/pricing"
+      },
+      "gpt-6-sol": {
+        "cache_read": 0.2,
+        "cache_write": 2.5,
+        "input": 2.0,
+        "output": 10.0,
+        "source_date": "2026-11-11",
+        "source_url": "https://developers.openai.com/api/docs/pricing"
+      },
+      "gpt-6.1-sol": {
+        "cache_read": 0.1,
+        "cache_write": 2.5,
+        "input": 2.0,
+        "output": 10.0,
+        "source_date": "2026-11-11",
+        "source_url": "https://developers.openai.com/api/docs/pricing"
+      },
+      "gpt-6.1-terra": {
+        "cache_read": 0.05,
+        "cache_write": 1.25,
+        "input": 1.0,
+        "output": 5.0,
+        "source_date": "2026-11-11",
+        "source_url": "https://developers.openai.com/api/docs/pricing"
+      },
+      "gpt-6.2-astra": {
+        "cache_read": 0.4,
+        "cache_write": 10.0,
+        "input": 8.0,
+        "output": 40.0,
+        "source_date": "2026-11-25",
+        "source_url": "https://developers.openai.com/api/docs/pricing"
+      },
+      "gpt-6.2-sol": {
+        "cache_read": 0.1,
+        "cache_write": 2.5,
+        "input": 2.0,
+        "output": 10.0,
+        "source_date": "2026-11-25",
+        "source_url": "https://developers.openai.com/api/docs/pricing"
+      },
+      "o3": {
+        "cache_read": 0.5,
+        "cache_write": 0.0,
+        "input": 2.0,
+        "output": 8.0,
+        "source_date": "2026-10-07",
+        "source_url": "https://developers.openai.com/api/docs/pricing"
+      }
+    },
+    "qwen": {
+      "qwen-flash": {
+        "cache_read": 0.01,
+        "cache_write": 0.0,
+        "input": 0.05,
+        "output": 0.4,
+        "source_date": "2026-11-10",
+        "source_url": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
+      },
+      "qwen-plus": {
+        "cache_read": 0.08,
+        "cache_write": 0.0,
+        "input": 0.4,
+        "output": 1.2,
+        "source_date": "2026-11-10",
+        "source_url": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
+      },
+      "qwen3-coder-flash": {
+        "cache_read": 0.06,
+        "cache_write": 0.0,
+        "input": 0.3,
+        "output": 1.5,
+        "source_date": "2026-11-10",
+        "source_url": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
+      },
+      "qwen3-coder-plus": {
+        "cache_read": 0.0,
+        "cache_write": 0.0,
+        "input": 1.0,
+        "output": 5.0,
+        "source_date": "2026-10-07",
+        "source_url": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
+      },
+      "qwen3-max": {
+        "cache_read": 0.0,
+        "cache_write": 0.0,
+        "input": 1.2,
+        "output": 6.0,
+        "source_date": "2026-10-07",
+        "source_url": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
+      },
+      "qwen3.7-flash": {
+        "cache_read": 0.006,
+        "cache_write": 0.0,
+        "input": 0.03,
+        "output": 0.13,
+        "source_date": "2026-11-10",
+        "source_url": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
+      },
+      "qwen3.7-max": {
+        "cache_read": 0.5,
+        "cache_write": 0.0,
+        "input": 2.5,
+        "output": 7.5,
+        "source_date": "2026-11-10",
+        "source_url": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
+      },
+      "qwen3.7-plus": {
+        "cache_read": 0.08,
+        "cache_write": 0.0,
+        "input": 0.4,
+        "output": 1.6,
+        "source_date": "2026-11-10",
+        "source_url": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
+      },
+      "qwen3.8-flash": {
+        "cache_read": 0.0,
+        "cache_write": 0.0,
+        "input": 0.15,
+        "output": 0.47,
+        "source_date": "2026-10-07",
+        "source_url": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
+      },
+      "qwen3.8-max": {
+        "cache_read": 0.0,
+        "cache_write": 0.0,
+        "input": 2.0,
+        "output": 6.0,
+        "source_date": "2026-10-07",
+        "source_url": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
+      }
+    },
+    "together": {
+      "MiniMaxAI/MiniMax-M3": {
+        "cache_read": 0.06,
+        "cache_write": 0.0,
+        "input": 0.3,
+        "output": 1.2,
+        "source_date": "2026-10-07",
+        "source_url": "https://www.together.ai/pricing"
+      },
+      "MiniMaxAI/MiniMax-M3.1-Flash": {
+        "cache_read": 0.015,
+        "cache_write": 0.0,
+        "input": 0.15,
+        "output": 0.6,
+        "source_date": "2026-11-10",
+        "source_url": "https://www.together.ai/pricing"
+      },
+      "Qwen/Qwen3.6-Plus": {
+        "cache_read": 0.0,
+        "cache_write": 0.0,
+        "input": 0.5,
+        "output": 3.0,
+        "source_date": "2026-10-07",
+        "source_url": "https://www.together.ai/pricing"
+      },
+      "Qwen/Qwen3.7-Plus": {
+        "cache_read": 0.0,
+        "cache_write": 0.0,
+        "input": 0.32,
+        "output": 1.28,
+        "source_date": "2026-11-10",
+        "source_url": "https://www.together.ai/pricing"
+      },
+      "Qwen/Qwen3.8-Flash": {
+        "cache_read": 0.0,
+        "cache_write": 0.0,
+        "input": 0.15,
+        "output": 0.47,
+        "source_date": "2026-11-10",
+        "source_url": "https://www.together.ai/pricing"
+      },
+      "deepseek-ai/DeepSeek-V4-Pro-0813": {
+        "cache_read": 0.13,
+        "cache_write": 0.0,
+        "input": 1.32,
+        "output": 3.96,
+        "source_date": "2026-10-07",
+        "source_url": "https://www.together.ai/pricing"
+      },
+      "deepseek-ai/DeepSeek-V4.1-Flash": {
+        "cache_read": 0.006,
+        "cache_write": 0.0,
+        "input": 0.3,
+        "output": 1.2,
+        "source_date": "2026-10-07",
+        "source_url": "https://www.together.ai/pricing"
+      },
+      "deepseek-ai/DeepSeek-V4.1-Flash-1017": {
+        "cache_read": 0.006,
+        "cache_write": 0.0,
+        "input": 0.3,
+        "output": 1.2,
+        "source_date": "2026-11-10",
+        "source_url": "https://www.together.ai/pricing"
+      },
+      "meta-llama/Llama-3.3-70B-Instruct-Turbo": {
+        "cache_read": 0.0,
+        "cache_write": 0.0,
+        "input": 1.04,
+        "output": 1.04,
+        "source_date": "2026-10-07",
+        "source_url": "https://www.together.ai/pricing"
+      },
+      "meta-models/Muse-Spark-Open-816B-A42B": {
+        "cache_read": 0.15,
+        "cache_write": 0.0,
+        "input": 1.25,
+        "output": 4.25,
+        "source_date": "2026-11-10",
+        "source_url": "https://www.together.ai/pricing"
+      },
+      "moonshotai/Kimi-K3": {
+        "cache_read": 0.3,
+        "cache_write": 0.0,
+        "input": 3.0,
+        "output": 15.0,
+        "source_date": "2026-11-10",
+        "source_url": "https://www.together.ai/pricing"
+      },
+      "moonshotai/Kimi-K3.1-Pro": {
+        "cache_read": 0.2,
+        "cache_write": 0.0,
+        "input": 2.0,
+        "output": 10.0,
+        "source_date": "2026-11-10",
+        "source_url": "https://www.together.ai/pricing"
+      },
+      "zai-org/GLM-5.3": {
+        "cache_read": 0.26,
+        "cache_write": 0.0,
+        "input": 1.4,
+        "output": 4.4,
+        "source_date": "2026-10-07",
+        "source_url": "https://www.together.ai/pricing"
+      },
+      "zai-org/GLM-5.3-Flash": {
+        "cache_read": 0.03,
+        "cache_write": 0.0,
+        "input": 0.15,
+        "output": 0.5,
+        "source_date": "2026-10-07",
+        "source_url": "https://www.together.ai/pricing"
+      }
+    },
+    "xai": {
+      "grok-4.20-0309-non-reasoning": {
+        "cache_read": 0.2,
+        "cache_write": 0.0,
+        "input": 1.25,
+        "output": 2.5,
+        "source_date": "2026-10-07",
+        "source_url": "https://docs.x.ai/docs/models"
+      },
+      "grok-4.20-0309-reasoning": {
+        "cache_read": 0.2,
+        "cache_write": 0.0,
+        "input": 1.25,
+        "output": 2.5,
+        "source_date": "2026-10-07",
+        "source_url": "https://docs.x.ai/docs/models"
+      },
+      "grok-4.3": {
+        "cache_read": 0.2,
+        "cache_write": 0.0,
+        "input": 1.25,
+        "output": 2.5,
+        "source_date": "2026-10-07",
+        "source_url": "https://docs.x.ai/docs/models"
+      },
+      "grok-4.5": {
+        "cache_read": 0.3,
+        "cache_write": 0.0,
+        "input": 2.0,
+        "output": 6.0,
+        "source_date": "2026-10-07",
+        "source_url": "https://docs.x.ai/docs/models"
+      },
+      "grok-4.6": {
+        "cache_read": 0.5,
+        "cache_write": 0.0,
+        "input": 2.0,
+        "output": 6.0,
+        "source_date": "2026-10-07",
+        "source_url": "https://docs.x.ai/docs/models"
+      },
+      "grok-4.7": {
+        "cache_read": 0.5,
+        "cache_write": 0.0,
+        "input": 2.0,
+        "output": 6.0,
+        "source_date": "2026-10-07",
+        "source_url": "https://docs.x.ai/docs/models"
+      },
+      "grok-build-0.1": {
+        "cache_read": 0.2,
+        "cache_write": 0.0,
+        "input": 1.0,
+        "output": 2.0,
+        "source_date": "2026-10-07",
+        "source_url": "https://docs.x.ai/docs/models"
+      }
+    },
+    "zhipu": {
+      "glm-4.7": {
+        "cache_read": 0.11,
+        "cache_write": 0.0,
+        "input": 0.6,
+        "output": 2.2,
+        "source_date": "2026-10-07",
+        "source_url": "https://docs.z.ai/guides/overview/pricing"
+      },
+      "glm-4.7-flashx": {
+        "cache_read": 0.01,
+        "cache_write": 0.0,
+        "input": 0.07,
+        "output": 0.4,
+        "source_date": "2026-10-07",
+        "source_url": "https://docs.z.ai/guides/overview/pricing"
+      },
+      "glm-5": {
+        "cache_read": 0.2,
+        "cache_write": 0.0,
+        "input": 1.0,
+        "output": 3.2,
+        "source_date": "2026-10-07",
+        "source_url": "https://docs.z.ai/guides/overview/pricing"
+      },
+      "glm-5.1": {
+        "cache_read": 0.26,
+        "cache_write": 0.0,
+        "input": 1.4,
+        "output": 4.4,
+        "source_date": "2026-10-07",
+        "source_url": "https://docs.z.ai/guides/overview/pricing"
+      },
+      "glm-5.2": {
+        "cache_read": 0.26,
+        "cache_write": 0.0,
+        "input": 1.4,
+        "output": 4.4,
+        "source_date": "2026-10-07",
+        "source_url": "https://docs.z.ai/guides/overview/pricing"
+      },
+      "glm-5.3": {
+        "cache_read": 0.26,
+        "cache_write": 0.0,
+        "input": 1.4,
+        "output": 4.4,
+        "source_date": "2026-10-07",
+        "source_url": "https://docs.z.ai/guides/overview/pricing"
+      },
+      "glm-5.3-flash": {
+        "cache_read": 0.03,
+        "cache_write": 0.0,
+        "input": 0.15,
+        "output": 0.5,
+        "source_date": "2026-10-07",
+        "source_url": "https://docs.z.ai/guides/overview/pricing"
+      },
+      "glm-5.3-flashx": {
+        "cache_read": 0.075,
+        "cache_write": 0.0,
+        "input": 0.37,
+        "output": 1.25,
+        "source_date": "2026-10-07",
+        "source_url": "https://docs.z.ai/guides/overview/pricing"
+      }
+    }
+  },
+  "schema": 1
+}
