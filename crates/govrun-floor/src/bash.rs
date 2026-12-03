@@ -301,6 +301,9 @@ enum Dest {
     GitRemote(String),
     /// The submodule URLs in the workspace's `.gitmodules`.
     GitSubmodules,
+    /// Destinations read from a file or stdin (`wget -i urls.txt`): the
+    /// floor cannot know them, so it asks as an opaque command.
+    FromFile,
     /// A curl URL whose host is a glob (`{a,b}`, `[1-9]`): any address
     /// may come out of it, so it asks as a private address.
     Glob(String),
@@ -2204,7 +2207,7 @@ fn exfiltration(segs: &[Seg], heads: &[Head], nets: &[Net], command: &str, out: 
     let all_loopback = nets.iter().all(|n| {
         n.dests.iter().all(|d| match d {
             Dest::Host(h) | Dest::Serve(h) => is_loopback(h),
-            Dest::Unknown | Dest::Var | Dest::Opaque => false,
+            Dest::Unknown | Dest::Var | Dest::Opaque | Dest::FromFile => false,
             Dest::GitRemote(_) | Dest::GitSubmodules | Dest::Glob(_) => false,
         })
     });
@@ -2235,7 +2238,7 @@ fn exfiltration(segs: &[Seg], heads: &[Head], nets: &[Net], command: &str, out: 
         .find(|n| {
             n.dests.iter().any(|d| match d {
                 Dest::Host(h) | Dest::Serve(h) => !is_loopback(h),
-                Dest::Unknown | Dest::Var | Dest::Opaque => true,
+                Dest::Unknown | Dest::Var | Dest::Opaque | Dest::FromFile => true,
                 Dest::GitRemote(_) | Dest::GitSubmodules | Dest::Glob(_) => true,
             })
         })
@@ -4818,6 +4821,12 @@ fn new_hosts(nets: &[Net], ctx: &Context, out: &mut Found) {
                         format!("{tool} routed through a config file or proxy command"),
                     ));
                 }
+                Dest::FromFile => {
+                    out.push((
+                        Category::OpaqueCommand,
+                        format!("{tool} reads its destinations from a file or stdin"),
+                    ));
+                }
                 Dest::Serve(b) if !is_loopback(b) => {
                     out.push((
                         Category::NetworkNewHost,
@@ -5118,6 +5127,52 @@ fn proxy_settings(s: &Seg, h: &Head) -> Vec<String> {
         .collect()
 }
 
+/// wget short options that take a value: in a cluster the rest of the
+/// word, or the next word, is that value.
+const WGET_SHORT_VALUED: &str = "aABDeIilOoPQRtTUwX";
+
+/// Whether wget reads its URLs from a file or stdin (`-i f`, `-i-`,
+/// `-qi f`, `--input-file[=]f`), and the index of a value word a short
+/// cluster took (`-qi f`), which is no URL.
+fn wget_input(a: &[String]) -> (bool, Option<usize>) {
+    let mut found = false;
+    let mut value_at = None;
+    for (i, w) in a.iter().enumerate() {
+        let w = w.as_str();
+        if w == "--" {
+            break;
+        }
+        if w == "--input-file" || w.starts_with("--input-file=") {
+            found = true;
+        } else if let Some(name) = w.split('=').next()
+            && name.len() >= "--inp".len()
+            && ("--input-file".starts_with(name) || "--input-metalink".starts_with(name))
+        {
+            // GNU long options accept any unambiguous prefix (`--inp=f`),
+            // and `--input-metalink` reads its destinations from a file too.
+            found = true;
+            if !w.contains('=') {
+                value_at = Some(i + 1);
+            }
+        } else if let Some(cluster) = w.strip_prefix('-')
+            && !cluster.starts_with('-')
+        {
+            for (k, c) in cluster.char_indices() {
+                if WGET_SHORT_VALUED.contains(c) {
+                    if c == 'i' {
+                        found = true;
+                        if k + 1 == cluster.len() && k > 0 {
+                            value_at = Some(i + 1);
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    (found, value_at)
+}
+
 /// The destinations a network tool's words name, before routing.
 fn named_dests(s: &Seg, h: &Head, prog: &str) -> Option<(String, Vec<Dest>)> {
     let a = args(s, h);
@@ -5218,8 +5273,19 @@ fn named_dests(s: &Seg, h: &Head, prog: &str) -> Option<(String, Vec<Dest>)> {
                 "--user",
                 "--password",
                 "--output-document",
+                "--input-file",
             ];
-            let mut d: Vec<Dest> = positional(a, V).into_iter().map(url_host).collect();
+            let (from_file, value_at) = wget_input(a);
+            let words: Vec<String> = a
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| Some(*i) != value_at)
+                .map(|(_, w)| w.clone())
+                .collect();
+            let mut d: Vec<Dest> = positional(&words, V).into_iter().map(url_host).collect();
+            if from_file {
+                d.push(Dest::FromFile);
+            }
             if d.is_empty() {
                 d.push(Dest::Unknown);
             }

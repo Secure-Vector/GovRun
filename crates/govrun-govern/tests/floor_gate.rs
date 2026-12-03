@@ -431,6 +431,24 @@ fn an_ask_hit_pauses_in_observe_mode_and_the_answer_is_enforced() {
 }
 
 #[test]
+fn a_destination_read_from_a_file_asks_in_observe_and_enforce() {
+    for mode in [Mode::Observe, Mode::Enforce] {
+        let ws = tempfile::tempdir().unwrap();
+        let (g, sink) = gate(mode, ws.path());
+        let g = g.with_auto_approve(false);
+        let c = "wget -i urls.txt";
+        let r = g.before_with_input("wi", &bash(ws.path(), c), "", &cmd(c));
+        assert_eq!(
+            r.source,
+            Source::Floor(Category::OpaqueCommand),
+            "{mode:?}: {r:?}"
+        );
+        assert!(matches!(r.effect, Effect::Pause { .. }), "{mode:?}: {r:?}");
+        assert_eq!(asks(&sink), 1, "{mode:?}");
+    }
+}
+
+#[test]
 fn an_ask_hit_pauses_in_enforce_mode_too() {
     let ws = tempfile::tempdir().unwrap();
     let (g, _) = gate(Mode::Enforce, ws.path());

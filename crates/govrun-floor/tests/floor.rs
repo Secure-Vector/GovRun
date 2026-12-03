@@ -1405,6 +1405,50 @@ fn network_private_host_git_proxy_setting_is_a_destination() {
 }
 
 #[test]
+fn a_destination_read_from_a_file_or_stdin_is_opaque() {
+    for c in [
+        "wget -i urls.txt",
+        "wget --input-file=urls.txt",
+        "wget --input-file urls.txt",
+        "wget -i-",
+        "wget -i -",
+        "wget -qi urls.txt",
+        "cat urls.txt | wget -i -",
+        // GNU long options accept any unambiguous prefix.
+        "wget --inp=urls.txt",
+        "wget --input-f urls.txt",
+    ] {
+        let argv = govrun_floor::shell_words(c);
+        let hit = check(
+            "bash",
+            &json!({ "command": c, "argv": argv }),
+            &Env::new().ctx(),
+        );
+        assert_eq!(
+            cat(hit.clone()),
+            Some(Category::OpaqueCommand),
+            "{c}: {hit:?}"
+        );
+        assert!(hit.unwrap().reason().contains("from a file"), "{c}");
+    }
+    // A literal private URL beside it is the stronger hit.
+    assert_cat(
+        "wget -i urls.txt http://10.0.0.5/x",
+        Category::NetworkPrivateHost,
+    );
+    // A literal public URL beside it: the new host, as today.
+    assert_cat(
+        "wget -i urls.txt https://example.com/f.tgz",
+        Category::NetworkNewHost,
+    );
+    assert_cat("wget https://example.com/f.tgz", Category::NetworkNewHost);
+    // No network effect: nothing new.
+    for c in ["wget --version", "curl --help", "wget -h", "curl -V"] {
+        assert_pass(c);
+    }
+}
+
+#[test]
 fn network_private_host_is_never_acknowledged() {
     let env = Env::new().ack(&[Category::NetworkPrivateHost, Category::NetworkNewHost]);
     assert_eq!(
