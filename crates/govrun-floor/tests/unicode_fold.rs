@@ -15,6 +15,7 @@ fn ctx<'a>(homes: &'a [PathBuf], allow: &'a [String]) -> Context<'a> {
         govrun_home: homes,
         home: Some(Path::new("/home/u")),
         egress_allow: allow,
+        user_egress_allow: &[],
         acknowledged: &[],
         path_vars: &[],
         write_roots: &[],

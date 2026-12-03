@@ -2583,7 +2583,7 @@ fn rule_doctor_lines(
 }
 
 /// `govrun doctor`'s floor and auto-approve lines for a workspace's
-/// policy: `floor: on · 7 block categories · 11 ask categories ·
+/// policy: `floor: on · 7 block categories · 12 ask categories ·
 /// acknowledged: <names or none>`, then `auto-approve: on|off`. A policy
 /// that does not load acknowledges nothing (the harness refuses to start
 /// on it; the policy line says why).
@@ -5389,7 +5389,7 @@ mod tests {
         let lines = floor_doctor_lines(&Ok(govrun_govern::Policy::default()), None);
         assert_eq!(
             lines[0],
-            "floor: on · 7 block categories · 11 ask categories · acknowledged: none"
+            "floor: on · 7 block categories · 12 ask categories · acknowledged: none"
         );
         assert_eq!(
             lines[1],

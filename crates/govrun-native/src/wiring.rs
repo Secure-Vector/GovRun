@@ -1073,8 +1073,9 @@ pub fn build(input: BuildInput) -> Result<Built, String> {
         None,
     );
     // The web: search unless the user config turns it off (never the
-    // repository's policy), fetch without asking unless `[web] fetch =
-    // "ask"`. The model is told which.
+    // repository's policy); fetch asks once per new site by default
+    // (`[web] fetch = "ask"`), runs without asking under `"allow"` and is
+    // refused under `"deny"`. The model is told which.
     let search = govrun_core::config::search_settings().ok().flatten();
     let web_fetch = govrun_core::config::web_fetch();
     let fetch_asks = web_fetch == govrun_core::config::WebFetch::Ask;

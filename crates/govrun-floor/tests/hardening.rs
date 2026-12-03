@@ -33,6 +33,7 @@ impl Env {
             govrun_home: &self.homes,
             home: Some(&self.home),
             egress_allow: &self.allow,
+            user_egress_allow: &[],
             acknowledged: &[],
             path_vars: &[],
             write_roots: &[],

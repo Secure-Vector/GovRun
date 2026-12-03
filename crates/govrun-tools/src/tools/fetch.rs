@@ -67,64 +67,9 @@ pub fn host_allowed(host: &str, allow: &[String]) -> bool {
 
 /// Loopback, private, link-local, shared, unspecified, multicast and
 /// documentation ranges: never reached unless the user's own list names
-/// the IP itself.
-pub fn is_private(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v) => {
-            let o = v.octets();
-            v.is_private()
-                || v.is_loopback()
-                || v.is_link_local()
-                || v.is_unspecified()
-                || v.is_broadcast()
-                || v.is_multicast()
-                || v.is_documentation()
-                || o[0] == 0
-                || (o[0] == 100 && (o[1] & 0xc0) == 64)
-                || (o[0] == 192 && o[1] == 0 && o[2] == 0)
-                || (o[0] == 198 && (o[1] & 0xfe) == 18)
-                || o[0] >= 240
-        }
-        IpAddr::V6(v) => {
-            if let Some(v4) = v.to_ipv4_mapped() {
-                return is_private(IpAddr::V4(v4));
-            }
-            let s = v.segments();
-            let embedded = |hi: u16, lo: u16| {
-                std::net::Ipv4Addr::new((hi >> 8) as u8, hi as u8, (lo >> 8) as u8, lo as u8)
-            };
-            // NAT64 well-known prefix 64:ff9b::/96: the last 32 bits are IPv4.
-            if s[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
-                return is_private(IpAddr::V4(embedded(s[6], s[7])));
-            }
-            // NAT64 local-use prefix 64:ff9b:1::/48 (RFC 8215): never public.
-            if s[0] == 0x64 && s[1] == 0xff9b && s[2] == 1 {
-                return true;
-            }
-            // Teredo 2001::/32: server IPv4 in bits 32..64, client IPv4
-            // (bit-inverted) in the last 32 bits.
-            if s[0] == 0x2001 && s[1] == 0 {
-                return is_private(IpAddr::V4(embedded(s[2], s[3])))
-                    || is_private(IpAddr::V4(embedded(!s[6], !s[7])));
-            }
-            // 6to4 2002::/16: bits 16..48 are IPv4.
-            if s[0] == 0x2002 {
-                return is_private(IpAddr::V4(embedded(s[1], s[2])));
-            }
-            // IPv4-compatible ::a.b.c.d (deprecated), other than :: and ::1.
-            if s[..6] == [0; 6] && !v.is_loopback() && !v.is_unspecified() {
-                return is_private(IpAddr::V4(embedded(s[6], s[7])));
-            }
-            v.is_loopback()
-                || v.is_unspecified()
-                || v.is_multicast()
-                || (s[0] & 0xfe00) == 0xfc00
-                || (s[0] & 0xffc0) == 0xfe80
-                || (s[0] & 0xffc0) == 0xfec0
-                || (s[0] == 0x2001 && s[1] == 0x0db8)
-        }
-    }
-}
+/// the IP itself. One table with the safety floor's
+/// ([`govrun_core::netaddr`]).
+pub use govrun_core::netaddr::is_private;
 
 /// A redirect may not leave https for plain http.
 pub fn redirect_allowed(from: &Url, to: &Url) -> bool {

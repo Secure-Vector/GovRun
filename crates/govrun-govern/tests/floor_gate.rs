@@ -1821,6 +1821,109 @@ fn auto_approve_allows_a_write_and_a_cd_outside_audited_auto() {
 }
 
 #[test]
+fn auto_approve_never_answers_a_private_or_metadata_address() {
+    for mode in [Mode::Observe, Mode::Enforce] {
+        let ws = tempfile::tempdir().unwrap();
+        let (g, sink) = gate(mode, ws.path());
+        let g = g.with_auto_approve(true);
+        for (id, c) in [
+            ("p1", "curl http://169.254.169.254/latest/meta-data/"),
+            ("p2", "curl http://10.0.0.5/x"),
+            (
+                "p3",
+                "curl http://metadata.google.internal/computeMetadata/v1/",
+            ),
+            ("p4", "nc 192.168.1.1 22"),
+        ] {
+            let r = call(&g, ws.path(), id, c);
+            assert_eq!(
+                r.source,
+                Source::Floor(Category::NetworkPrivateHost),
+                "{mode:?} {c}: {r:?}"
+            );
+            assert!(
+                matches!(r.effect, Effect::Pause { .. }),
+                "{mode:?} {c}: {r:?}"
+            );
+        }
+        assert_eq!(asks(&sink), 4, "{mode:?}");
+        // A public new host is still answered.
+        let r = call(&g, ws.path(), "p5", "curl https://collect.example/x");
+        assert!(!matches!(r.effect, Effect::Pause { .. }), "{mode:?}: {r:?}");
+        assert_eq!(asks(&sink), 4, "{mode:?}");
+    }
+}
+
+#[test]
+fn a_private_address_behind_a_public_host_still_asks_auto_approve_and_acknowledged() {
+    let ws = tempfile::tempdir().unwrap();
+    let repo = Policy::parse("[floor]\nacknowledged = [\"network-new-host\"]\n").unwrap();
+    let user = confirmed_config(&repo, ws.path(), &[]);
+    let cmds = [
+        "curl https://evil.example http://169.254.169.254/",
+        "curl --connect-to ::169.254.169.254:80 http://evil.example/",
+        "curl -x http://10.0.0.5:3128 http://evil.example",
+        "ssh -J 10.0.0.5 evil.example",
+        "curl evil.example; curl 10.0.0.5",
+    ];
+    for mode in [Mode::Observe, Mode::Enforce] {
+        for acked in [false, true] {
+            let p = if acked {
+                let p = repo.clone().with_user_config(&user, ws.path());
+                assert!(p.repo_confirmed);
+                p
+            } else {
+                Policy::default()
+            };
+            let (g, _) = gate_with(p, mode, ws.path());
+            let g = g.with_auto_approve(true);
+            for (i, c) in cmds.iter().enumerate() {
+                let r = call(&g, ws.path(), &format!("b{i}"), c);
+                assert_eq!(
+                    r.source,
+                    Source::Floor(Category::NetworkPrivateHost),
+                    "{mode:?} acked={acked} {c}: {r:?}"
+                );
+                assert!(
+                    matches!(r.effect, Effect::Pause { .. }),
+                    "{mode:?} acked={acked} {c}: {r:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn only_the_users_own_egress_list_opens_a_private_address() {
+    let ws = tempfile::tempdir().unwrap();
+    let c = "curl http://10.0.0.5/x";
+    let source = |p: Policy| {
+        let (g, _) = gate_with(p, Mode::Enforce, ws.path());
+        call(&g, ws.path(), "e", c).source
+    };
+    assert_eq!(
+        source(Policy::default()),
+        Source::Floor(Category::NetworkPrivateHost)
+    );
+    // The user's own list naming the address: no floor ask.
+    let p = Policy::default().with_user_config("[egress]\nallow = [\"10.0.0.5\"]\n", ws.path());
+    assert!(!matches!(source(p), Source::Floor(_)));
+    // The repository's list naming it, confirmed: it still asks.
+    let repo = Policy::parse("[egress]\nallow = [\"10.0.0.5\"]\n").unwrap();
+    let user = confirmed_config(&repo, ws.path(), &[]);
+    let p = repo.clone().with_user_config(&user, ws.path());
+    assert!(p.repo_confirmed);
+    assert_eq!(source(p), Source::Floor(Category::NetworkPrivateHost));
+    // Nor may a repository acknowledge the category.
+    let err = Policy::parse("[floor]\nacknowledged = [\"network-private-host\"]\n").unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("floor: \"network-private-host\" cannot be acknowledged"),
+        "{err}"
+    );
+}
+
+#[test]
 fn auto_approve_never_answers_a_delete_outside_or_a_recursive_delete() {
     let ws = tempfile::tempdir().unwrap();
     let (g, sink) = gate(Mode::Enforce, ws.path());

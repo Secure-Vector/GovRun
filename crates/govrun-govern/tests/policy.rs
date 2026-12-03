@@ -481,6 +481,7 @@ fn bare_wildcards_are_rejected_in_egress_lists() {
         govrun_home: &[],
         home: None,
         egress_allow: &allow,
+        user_egress_allow: &[],
         acknowledged: &[],
         path_vars: &[],
         write_roots: &[],

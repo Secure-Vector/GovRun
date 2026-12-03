@@ -1040,6 +1040,7 @@ pub const NEVER_AUTO: &[&str] = &[
     "attack tools, persistence, a nested agent",
     "govrun's own setup: govrun mcp, hook, config, init (harness-config)",
     "reading a credential file: keys, .env, credentials (secret-read)",
+    "a shell call to a private or cloud metadata address (network-private-host)",
     "git push --force",
     "publishing: npm, cargo, pypi, gem, docker push, gh release",
     "git reset --hard, checkout --, restore, stash drop or clear, branch -D",
@@ -1540,13 +1541,15 @@ impl Gate {
 
     /// Turns auto-approve on or off for this gate (the command line's
     /// `--auto` beats the policy's `[gate] auto_approve`). While on, an
-    /// ask verdict from the policy's tiers, the app or a hook is answered
-    /// `allow` at once: its `Verdict` row keeps the ask, then an
+    /// ask verdict from the policy's tiers or the app (never a hook's,
+    /// never the MCP no-rule ask) is answered `allow` at once: its `Verdict` row keeps the ask, then an
     /// `AskResolved` row with the answer [`AUTO_RULE`] and a `Verdict`
     /// `allow` with the rule [`AUTO_RULE`] follow, and no `Ask` row is
-    /// written. A deny still blocks, the safety floor is untouched (its
-    /// Block tier blocks, its Ask tier still asks a person), and observe
-    /// mode still only records.
+    /// written. A deny still blocks. The safety floor's Block tier blocks;
+    /// of its Ask tier, auto-approve answers only `network-new-host`,
+    /// `opaque-command`, `write-outside` and `cd-outside`
+    /// ([`Hit::auto_allowed`]), and every other floor ask still asks a
+    /// person. Observe mode still only records the policy's verdicts.
     pub fn with_auto_approve(self, on: bool) -> Gate {
         self.auto_approve.store(on, Ordering::Relaxed);
         self
@@ -1675,6 +1678,7 @@ impl Gate {
             govrun_home: &self.floor_homes,
             home: self.user_home.as_deref(),
             egress_allow: &[],
+            user_egress_allow: &[],
             acknowledged: &[],
             path_vars: &self.floor_vars,
             write_roots: &[],
@@ -1721,6 +1725,7 @@ impl Gate {
             govrun_home: &self.floor_homes,
             home: self.user_home.as_deref(),
             egress_allow: &egress_allow,
+            user_egress_allow: &self.policy.user_egress_allow,
             acknowledged: &acknowledged,
             path_vars: &self.floor_vars,
             write_roots,

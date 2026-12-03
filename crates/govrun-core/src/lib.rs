@@ -14,6 +14,7 @@ pub mod fsutil;
 pub mod inner_shell;
 pub mod limits;
 pub mod money;
+pub mod netaddr;
 pub mod paths;
 pub mod remote;
 pub mod savings;

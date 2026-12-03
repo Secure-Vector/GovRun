@@ -84,7 +84,7 @@ If `enforce = true` and the rule list is empty, every call is allowed, and GovRu
 
 Leaving out `[tiers]`, or leaving out `rules`, keeps the built-in rules. Only an explicit `rules = []` removes them. The only key allowed under `[tiers]` is `rules`.
 
-The built-in rules deny a shell call of the shapes `Privilege`, `NetworkExec`, `PipedExec` or `HistoryRewrite`; ask for a shell call of the shapes `Delete`, `ForceDelete`, `WriteOutsideWorkspace`, `ForcePush`, `Amend`, `Discard`, `GitConfig` or `Publish`; ask for an edit or write to `Cargo.lock`, `.github/**` or `**/*.pem`; and allow `fetch`. `govrun init` writes them commented out, so a new repository has no rules of its own.
+The built-in rules deny a shell call of the shapes `Privilege`, `NetworkExec`, `PipedExec` or `HistoryRewrite`; ask for a shell call of the shapes `Delete`, `ForceDelete`, `WriteOutsideWorkspace`, `ForcePush`, `Amend`, `Discard`, `GitConfig` or `Publish`; ask for an edit or write to `Cargo.lock`, `.github/**` or `**/*.pem`; and allow `fetch`. In observe mode, the default, these denies and asks are only recorded (`would block`, `would ask`) and the call runs; they refuse or pause only under `enforce`. `govrun init` writes them commented out, so a new repository has no rules of its own.
 
 **Built-in rules and `s`**
 
@@ -133,7 +133,7 @@ A shell call carries no file paths, so `path` rules do not see the files a shell
 |---|---|---|---|
 | `allow` | list of strings | empty | Hosts the repository proposes. Exact names or `*.suffix`. |
 
-This list is a proposal: it applies only after you confirm it once for this repository with `/egress confirm` (see [the security model](security-model.md#the-safety-floor)). Once confirmed, the safety floor reads it beside your own `[egress] allow`: a shell command that sends data to a host not on it asks (the `network-new-host` category). This list never opens a private, loopback, link-local or metadata address to `fetch`: such an address is reachable only when your own `[egress] allow` list in the user configuration names it. A repository's list never does. For other hosts, `fetch` follows your own configuration, the `[web]` setting and your own `[egress]` list (see the configuration reference). A repository's list does not stand in for them, so a repository cannot open the web beyond what you set.
+This list is a proposal: it applies only after you confirm it once for this repository with `/egress confirm` (see [the security model](security-model.md#the-safety-floor)). Once confirmed, the safety floor reads it beside your own `[egress] allow`: a shell command that sends data to a host not on it asks (the `network-new-host` category). This list never opens a private, loopback, link-local or metadata address to `fetch`, nor a private, link-local or metadata address to a shell command (the `network-private-host` category, asked every time): such an address is reachable only when your own `[egress] allow` list in the user configuration names it. A repository's list never does. For other hosts, `fetch` follows your own configuration, the `[web]` setting and your own `[egress]` list (see the configuration reference). A repository's list does not stand in for them, so a repository cannot open the web beyond what you set.
 
 An entry that is a wildcard over a public suffix, such as `*`, `*.com`, `*.io`, `*.co.uk` or `*.github.io`, is an error naming the entry.
 
@@ -190,7 +190,7 @@ Flags are recorded in the audit and shown. They never block a call. Each flag ta
 |---|---|---|---|
 | `acknowledged` | list of category names | empty | Ask-tier floor categories this repository proposes to let through to the normal gate. |
 
-Allowed names: `privilege`, `attack-tools`, `persistence`, `destructive-outside`, `network-new-host`. Naming a block-tier category, `opaque-command`, `harness-config`, `secret-read`, `nested-agent` or an unknown name is an error. Like `[egress] allow`, this list applies only after you confirm it once for this repository with `/egress confirm`; `govrun doctor` shows it as proposed, not applied, until then. Your own `[floor] acknowledged` in the user config applies in every repository. The acknowledgements in force are recorded at the start of each task.
+Allowed names: `privilege`, `attack-tools`, `persistence`, `destructive-outside`, `network-new-host`. Naming a block-tier category, `opaque-command`, `harness-config`, `secret-read`, `network-private-host`, `nested-agent` or an unknown name is an error. Like `[egress] allow`, this list applies only after you confirm it once for this repository with `/egress confirm`; `govrun doctor` shows it as proposed, not applied, until then. Your own `[floor] acknowledged` in the user config applies in every repository. The acknowledgements in force are recorded at the start of each task.
 
 ## `[gate]`
 

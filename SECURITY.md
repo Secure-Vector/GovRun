@@ -48,3 +48,5 @@ Observe mode, which is the default, records what a policy rule would have done b
 GovRun does not sandbox the programs it runs. A command you allow runs with your user's permissions.
 
 The instructions given to the model are advice. The floor, not that text, is what stops a call.
+
+Using GovRun is subject to the [acceptable use](docs/security-model.md#acceptable-use) terms.

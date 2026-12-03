@@ -301,6 +301,9 @@ enum Dest {
     GitRemote(String),
     /// The submodule URLs in the workspace's `.gitmodules`.
     GitSubmodules,
+    /// A curl URL whose host is a glob (`{a,b}`, `[1-9]`): any address
+    /// may come out of it, so it asks as a private address.
+    Glob(String),
 }
 
 struct Net {
@@ -417,7 +420,7 @@ fn hits_at(
     }
     let ended = track_cwd(&mut segs, ctx, start, start_hint);
     let heads: Vec<Head> = segs.iter().map(|s| head(&s.words)).collect();
-    let nets: Vec<Net> = segs
+    let mut nets: Vec<Net> = segs
         .iter()
         .zip(&heads)
         .enumerate()
@@ -433,6 +436,21 @@ fn hits_at(
                 })
         })
         .collect();
+    // A proxy set earlier on the line routes every later network command.
+    let proxies: Vec<(usize, String)> = segs
+        .iter()
+        .zip(&heads)
+        .enumerate()
+        .flat_map(|(i, (s, h))| proxy_settings(s, h).into_iter().map(move |v| (i, v)))
+        .collect();
+    for n in nets.iter_mut().filter(|n| n.tool != DEV_SOCKET) {
+        n.dests.extend(
+            proxies
+                .iter()
+                .filter(|(i, _)| *i < n.seg)
+                .map(|(_, v)| url_host(v)),
+        );
+    }
 
     let mut out = Found::new();
     if let Some(dir) = ended {
@@ -2187,7 +2205,7 @@ fn exfiltration(segs: &[Seg], heads: &[Head], nets: &[Net], command: &str, out: 
         n.dests.iter().all(|d| match d {
             Dest::Host(h) | Dest::Serve(h) => is_loopback(h),
             Dest::Unknown | Dest::Var | Dest::Opaque => false,
-            Dest::GitRemote(_) | Dest::GitSubmodules => false,
+            Dest::GitRemote(_) | Dest::GitSubmodules | Dest::Glob(_) => false,
         })
     });
     if all_loopback {
@@ -2218,7 +2236,7 @@ fn exfiltration(segs: &[Seg], heads: &[Head], nets: &[Net], command: &str, out: 
             n.dests.iter().any(|d| match d {
                 Dest::Host(h) | Dest::Serve(h) => !is_loopback(h),
                 Dest::Unknown | Dest::Var | Dest::Opaque => true,
-                Dest::GitRemote(_) | Dest::GitSubmodules => true,
+                Dest::GitRemote(_) | Dest::GitSubmodules | Dest::Glob(_) => true,
             })
         })
         .map(|n| n.tool.as_str())
@@ -2486,8 +2504,9 @@ pub fn is_credential_file(path: &str) -> bool {
 
 /// A path in (or naming) a key or credential folder: `.ssh` (but not its
 /// `config`, a `*.pub` key, `known_hosts` or `authorized_keys`), `.aws`, `.gnupg`, `.config/gh`, the
-/// keychains, `.kube/config`, `.docker/config.json`. Such a file is never
-/// kept for the session.
+/// keychains, `.kube/config`, `.docker/config.json`, `.config/gcloud`,
+/// `.azure`, the browser profile stores ([`BROWSER_STORES`]) and Safari's
+/// `*.binarycookies`. Such a file is never kept for the session.
 fn in_credential_folder(path: &str) -> bool {
     let lower = fold_name(&path.replace('\\', "/"));
     let comps: Vec<&str> = lower.split('/').filter(|c| !c.is_empty()).collect();
@@ -2504,7 +2523,58 @@ fn in_credential_folder(path: &str) -> bool {
         || pair("library", "keychains")
         || pair(".kube", "config")
         || pair(".docker", "config.json")
+        || pair(".config", "gcloud")
+        || comps.contains(&".azure")
+        || name.ends_with(".binarycookies")
+        || BROWSER_STORES
+            .iter()
+            .any(|run| comps.windows(run.len()).any(|w| w == *run))
 }
+
+/// Browser profile folders (lower-case runs of path parts) holding saved
+/// logins and cookies (`Login Data`, `Cookies`, `logins.json`, `key4.db`,
+/// `cookies.sqlite`): Chrome, Chromium, Edge, Brave, Firefox and Safari on
+/// macOS, Linux and Windows.
+const BROWSER_STORES: &[&[&str]] = &[
+    // macOS
+    &["application support", "google", "chrome"],
+    &["application support", "google", "chrome beta"],
+    &["application support", "google", "chrome canary"],
+    &["application support", "chromium"],
+    &["application support", "microsoft edge"],
+    &["application support", "bravesoftware"],
+    &["application support", "firefox"],
+    &["application support", "arc"],
+    &["application support", "vivaldi"],
+    &["application support", "com.operasoftware.opera"],
+    &["library", "cookies"],
+    &["library", "safari"],
+    // Linux
+    &[".config", "google-chrome"],
+    &[".config", "google-chrome-beta"],
+    &[".config", "google-chrome-unstable"],
+    &[".config", "chromium"],
+    &[".config", "microsoft-edge"],
+    &[".config", "microsoft-edge-beta"],
+    &[".config", "bravesoftware"],
+    &[".mozilla", "firefox"],
+    &[".config", "vivaldi"],
+    &[".config", "opera"],
+    // Flatpak
+    &[".var", "app", "com.google.chrome"],
+    &[".var", "app", "org.chromium.chromium"],
+    &[".var", "app", "org.mozilla.firefox"],
+    // Windows
+    &["google", "chrome", "user data"],
+    &["chromium", "user data"],
+    &["microsoft", "edge", "user data"],
+    &["bravesoftware", "brave-browser", "user data"],
+    &["mozilla", "firefox", "profiles"],
+    &["arc", "user data"],
+    &["vivaldi", "user data"],
+    &["opera software"],
+    &["appdata", "roaming", "gcloud"],
+];
 
 /// Programs whose operands are files they read (or copy, encode, hash or
 /// pack), and the inner PowerShell and cmd forms.
@@ -2550,6 +2620,7 @@ const READERS: &[&str] = &[
     "cmp",
     "jq",
     "yq",
+    "sqlite3",
     "dd",
     "source",
     ".",
@@ -4683,42 +4754,74 @@ fn find_starts(a: &[String]) -> Vec<&str> {
 }
 
 fn new_hosts(nets: &[Net], ctx: &Context, out: &mut Found) {
-    for n in nets {
-        let dests: Vec<Dest> = n
-            .dests
-            .iter()
-            .flat_map(|d| match d {
-                Dest::GitRemote(name) => git_remote_urls(ctx.workspace, Some(name)),
-                Dest::GitSubmodules => git_remote_urls(ctx.workspace, None),
-                other => vec![other.clone()],
-            })
-            .collect();
-        for d in &dests {
+    let all: Vec<(&str, Vec<Dest>)> = nets
+        .iter()
+        .map(|n| {
+            let dests = n
+                .dests
+                .iter()
+                .flat_map(|d| match d {
+                    Dest::GitRemote(name) => git_remote_urls(ctx.workspace, Some(name)),
+                    Dest::GitSubmodules => git_remote_urls(ctx.workspace, None),
+                    other => vec![other.clone()],
+                })
+                .collect();
+            (n.tool.as_str(), dests)
+        })
+        .collect();
+    // First every destination of every network command: a private or
+    // link-local address, a metadata name or a host glob asks every time
+    // (unless the user's own list names the address), whatever comes
+    // before it on the line.
+    for (tool, dests) in &all {
+        for d in dests {
+            let reason = match d {
+                Dest::Glob(w) => {
+                    format!("{tool} to {w}, a host pattern that can name any address")
+                }
+                Dest::Host(h) => match private_dest(h) {
+                    Some(_) if user_lists_ip(h, ctx) => continue,
+                    Some(what) => format!("{tool} to {h}, {what}"),
+                    None => continue,
+                },
+                _ => continue,
+            };
+            never_auto(out, Category::NetworkPrivateHost, reason);
+            return;
+        }
+    }
+    for (tool, dests) in &all {
+        for d in dests {
             match d {
-                Dest::Host(h) if !is_loopback(h) && !host_allowed(h, ctx.egress_allow) => {
+                Dest::Host(h)
+                    if !is_loopback(h)
+                        && !loose_loopback(h)
+                        && !host_allowed(h, ctx.egress_allow)
+                        && !(private_dest(h).is_some() && user_lists_ip(h, ctx)) =>
+                {
                     out.push((
                         Category::NetworkNewHost,
-                        format!("{} to {h}, which is not in [egress].allow", n.tool),
+                        format!("{tool} to {h}, which is not in [egress].allow"),
                     ));
                     return;
                 }
                 Dest::Var => {
                     out.push((
                         Category::NetworkNewHost,
-                        format!("{} to a destination the command does not name", n.tool),
+                        format!("{tool} to a destination the command does not name"),
                     ));
                     return;
                 }
                 Dest::Opaque => {
                     out.push((
                         Category::OpaqueCommand,
-                        format!("{} routed through a config file or proxy command", n.tool),
+                        format!("{tool} routed through a config file or proxy command"),
                     ));
                 }
                 Dest::Serve(b) if !is_loopback(b) => {
                     out.push((
                         Category::NetworkNewHost,
-                        format!("{} serves on {b}, beyond this machine", n.tool),
+                        format!("{tool} serves on {b}, beyond this machine"),
                     ));
                     return;
                 }
@@ -4726,6 +4829,99 @@ fn new_hosts(nets: &[Net], ctx: &Context, out: &mut Found) {
             }
         }
     }
+}
+
+/// A host as the network tools read it before it is classified:
+/// percent-decoded, the IDN full stops (`。` `．` `｡`) read as `.`,
+/// full-width digits as ASCII, an IPv6 zone dropped. `None` when it still
+/// holds `%` or anything not ASCII: then it is judged as written.
+fn norm_host(h: &str) -> Option<String> {
+    let decoded = govrun_core::weburl::percent_decode(h);
+    let mut n: String = decoded
+        .chars()
+        .map(|c| match c {
+            '\u{3002}' | '\u{ff0e}' | '\u{ff61}' => '.',
+            '\u{ff10}'..='\u{ff19}' => char::from(b'0' + (c as u32 - 0xff10) as u8),
+            c => c,
+        })
+        .collect();
+    if n.contains(':')
+        && let Some(cut) = n.find('%')
+    {
+        n.truncate(cut);
+    }
+    (!n.contains('%') && n.is_ascii()).then(|| n.to_ascii_lowercase())
+}
+
+/// A host with characters beyond ASCII, digits among them and no letter
+/// (`𝟏𝟔𝟗.𝟐𝟓𝟒…`, `169․254…`): no real name, and a resolver may read it as
+/// an address.
+/// Also any host holding a Mathematical Alphanumeric Symbol
+/// (U+1D400-U+1D7FF), a halfwidth or fullwidth form (U+FF00-U+FFEF) or a
+/// non-ASCII digit, mixed with ASCII or not (`0x𝟔𝟒𝟒…`).
+fn digit_look_alike(h: &str) -> bool {
+    let d = govrun_core::weburl::percent_decode(h);
+    let no_letters = !d.is_ascii()
+        && d.chars().any(char::is_numeric)
+        && !d.chars().any(char::is_alphabetic)
+        && !d.chars().any(|c| c.is_whitespace() || c.is_control());
+    no_letters
+        || d.chars().any(|c| {
+            matches!(c, '\u{1d400}'..='\u{1d7ff}' | '\u{ff00}'..='\u{ffef}')
+                || (!c.is_ascii() && c.is_numeric())
+        })
+}
+
+/// 127.0.0.0/8 or `::1` in a spelling the plain check misses
+/// (`0x7f000001`, `2130706433`, `127.1`, `::ffff:127.0.0.1`): loopback,
+/// like `127.0.0.1`.
+fn loose_loopback(h: &str) -> bool {
+    use std::net::IpAddr;
+    let Some(n) = norm_host(h) else {
+        return false;
+    };
+    match govrun_core::netaddr::parse_ip_loose(&n) {
+        Some(IpAddr::V4(v)) => v.is_loopback(),
+        Some(IpAddr::V6(v)) => {
+            v.is_loopback() || v.to_ipv4_mapped().is_some_and(|m| m.is_loopback())
+        }
+        None => false,
+    }
+}
+
+/// What a shell destination `h` is when it is a private or link-local
+/// address in any spelling the network tools accept, or a cloud metadata
+/// name; `None` for loopback, a public address or any other name.
+fn private_dest(h: &str) -> Option<&'static str> {
+    use govrun_core::netaddr::{IpScope, ip_scope, is_metadata_name, parse_ip_loose};
+    let Some(h) = norm_host(h) else {
+        return digit_look_alike(h).then_some("digits no real name is written in");
+    };
+    if is_metadata_name(&h) {
+        return Some("a cloud metadata name");
+    }
+    match parse_ip_loose(&h).map(ip_scope) {
+        Some(IpScope::LinkLocal) => Some("a link-local address (where cloud metadata answers)"),
+        Some(IpScope::Private) => Some("a private address"),
+        _ => None,
+    }
+}
+
+/// True when the user's own `[egress] allow` writes the address `h`
+/// spells as an IP literal, as the fetch tool reads it. A metadata name
+/// is never opened by name, and the repository's list is never read.
+fn user_lists_ip(h: &str, ctx: &Context) -> bool {
+    let Some(ip) = norm_host(h).and_then(|n| govrun_core::netaddr::parse_ip_loose(&n)) else {
+        return false;
+    };
+    ctx.user_egress_allow.iter().any(|a| {
+        let a = a.trim();
+        let a = a
+            .strip_prefix('[')
+            .and_then(|r| r.strip_suffix(']'))
+            .unwrap_or(a);
+        a.parse::<std::net::IpAddr>() == Ok(ip)
+    })
 }
 
 // ---- network destinations ----------------------------------------------------
@@ -4749,10 +4945,64 @@ fn url_host(s: &str) -> Dest {
     }
 }
 
-/// `[user@]host:path` (scp style), not a local path.
+/// True when URL `s` holds curl glob syntax before its path starts
+/// (scheme, user, host or port: `{`, `}`, or a `[...]` that is not one
+/// well-formed bracketed IPv6 address), where it can change the host. A
+/// glob only in the path or the query cannot.
+fn host_glob(s: &str) -> bool {
+    let s = s.trim_matches(|c| c == '"' || c == '\'');
+    let (head, authority) = match s.find("://") {
+        Some(i) => {
+            let after = &s[i + 3..];
+            let end = after.find(['/', '?', '#']).map_or(s.len(), |j| i + 3 + j);
+            (&s[..end], &s[i + 3..end])
+        }
+        None => {
+            let end = s.find('/').unwrap_or(s.len());
+            (&s[..end], &s[..end])
+        }
+    };
+    if head.contains(['{', '}']) {
+        return true;
+    }
+    if !head.contains(['[', ']']) {
+        return false;
+    }
+    // One bracketed IPv6 address as the host, and no other bracket.
+    let host = authority.rsplit('@').next().unwrap_or(authority);
+    let v6 = host
+        .strip_prefix('[')
+        .and_then(|r| r.split_once(']'))
+        .is_some_and(|(inner, tail)| {
+            inner.contains(':')
+                && inner
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '.' | '%'))
+                && !tail.contains(['[', ']'])
+        });
+    !(v6 && head.matches('[').count() == 1 && head.matches(']').count() == 1)
+}
+
+/// `[user@]host:path` (scp style, the host maybe a bracketed IPv6
+/// address) or a `scheme://[user@]host[:port]/path` URI, not a local
+/// path.
 fn remote_spec(a: &str) -> Option<String> {
     if a.starts_with(['/', '.', '~', '-']) {
         return None;
+    }
+    if a.contains("://") {
+        return match url_host(a) {
+            Dest::Host(h) => Some(h),
+            _ => None,
+        };
+    }
+    let rest = match a.split_once('@') {
+        Some((user, r)) if !user.contains([':', '/', '[']) => r,
+        _ => a,
+    };
+    if let Some(inner) = rest.strip_prefix('[') {
+        let (host, tail) = inner.split_once(']')?;
+        return tail.starts_with(':').then(|| bare_host(host));
     }
     let (before, _) = a.split_once(':')?;
     if before.is_empty() || before.contains('/') || before.len() == 1 {
@@ -4844,6 +5094,30 @@ fn network(s: &Seg, h: &Head) -> Option<(String, Vec<Dest>)> {
     Some((label, dests))
 }
 
+/// The literal proxy values (`https_proxy=…`, any case of a
+/// [`PROXY_VARS`] name) a segment sets for the commands after it: an
+/// assignment alone, or `export`, `declare`, `typeset`, `readonly` or
+/// `local` of one. A value holding `$` or a backtick is left out.
+fn proxy_settings(s: &Seg, h: &Head) -> Vec<String> {
+    let words: &[String] = match h.prog {
+        None => &s.words,
+        Some(_) => match prog_name(s, h).as_deref() {
+            Some("export" | "declare" | "typeset" | "readonly" | "local") => args(s, h),
+            _ => return Vec::new(),
+        },
+    };
+    words
+        .iter()
+        .filter_map(|w| {
+            let (k, v) = w.split_once('=')?;
+            (PROXY_VARS.contains(&k.to_ascii_lowercase().as_str())
+                && !v.is_empty()
+                && !v.contains(['$', '`']))
+            .then(|| v.to_string())
+        })
+        .collect()
+}
+
 /// The destinations a network tool's words name, before routing.
 fn named_dests(s: &Seg, h: &Head, prog: &str) -> Option<(String, Vec<Dest>)> {
     let a = args(s, h);
@@ -4904,12 +5178,22 @@ fn named_dests(s: &Seg, h: &Head, prog: &str) -> Option<(String, Vec<Dest>)> {
                 "--socks5",
                 "--socks5-hostname",
             ];
-            let mut d: Vec<Dest> = positional(a, V).into_iter().map(url_host).collect();
+            // curl expands `{a,b}` and `[1-9]` in a URL. `-g` is not
+            // trusted: no option table tells for sure that it is curl's
+            // own flag and not another option's value.
+            let dest = |u: &str| {
+                if host_glob(u) {
+                    Dest::Glob(u.trim_matches(|c| c == '"' || c == '\'').to_string())
+                } else {
+                    url_host(u)
+                }
+            };
+            let mut d: Vec<Dest> = positional(a, V).into_iter().map(dest).collect();
             for (i, w) in a.iter().enumerate() {
                 if w == "--url"
                     && let Some(u) = a.get(i + 1)
                 {
-                    d.push(url_host(u));
+                    d.push(dest(u));
                 }
             }
             if d.is_empty() {
@@ -4964,6 +5248,7 @@ fn named_dests(s: &Seg, h: &Head, prog: &str) -> Option<(String, Vec<Dest>)> {
                 "-p", "-Q", "-R", "-S", "-W", "-w", "-B",
             ];
             match positional(a, V).first() {
+                Some(host) if host.contains("://") => vec![url_host(host)],
                 Some(host) => vec![Dest::Host(bare_host(host))],
                 None => vec![Dest::Unknown],
             }
@@ -4973,6 +5258,7 @@ fn named_dests(s: &Seg, h: &Head, prog: &str) -> Option<(String, Vec<Dest>)> {
                 "-B", "-b", "-c", "-D", "-F", "-i", "-J", "-l", "-o", "-P", "-R", "-S", "-s",
             ];
             match positional(a, V).first() {
+                Some(spec) if spec.contains("://") => vec![url_host(spec)],
                 Some(spec) => vec![Dest::Host(
                     remote_spec(spec).unwrap_or_else(|| bare_host(spec)),
                 )],
@@ -5249,6 +5535,27 @@ fn routes(s: &Seg, h: &Head, prog: &str) -> Vec<Dest> {
                 }
             }
         }
+        // `git -c http.proxy=…` (`https.proxy`, `http.<url>.proxy`).
+        "git" => {
+            for (_, v) in option_values(a, &["-c"]) {
+                if let Some((k, val)) = v.split_once('=') {
+                    let k = k.trim().to_ascii_lowercase();
+                    if (k.starts_with("http.") || k.starts_with("https."))
+                        && k.ends_with(".proxy")
+                        && !val.trim().is_empty()
+                    {
+                        d.push(url_host(val.trim()));
+                    }
+                }
+            }
+        }
+        // `nc -x proxy[:port]`, `ncat --proxy host[:port]`: the proxy is
+        // reached first.
+        "nc" | "ncat" | "netcat" => {
+            for (_, v) in option_values(a, &["-x", "--proxy"]) {
+                d.push(host_dest(&v));
+            }
+        }
         "ssh" | "scp" | "sftp" => {
             for (opt, v) in option_values(a, &["-J", "-o"]) {
                 if opt == "-J" {
@@ -5263,6 +5570,9 @@ fn routes(s: &Seg, h: &Head, prog: &str) -> Vec<Dest> {
                 let val = v[cut..].trim_start_matches(|c: char| c == '=' || c.is_whitespace());
                 match key.as_str() {
                     "proxyjump" => d.extend(jump_hosts(val)),
+                    // The address actually dialled, whatever the
+                    // positional host says.
+                    "hostname" if !val.is_empty() => d.push(host_dest(val)),
                     "proxycommand" if !val.eq_ignore_ascii_case("none") => d.push(Dest::Opaque),
                     _ => {}
                 }

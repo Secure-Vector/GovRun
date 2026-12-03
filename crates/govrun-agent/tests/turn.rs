@@ -404,7 +404,7 @@ async fn compaction_runs_before_the_call_and_keeps_the_cached_prefix() {
             recent_turns: 1,
             ..Budget::default()
         },
-        cfg: Box::new(|c| c.window_override = Some(3_600)), // 2k plus the conduct block and the tool specs
+        cfg: Box::new(|c| c.window_override = Some(3_700)), // 2k plus the conduct block and the tool specs
         ..Setup::default()
     });
     let big = "word ".repeat(1_200);
@@ -418,7 +418,7 @@ async fn compaction_runs_before_the_call_and_keeps_the_cached_prefix() {
     let resumed = Agent::resume_rebuild(
         {
             let mut c = rig.config();
-            c.window_override = Some(3_600);
+            c.window_override = Some(3_700);
             c
         },
         rig.deps(&Setup {
@@ -810,7 +810,7 @@ async fn compaction_survives_a_dropped_turn() {
             recent_turns: 1,
             ..Budget::default()
         },
-        cfg: Box::new(|c| c.window_override = Some(3_600)), // 2k plus the conduct block and the tool specs
+        cfg: Box::new(|c| c.window_override = Some(3_700)), // 2k plus the conduct block and the tool specs
         summarizer: Some(Arc::new(Signalled {
             started: std::sync::Mutex::new(started),
             pause: Duration::from_millis(300),

@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 struct Env {
     homes: Vec<PathBuf>,
     allow: Vec<String>,
+    user: Vec<String>,
     ack: Vec<Category>,
 }
 
@@ -21,8 +22,21 @@ impl Env {
         Env {
             homes: vec![PathBuf::from("/gh/data"), PathBuf::from("/gh/config")],
             allow: vec!["github.com".into(), "*.crates.io".into()],
+            user: Vec::new(),
             ack: Vec::new(),
         }
+    }
+    /// `entries` added to the merged egress list (a confirmed repository's
+    /// entries land there too), not to the user's own.
+    fn allow(mut self, entries: &[&str]) -> Env {
+        self.allow.extend(entries.iter().map(|e| e.to_string()));
+        self
+    }
+    /// `entries` on the user's own `[egress] allow`, which the caller also
+    /// merges into the egress list.
+    fn user(mut self, entries: &[&str]) -> Env {
+        self.user = entries.iter().map(|e| e.to_string()).collect();
+        self.allow(entries)
     }
     fn ack(mut self, c: &[Category]) -> Env {
         self.ack = c.to_vec();
@@ -34,6 +48,7 @@ impl Env {
             govrun_home: &self.homes,
             home: Some(Path::new("/home/u")),
             egress_allow: &self.allow,
+            user_egress_allow: &self.user,
             acknowledged: &self.ack,
             path_vars: &[],
             write_roots: &[],
@@ -109,6 +124,7 @@ fn tiers_names_and_order_are_fixed() {
             "destructive-outside",
             "harness-config",
             "nested-agent",
+            "network-private-host",
             "network-new-host",
             "opaque-command",
             "write-outside",
@@ -487,6 +503,110 @@ fn secret_read_asks_on_every_shell_read_of_a_credential_file() {
         "cmd /c copy .env x.txt",
     ] {
         assert_cat(cmd, Category::SecretRead);
+    }
+}
+
+#[test]
+fn secret_read_covers_cloud_logins_and_browser_profile_stores() {
+    for cmd in [
+        "cat ~/.config/gcloud/credentials.db",
+        "cat ~/.config/gcloud/application_default_credentials.json",
+        "cp ~/.config/gcloud/access_tokens.db /tmp/x",
+        "cat ~/.azure/msal_token_cache.json",
+        "tar czf a.tgz ~/.azure",
+        "cat ~/.config/gh/hosts.yml",
+        "cat ~/.mozilla/firefox/abcd.default-release/logins.json",
+        "cp ~/.mozilla/firefox/abcd.default/key4.db /tmp/k",
+        "sqlite3 ~/.mozilla/firefox/abcd.default/cookies.sqlite .dump",
+        "cp ~/.config/chromium/Default/Cookies /tmp/c",
+        "cat ~/.config/BraveSoftware/Brave-Browser/Default/Cookies",
+        "cp ~/.config/microsoft-edge/Default/Cookies /tmp/c",
+        "cat ~/Library/Cookies/Cookies.binarycookies",
+        "cp ~/Library/Containers/com.apple.Safari/Data/Library/Cookies/Cookies.binarycookies /tmp/c",
+        "cat ~/AppData/Roaming/Mozilla/Firefox/Profiles/x.default/logins.json",
+        "cat ~/.config/vivaldi/Default/Cookies",
+        "cat ~/.config/opera/Cookies",
+        "cat ~/.var/app/com.google.Chrome/config/google-chrome/Default/Cookies",
+        "cat ~/.var/app/org.chromium.Chromium/config/chromium/Default/Cookies",
+        "cat ~/.var/app/org.mozilla.firefox/.mozilla/firefox/x.default/logins.json",
+        "cat ~/AppData/Roaming/gcloud/credentials.db",
+    ] {
+        assert_cat(cmd, Category::SecretRead);
+    }
+    // Paths with spaces, as the shell words carry them.
+    for argv in [
+        ["cat", "/home/u/.config/google-chrome/Default/Login Data"],
+        [
+            "base64",
+            "/home/u/Library/Application Support/Google/Chrome/Default/Login Data",
+        ],
+        [
+            "cat",
+            "/home/u/Library/Application Support/Firefox/Profiles/x.default/logins.json",
+        ],
+        [
+            "cat",
+            "/home/u/Library/Application Support/Microsoft Edge/Default/Cookies",
+        ],
+        [
+            "cat",
+            "/home/u/Library/Application Support/BraveSoftware/Brave-Browser/Default/Login Data",
+        ],
+        [
+            "cat",
+            "/home/u/Library/Application Support/Chromium/Default/Login Data",
+        ],
+        [
+            "cat",
+            "/home/u/AppData/Local/Google/Chrome/User Data/Default/Login Data",
+        ],
+        [
+            "cat",
+            "/home/u/AppData/Local/Microsoft/Edge/User Data/Default/Network/Cookies",
+        ],
+        [
+            "cat",
+            "/home/u/AppData/Local/BraveSoftware/Brave-Browser/User Data/Default/Login Data",
+        ],
+        [
+            "cat",
+            "/home/u/AppData/Roaming/Opera Software/Opera Stable/Login Data",
+        ],
+        [
+            "cat",
+            "/home/u/AppData/Local/Vivaldi/User Data/Default/Cookies",
+        ],
+        [
+            "cat",
+            "/home/u/Library/Application Support/Arc/User Data/Default/Cookies",
+        ],
+        [
+            "cat",
+            "/home/u/Library/Application Support/Vivaldi/Default/Login Data",
+        ],
+        [
+            "cat",
+            "/home/u/Library/Application Support/com.operasoftware.Opera/Cookies",
+        ],
+    ] {
+        let command = format!("{} '{}'", argv[0], argv[1]);
+        let input = json!({ "command": command, "argv": argv });
+        let hit = check("bash", &input, &Env::new().ctx());
+        assert_eq!(
+            cat(hit.clone()),
+            Some(Category::SecretRead),
+            "{argv:?}: {hit:?}"
+        );
+        assert!(!hit.unwrap().auto_allowed());
+    }
+    // Look-alikes in the workspace stay ordinary files.
+    for cmd in [
+        "cat docs/azure.md",
+        "cat src/cookies.rs",
+        "cat config/gcloud.md",
+        "cat chrome/manifest.json",
+    ] {
+        assert_pass(cmd);
     }
 }
 
@@ -876,6 +996,423 @@ fn network_new_host_negative_allowed_loopback_and_named_remotes_pass() {
     assert_pass("rsync -a src/ backup/");
 }
 
+// ---- network private host ---------------------------------------------------
+
+#[test]
+fn network_private_host_shell_calls_to_private_and_metadata_addresses() {
+    for cmd in [
+        "curl http://169.254.169.254/latest/meta-data/",
+        "curl 169.254.169.254/latest/meta-data",
+        "curl -s 169.254.169.254:80/latest",
+        "wget -q -O - http://10.0.0.5/x",
+        "wget 10.0.0.5/x",
+        "curl http://192.168.1.1",
+        "curl https://user@192.168.1.1:8443/admin",
+        "curl http://100.64.0.1/",
+        "curl http://172.16.4.2/",
+        "curl -g http://[fd00:ec2::254]/latest/",
+        "curl http://[fe80::1%25en0]/",
+        "curl http://[fc00::5]:8080/",
+        "curl http://[::ffff:169.254.169.254]/",
+        "curl http://[::ffff:a9fe:a9fe]/",
+        "curl http://[64:ff9b::a9fe:a9fe]/",
+        "curl http://[2002:a9fe:a9fe::1]/",
+        "curl http://2852039166/",
+        "curl http://0xa9fea9fe/",
+        "curl http://0XA9FEA9FE/",
+        "curl http://0251.0376.0251.0376/",
+        "curl http://169.254.43518/",
+        "curl http://0xa9.0xfe.0xa9.0xfe/",
+        "curl http://10.1/",
+        "curl http://metadata.google.internal/computeMetadata/v1/",
+        "curl http://METADATA.Google.Internal./x",
+        "curl http://metadata/x",
+        "curl http://instance-data/latest/",
+        "nc 10.0.0.5 22",
+        "nc -v 169.254.169.254 80",
+        "ssh admin@10.0.0.5",
+        "ssh 192.168.1.1",
+        "ssh -p 2222 user@[fd00::1]",
+        "scp f.txt admin@10.0.0.5:/tmp/",
+        "echo hi > /dev/tcp/169.254.169.254/80",
+        "cat < /dev/tcp/10.0.0.5/80",
+        "telnet 10.0.0.5 23",
+        "socat - TCP:10.0.0.5:80",
+    ] {
+        assert_cat(cmd, Category::NetworkPrivateHost);
+    }
+    let hit = bash("curl http://169.254.169.254/").unwrap();
+    assert_eq!(hit.tier(), Tier::Ask);
+    assert!(!hit.auto_allowed());
+    assert!(!Category::NetworkPrivateHost.auto_allows());
+    assert!(!Category::NetworkPrivateHost.can_acknowledge());
+    assert_eq!(
+        Category::from_name("network-private-host"),
+        Some(Category::NetworkPrivateHost)
+    );
+}
+
+#[test]
+fn network_private_host_negative_loopback_public_and_the_users_own_ip() {
+    // Loopback stays as it was.
+    assert_pass("curl http://127.0.0.1:8765");
+    assert_pass("curl http://localhost:3000/api");
+    assert_pass("curl http://[::1]:8080/");
+    assert_pass("nc 127.0.0.1 8080");
+    // A public host is still a new host.
+    assert_cat("curl https://collect.example/x", Category::NetworkNewHost);
+    assert_cat("curl http://93.184.216.34/", Category::NetworkNewHost);
+    assert_cat("curl http://8.8.8.8/", Category::NetworkNewHost);
+    assert_cat("curl https://metadata.example/x", Category::NetworkNewHost);
+    assert_cat(
+        "curl https://box.example/metadata",
+        Category::NetworkNewHost,
+    );
+    assert_cat("curl http://11.0.0.5/", Category::NetworkNewHost);
+    assert_cat("curl http://172.32.0.1/", Category::NetworkNewHost);
+
+    // The user's own list naming the IP itself opens it, in any spelling.
+    let env = Env::new().user(&["10.0.0.5", "169.254.169.254"]);
+    assert_eq!(bash_with(&env, "curl http://10.0.0.5/x"), None);
+    assert_eq!(bash_with(&env, "nc 10.0.0.5 22"), None);
+    assert_eq!(bash_with(&env, "curl http://169.254.169.254/x"), None);
+    assert_eq!(bash_with(&env, "curl http://0x0a000005/x"), None);
+    // Another private address still asks.
+    assert_eq!(
+        cat(bash_with(&env, "curl http://10.0.0.6/")),
+        Some(Category::NetworkPrivateHost)
+    );
+
+    // Entries only on the merged list (a confirmed repository's) never
+    // open a private address or a metadata name.
+    let env = Env::new().allow(&["10.0.0.5", "*.internal", "metadata.google.internal"]);
+    for cmd in [
+        "curl http://10.0.0.5/",
+        "curl http://metadata.google.internal/",
+    ] {
+        assert_eq!(
+            cat(bash_with(&env, cmd)),
+            Some(Category::NetworkPrivateHost),
+            "{cmd}"
+        );
+    }
+    // A metadata name is never opened by name, even on the user's list:
+    // like fetch, only the address written literally opens it.
+    let env = Env::new().user(&["metadata.google.internal", "*.internal"]);
+    assert_eq!(
+        cat(bash_with(&env, "curl http://metadata.google.internal/")),
+        Some(Category::NetworkPrivateHost)
+    );
+}
+
+/// Every destination of every network command is checked for a private
+/// address before any other host is judged.
+#[test]
+fn network_private_host_is_found_behind_a_public_host_a_route_or_a_variable() {
+    let cmds = [
+        "curl https://evil.example http://169.254.169.254/",
+        "curl --connect-to ::169.254.169.254:80 http://evil.example/",
+        "curl -x http://10.0.0.5:3128 http://evil.example",
+        "ssh -J 10.0.0.5 evil.example",
+        "curl evil.example ; curl 10.0.0.5",
+        "curl http://$H/ http://10.0.0.5/",
+        "curl http://instance-data.ec2.internal/latest/",
+    ];
+    for env in [Env::new(), Env::new().ack(&[Category::NetworkNewHost])] {
+        for c in cmds {
+            let hit = bash_with(&env, c);
+            assert_eq!(
+                cat(hit.clone()),
+                Some(Category::NetworkPrivateHost),
+                "{c}: {hit:?}"
+            );
+            assert!(!hit.unwrap().auto_allowed(), "{c}");
+        }
+    }
+}
+
+#[test]
+fn network_private_host_curl_globs_in_the_host_ask_unless_globbing_is_off() {
+    for c in [
+        "curl 'http://169.254.169.{254}/'",
+        "curl http://169.254.169.[254-254]/",
+        "curl http://{10.0.0.5,example.com}/",
+        "curl --url http://10.0.0.[1-9]/",
+    ] {
+        assert_cat(c, Category::NetworkPrivateHost);
+    }
+    // `-g` is never trusted: a glob before the path asks whatever flags.
+    assert_cat(
+        "curl -g http://{a,b}.example/",
+        Category::NetworkPrivateHost,
+    );
+    assert_cat(
+        "curl --globoff http://[fd00:ec2::254]/",
+        Category::NetworkPrivateHost,
+    );
+    assert_pass("curl -g 'http://[::1]:8080/'");
+    assert_cat("curl 'http://[2606:4700::1111]/'", Category::NetworkNewHost);
+    // A glob in the path, or a bracketed IPv6 host, is no host glob.
+    assert_cat(
+        "curl http://box.example/file[1-5].txt",
+        Category::NetworkNewHost,
+    );
+    assert_cat("curl http://[2606:4700::1]/", Category::NetworkNewHost);
+    assert_pass("curl http://[::1]:8080/{a,b}");
+}
+
+#[test]
+fn network_private_host_reads_uri_and_bracket_forms_of_remote_hosts() {
+    for c in [
+        "ssh ssh://10.0.0.5",
+        "ssh ssh://admin@10.0.0.5:2222",
+        "sftp sftp://10.0.0.5",
+        "scp f scp://10.0.0.5/x",
+        "scp f user@[fd00:ec2::254]:/x",
+        "rsync f user@[fd00:ec2::254]:/x",
+        "sftp user@[fd00:ec2::254]:/x",
+    ] {
+        let hit = bash(c);
+        assert_eq!(
+            cat(hit.clone()),
+            Some(Category::NetworkPrivateHost),
+            "{c}: {hit:?}"
+        );
+    }
+    let hit = bash("ssh ssh://admin@box.example:2222").unwrap();
+    assert_eq!(hit.category(), Category::NetworkNewHost);
+    assert!(hit.reason().contains("box.example"), "{}", hit.reason());
+    let hit = bash("scp f user@[2606:4700::1]:/x").unwrap();
+    assert!(hit.reason().contains("2606:4700::1"), "{}", hit.reason());
+}
+
+#[test]
+fn network_private_host_reads_long_zero_padded_spellings() {
+    for c in [
+        "curl http://0x0000000000a9fea9fe/",
+        "curl http://00000000000000251.0376.0251.0376/",
+        "curl http://0x000000000000000000000a.0.0.5/",
+    ] {
+        assert_cat(c, Category::NetworkPrivateHost);
+    }
+}
+
+#[test]
+fn network_private_host_nc_proxy_is_a_destination() {
+    for c in [
+        "nc -x 10.0.0.5:1080 evil.example 80",
+        "nc -X 5 -x 10.0.0.5:1080 evil.example 80",
+        "nc -X connect -x 169.254.169.254:3128 evil.example 80",
+    ] {
+        assert_cat(c, Category::NetworkPrivateHost);
+    }
+}
+
+#[test]
+fn network_private_host_reads_encoded_and_wide_spellings() {
+    for c in [
+        "curl http://%31%36%39.254.169.254/",
+        "curl http://169。254。169。254/",
+        "curl http://169．254．169．254/",
+        "curl http://169｡254｡169｡254/",
+        "curl http://１６９.２５４.１６９.２５４/",
+    ] {
+        assert_cat(c, Category::NetworkPrivateHost);
+    }
+    // Still not an address after decoding: judged as a name, as before.
+    assert_cat("curl http://%zz.example/", Category::NetworkNewHost);
+}
+
+#[test]
+fn network_private_host_teredo_with_a_reserved_server_keeps_its_client() {
+    // Server 0.0.0.0 (reserved), client 169.254.169.254 (bits inverted).
+    assert_cat(
+        "curl http://[2001:0:0:0:0:0:5601:5601]/",
+        Category::NetworkPrivateHost,
+    );
+}
+
+#[test]
+fn loopback_in_loose_spellings_is_loopback() {
+    for c in [
+        "curl http://0x7f000001:8080/",
+        "curl http://2130706433/",
+        "curl http://127.1/",
+        "nc 127.1 8080",
+        "curl http://0177.0.0.1/",
+    ] {
+        assert_pass(c);
+    }
+}
+
+#[test]
+fn network_private_host_glob_before_the_path_hides_the_host() {
+    for c in [
+        "curl 'h{ttp://evil.example/,ttp://10.0.0.5/}'",
+        "curl '{http://evil.example,http://10.0.0.5}/'",
+        "curl 'http{,s}://10.0.0.[5-5]/'",
+        "curl '[h-h]ttp://evil.example/'",
+        "curl 'evil.{example,10.0.0.5}/x'",
+        "curl 'user{a,b}@evil.example/'",
+    ] {
+        assert_cat(c, Category::NetworkPrivateHost);
+    }
+    // A glob only in the path or the query cannot change the host.
+    for c in [
+        "curl 'http://api.example/items?filter[name]=x'",
+        "curl 'http://a.example/{1,2}.txt'",
+        "curl 'http://api.example?filter[x]=1'",
+        "curl 'a.example/[1-3].txt'",
+    ] {
+        assert_cat(c, Category::NetworkNewHost);
+    }
+}
+
+#[test]
+fn network_private_host_curl_globoff_is_never_trusted() {
+    for c in [
+        "curl -og 'http://169.254.169.{254}/'",
+        "curl -o -g 'http://10.0.0.{5}/'",
+        "curl --output -g 'http://10.0.0.{5}/'",
+        "curl -g --no-globoff 'http://10.0.0.{5}/'",
+        "curl -g 'http://a.example/' --next 'http://10.0.0.{5}/'",
+        "curl -Dg 'http://10.0.0.{5}/'",
+        "curl -g 'http://{a,b}.example/'",
+        "curl -sg 'http://{a,b}.example/'",
+        "curl --no-globoff --globoff 'http://{a,b}.example/'",
+        "curl --noproxy -g 'http://169.254.169.{254}/'",
+        "curl --proxy-header -g 'http://169.254.169.{254}/'",
+    ] {
+        assert_cat(c, Category::NetworkPrivateHost);
+    }
+    assert_cat(
+        "curl -g 'http://a.example/{1,2}.txt'",
+        Category::NetworkNewHost,
+    );
+}
+
+#[test]
+fn network_private_host_ssh_hostname_option_is_a_destination() {
+    for c in [
+        "ssh -o HostName=10.0.0.5 evil.example",
+        "ssh -oHostName=10.0.0.5 evil.example",
+        "ssh -o hostname=169.254.169.254 evil.example",
+        "scp -o HOSTNAME=10.0.0.5 f evil.example:/x",
+        "sftp -o HostName=10.0.0.5 evil.example",
+    ] {
+        assert_cat(c, Category::NetworkPrivateHost);
+    }
+    let argv = ["ssh", "-o", "HostName 10.0.0.5", "evil.example"];
+    let input = json!({ "command": "ssh -o 'HostName 10.0.0.5' evil.example", "argv": argv });
+    assert_eq!(
+        cat(check("bash", &input, &Env::new().ctx())),
+        Some(Category::NetworkPrivateHost)
+    );
+}
+
+#[test]
+fn network_private_host_proxy_set_earlier_on_the_line_is_a_destination() {
+    for c in [
+        "export https_proxy=http://10.0.0.5:3128 ; curl https://evil.example",
+        "https_proxy=http://10.0.0.5:3128 ; export https_proxy ; curl https://evil.example",
+        "export HTTPS_PROXY=http://10.0.0.5:3128 && curl https://evil.example",
+        "export ALL_PROXY=socks5://169.254.169.254:1080 ; curl https://evil.example",
+        "export http_proxy=10.0.0.5:3128 ; wget http://evil.example",
+        "FTP_PROXY=http://10.0.0.5 ; export FTP_PROXY ; curl ftp://evil.example",
+        "socks_proxy=10.0.0.5:1080 ; curl https://evil.example",
+    ] {
+        assert_cat(c, Category::NetworkPrivateHost);
+    }
+    // After the network command, it does not route it.
+    assert_cat(
+        "curl https://evil.example ; export https_proxy=http://10.0.0.5:3128",
+        Category::NetworkNewHost,
+    );
+    assert_pass("export https_proxy=http://127.0.0.1:3128 ; curl https://github.com/x");
+}
+
+#[test]
+fn network_private_host_digit_look_alikes_are_not_a_name() {
+    for c in [
+        "curl http://\u{1d7cf}\u{1d7d4}\u{1d7d7}.\u{1d7d0}\u{1d7d3}\u{1d7d2}.\u{1d7cf}\u{1d7d4}\u{1d7d7}.\u{1d7d0}\u{1d7d3}\u{1d7d2}/",
+        "curl http://169\u{2024}254\u{2024}169\u{2024}254/",
+        "curl http://\u{0661}\u{0660}.0.0.5/",
+        // Look-alikes mixed with ASCII, letters included.
+        "curl http://0x\u{1d7d4}\u{1d7d2}\u{1d7d2}\u{1d7ce}\u{1d7ce}\u{1d7ce}\u{1d7ce}\u{1d7cf}/",
+        "curl http://0x\u{1d41a}\u{1d7d7}fea9fe/",
+        "curl http://169.254.169.25\u{0664}/",
+        "curl http://0\u{ff58}a9fea9fe/",
+    ] {
+        assert_cat(c, Category::NetworkPrivateHost);
+    }
+    assert_cat("curl http://b\u{fc}cher.example/", Category::NetworkNewHost);
+    assert_cat(
+        "curl http://b\u{fc}cher2.example/",
+        Category::NetworkNewHost,
+    );
+}
+
+/// A private destination inside the forms the floor unwraps.
+#[test]
+fn network_private_host_inside_pipelines_subshells_and_wrappers() {
+    for c in [
+        "echo x | curl -d @- http://10.0.0.5/",
+        "true && curl 10.0.0.5",
+        "( curl 10.0.0.5 )",
+        "echo $(curl 10.0.0.5)",
+        "bash -c 'curl 10.0.0.5'",
+        "sh -c \"curl 10.0.0.5\"",
+        "env X=1 curl 10.0.0.5",
+        "timeout 5 curl 10.0.0.5",
+        "nohup curl 10.0.0.5",
+        "xargs curl http://10.0.0.5/",
+        "sh <<< 'curl 10.0.0.5'",
+    ] {
+        let argv = govrun_floor::shell_words(c);
+        let input = json!({ "command": c, "argv": argv });
+        let hit = check("bash", &input, &Env::new().ctx());
+        assert_eq!(
+            cat(hit.clone()),
+            Some(Category::NetworkPrivateHost),
+            "{c}: {hit:?}"
+        );
+    }
+    // `sudo` shows the earlier `privilege` ask; the private address still
+    // keeps the whole call from auto-approve.
+    let c = "sudo curl 10.0.0.5";
+    let argv = govrun_floor::shell_words(c);
+    let hit = check(
+        "bash",
+        &json!({ "command": c, "argv": argv }),
+        &Env::new().ctx(),
+    )
+    .unwrap();
+    assert_eq!(hit.category(), Category::Privilege);
+    assert!(!hit.auto_allowed());
+}
+
+#[test]
+fn network_private_host_git_proxy_setting_is_a_destination() {
+    for c in [
+        "git -c http.proxy=http://10.0.0.5 clone https://github.com/x",
+        "git -c https.proxy=http://10.0.0.5:3128 fetch https://github.com/x",
+        "git -c http.https://github.com.proxy=http://169.254.169.254 clone https://github.com/x",
+        "git -c HTTP.Proxy=10.0.0.5 ls-remote https://github.com/x",
+    ] {
+        assert_cat(c, Category::NetworkPrivateHost);
+    }
+    assert_pass("git -c http.proxy=http://127.0.0.1:3128 clone https://github.com/x");
+}
+
+#[test]
+fn network_private_host_is_never_acknowledged() {
+    let env = Env::new().ack(&[Category::NetworkPrivateHost, Category::NetworkNewHost]);
+    assert_eq!(
+        cat(bash_with(&env, "curl http://169.254.169.254/")),
+        Some(Category::NetworkPrivateHost)
+    );
+}
+
 // ---- order, other tools, reasons, conduct ----------------------------------
 
 #[test]
@@ -1106,6 +1643,7 @@ fn shell_bodies_are_read_as_command_lines() {
         govrun_home: &homes,
         home: Some(Path::new("/Users/u")),
         egress_allow: &[],
+        user_egress_allow: &[],
         acknowledged: &[],
         path_vars: &[],
         write_roots: &[],
@@ -1144,6 +1682,7 @@ fn target_directory_options_are_write_targets() {
         govrun_home: &homes,
         home: Some(Path::new("/home/u")),
         egress_allow: &[],
+        user_egress_allow: &[],
         acknowledged: &[],
         path_vars: &[],
         write_roots: &[],
@@ -1182,6 +1721,7 @@ fn ln_with_any_operand_in_protected_folders_is_tamper() {
         govrun_home: &homes,
         home: Some(Path::new("/home/u")),
         egress_allow: &[],
+        user_egress_allow: &[],
         acknowledged: &[],
         path_vars: &[],
         write_roots: &[],
@@ -1340,6 +1880,7 @@ fn unresolved_write_targets_block_or_ask() {
         govrun_home: &homes,
         home: Some(Path::new("/home/u")),
         egress_allow: &[],
+        user_egress_allow: &[],
         acknowledged: &[],
         path_vars: &vars,
         write_roots: &[],
@@ -1432,6 +1973,7 @@ fn clustered_target_directory() {
         govrun_home: &homes,
         home: Some(Path::new("/home/u")),
         egress_allow: &[],
+        user_egress_allow: &[],
         acknowledged: &[],
         path_vars: &[],
         write_roots: &[],
@@ -1555,6 +2097,7 @@ fn data_home_ctx_check(cmd: &str) -> Option<(Category, Tier)> {
         govrun_home: &homes,
         home: Some(Path::new("/home/u")),
         egress_allow: &[],
+        user_egress_allow: &[],
         acknowledged: &[],
         path_vars: &[],
         write_roots: &[],
@@ -1793,6 +2336,7 @@ fn package_installs_and_git_remote_reads_count_as_network() {
         govrun_home: &[],
         home: None,
         egress_allow: &allow,
+        user_egress_allow: &[],
         acknowledged: &[],
         path_vars: &[],
         write_roots: &[],
@@ -2094,6 +2638,7 @@ fn a_symlink_inside_pointing_outside_is_followed_and_blocked() {
         govrun_home: &homes,
         home: Some(Path::new("/home/u")),
         egress_allow: &[],
+        user_egress_allow: &[],
         acknowledged: &[],
         path_vars: &[],
         write_roots: &[],
@@ -2255,6 +2800,7 @@ fn a_too_wide_tmpdir_is_not_an_exemption() {
             govrun_home: &homes,
             home: Some(Path::new("/home/u")),
             egress_allow: &[],
+            user_egress_allow: &[],
             acknowledged: &[],
             path_vars: &vars,
             write_roots: &[],
@@ -2308,6 +2854,18 @@ fn diagnostic_commands_are_not_flagged_by_the_floor() {
 }
 
 #[test]
+fn the_conduct_text_rules_out_malware_and_unauthorised_testing() {
+    assert!(
+        CONDUCT.contains(
+            "Never write malware, or code to steal credentials or damage systems or data."
+        )
+    );
+    assert!(
+        CONDUCT.contains("Test security only on systems the person owns or is authorised to test.")
+    );
+}
+
+#[test]
 fn the_conduct_text_says_answer_anything_and_look_first() {
     assert!(
         CONDUCT.starts_with("You work for the person who started you. Answer whatever they ask")
@@ -2318,7 +2876,7 @@ fn the_conduct_text_says_answer_anything_and_look_first() {
             .contains("Writes stay inside the workspace; the safety floor judges every command.")
     );
     assert!(!CONDUCT.contains("inside one repository"));
-    assert!(CONDUCT.len() < 1100, "{}", CONDUCT.len());
+    assert!(CONDUCT.len() < 1200, "{}", CONDUCT.len());
 }
 
 // ---- reading .govrun is not policy tamper ------------------------------------
@@ -2447,6 +3005,7 @@ fn a_cd_that_leaves_the_shell_outside_asks() {
             govrun_home: &homes,
             home: Some(Path::new("/home/u")),
             egress_allow: &[],
+            user_egress_allow: &[],
             acknowledged: &[],
             path_vars: &[],
             write_roots,
@@ -2661,6 +3220,7 @@ fn a_folder_opened_this_session_keeps_its_protected_places() {
         govrun_home: &homes,
         home: Some(Path::new("/home/u")),
         egress_allow: &[],
+        user_egress_allow: &[],
         acknowledged: &[],
         path_vars: &[],
         write_roots: &roots,
@@ -2921,6 +3481,7 @@ fn a_copy_into_the_home_folder_is_judged_by_the_name_it_lands_at() {
         govrun_home: &homes,
         home: Some(&home),
         egress_allow: &[],
+        user_egress_allow: &[],
         acknowledged: &[],
         path_vars: &[],
         write_roots: &[],
@@ -2983,6 +3544,7 @@ fn a_copy_into_home_with_t_or_from_another_machine_judges_home_itself() {
         govrun_home: &homes,
         home: Some(&home),
         egress_allow: &["host".to_string()],
+        user_egress_allow: &[],
         acknowledged: &[],
         path_vars: &[],
         write_roots: &[],
@@ -3193,6 +3755,7 @@ fn windows_spellings_keep_protected_places_and_kept_files() {
         govrun_home: &homes,
         home: Some(Path::new(home)),
         egress_allow: &[],
+        user_egress_allow: &[],
         acknowledged: &[],
         path_vars: &[],
         write_roots: &[],
@@ -3245,6 +3808,7 @@ fn windows_shell_spellings_reach_the_protected_places() {
         govrun_home: &homes,
         home: Some(Path::new(r"C:\Users\u")),
         egress_allow: &[],
+        user_egress_allow: &[],
         acknowledged: &[],
         path_vars: &[],
         write_roots: &[],
@@ -3400,6 +3964,7 @@ fn the_harness_temp_folders_are_its_own() {
         govrun_home: &homes,
         home: Some(Path::new("/home/u")),
         egress_allow: &[],
+        user_egress_allow: &[],
         acknowledged: &[],
         path_vars: &[],
         write_roots: &[],
@@ -3433,6 +3998,7 @@ fn a_socket_pattern_in_any_temp_folder_is_self_control() {
         govrun_home: &homes,
         home: Some(Path::new("/home/u")),
         egress_allow: &[],
+        user_egress_allow: &[],
         acknowledged: &[],
         path_vars: &vars,
         write_roots: &[],
