@@ -701,13 +701,13 @@ fn usage_takes_cache_reads_and_writes_out_of_input() {
     );
     assert_eq!(u.input, 0);
     assert_eq!(u.cache_write, 0);
-    // Cost on a GPT-5.6 row: $4 in, $0.40 cached, $5 write, $20 out.
+    // Cost on a GPT-5.6 row: $5 in, $0.50 cached, $6.25 write, $30 out.
     let m = Catalog::bundled().get("gpt-5.6-sol").unwrap().clone();
     let c = responses_usage(&usage_json()).cost(&m);
-    assert_eq!(c.input, 4000);
-    assert_eq!(c.cache_read, 2400);
-    assert_eq!(c.cache_write, 10_000);
-    assert_eq!(c.output, 6000);
+    assert_eq!(c.input, 5000);
+    assert_eq!(c.cache_read, 3000);
+    assert_eq!(c.cache_write, 12_500);
+    assert_eq!(c.output, 9000);
 }
 
 // -------------------------------------------------------- reasoning table
