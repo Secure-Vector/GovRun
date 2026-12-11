@@ -1,7 +1,7 @@
   ◆ GovRun 0.1.0 · harness by SecureVector
 
   pick a model · arrows move, ←/→ provider group, type to filter
-  filter: jev · 2 of 165
+  filter: jev · 2 of 166
 
   Decision models · answers, not text · works beside your LLM
   ▸ jev-latest   $0.042 in / free out per 1M tokens · key: TYPESAFE_API_KEY n…

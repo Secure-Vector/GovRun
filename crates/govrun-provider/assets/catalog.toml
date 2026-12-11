@@ -1496,6 +1496,28 @@ source_date = "2026-11-11"
 note = "Short context <=272K input tokens; above 272K: $20 in / $2 cached / $75 out."
 
 [[model]]
+id = "gpt-6.3-astra"
+smoke = "pending"
+provider = "openai"
+api = "openai"
+key_env = "OPENAI_API_KEY"
+display = "GPT-6.3 Astra"
+effort = "openai-responses"
+wire = "responses"
+effort_max = "max"
+reasoning = true
+vision = true
+context_window = 1050000
+max_output = 128000
+input_per_mtok = 8.0
+output_per_mtok = 40.0
+cache_read_per_mtok = 0.4
+cache_write_per_mtok = 10.0
+source_url = "https://developers.openai.com/api/docs/pricing"
+source_date = "2026-12-11"
+note = "Short context <=272K input tokens; above 272K: $16 in / $0.80 cached / $60 out. Cache write is the 30-minute rate (12-hour write $20). Maximum input 922,000 tokens. Effort low to max (https://developers.openai.com/api/docs/models/gpt-6.3-astra)."
+
+[[model]]
 id = "gpt-6.2-astra"
 smoke = "pending"
 provider = "openai"

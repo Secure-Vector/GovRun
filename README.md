@@ -19,7 +19,7 @@ cd your-repo && govrun     # the harness, full screen at any size
 - **Every edit undoable.** `/undo` brings a file back.
 - **Optional: a decision model beside your LLM.** Jev (TypeSafe AI) or OpenAI Decisions scores every approval ask, with your own key; off until you pick one.
 - **Context kept small and cached.** `/cost` shows what each strategy saved, as an estimate; `/budget` caps the spend.
-- **173 models across 15 providers**, including Claude, GPT and Nova on Amazon Bedrock, or a local one. Keys stay in your environment, never on disk.
+- **174 models across 15 providers**, including Claude, GPT and Nova on Amazon Bedrock, or a local one. Keys stay in your environment, never on disk.
 - **Images and files, on the record.** `@` picks a file; `@image` or Ctrl+V adds a screenshot on models that take them.
 - **Works while you are away.** `/queue` runs tasks unattended, `/goal` keeps going until your check passes, `/remote` sends the asks that remain to your phone.
 - **A learning record.** Which approach ran, whether your check passed, your rating and the cost, per repository, never leaving the machine.

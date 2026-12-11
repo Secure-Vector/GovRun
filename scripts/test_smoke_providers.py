@@ -121,7 +121,7 @@ class WireAndToolsTest(unittest.TestCase):
     def test_bundled_responses_rows(self):
         c = s.load_catalog()
         rows = s.plan(c, {"OPENAI_API_KEY": "k"}, provider="openai", all_models=True, wire="responses")
-        self.assertEqual(len(rows), 13)
+        self.assertEqual(len(rows), 14)
         self.assertIn(("openai", "gpt-6.1-sol"), rows)
         self.assertNotIn(("openai", "gpt-5.4-mini"), rows)
 

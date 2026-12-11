@@ -1,6 +1,6 @@
 {
   "authority": "Prices are estimates; the provider's own page is the authority.",
-  "generated": "2026-12-03",
+  "generated": "2026-12-11",
   "models": {
     "anthropic": {
       "claude-fable-5": {
@@ -1085,6 +1085,14 @@
         "input": 2.0,
         "output": 10.0,
         "source_date": "2026-11-25",
+        "source_url": "https://developers.openai.com/api/docs/pricing"
+      },
+      "gpt-6.3-astra": {
+        "cache_read": 0.4,
+        "cache_write": 10.0,
+        "input": 8.0,
+        "output": 40.0,
+        "source_date": "2026-12-11",
         "source_url": "https://developers.openai.com/api/docs/pricing"
       },
       "o3": {

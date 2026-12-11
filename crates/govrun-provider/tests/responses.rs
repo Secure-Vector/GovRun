@@ -445,10 +445,10 @@ fn bundled_responses_rows_are_openai_rows_with_a_passed_smoke() {
         }
         assert_eq!(m.effort, EffortMap::OpenaiResponses, "{}", m.id);
     }
-    assert_eq!(n, 13);
+    assert_eq!(n, 14);
     // Added after the live smoke of 12 November 2026: marked until they run.
     pending.sort_unstable();
-    assert_eq!(pending, ["gpt-6.2-astra", "gpt-6.2-sol"]);
+    assert_eq!(pending, ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra"]);
     for id in ["gpt-5.4-mini", "gpt-5.4-nano", "gpt-5.2", "gpt-4.1"] {
         assert!(!cat.get(id).unwrap().uses_responses(), "{id}");
     }
