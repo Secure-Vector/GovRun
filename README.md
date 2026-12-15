@@ -98,7 +98,7 @@ govrun prices reset                  # put the previous prices back
 
 ## Install
 
-`npm i -g @securevector/govrun`, a binary from the [GitHub Release](https://github.com/Secure-Vector/GovRun/releases) with `SHA256SUMS` beside it, or `cargo install --path crates/govrun` in a clone. macOS, Linux and Windows 10 1809+; Bedrock needs `--features bedrock` at build time.
+`npm i -g @securevector/govrun`, or `cargo install --path crates/govrun` in a clone. macOS, Linux and Windows 10 1809+; Bedrock needs `--features bedrock` at build time.
 
 Requirements: macOS 13 or newer; Linux x64: glibc 2.35 or newer (Ubuntu 22.04, Debian 12, RHEL 9); Windows 10 1809+.
 
