@@ -27,22 +27,23 @@ cd your-repo && govrun     # the harness, full screen at any size
 
 - **Governed, live.** Every tool call is checked against your policy.
   - **Observed by default, enforced on request.**
-  - **A safety floor in every mode.** Destructive commands are refused outright.
+  - **A safety floor in every mode.** Refused outright: a secret leaving the machine, a change to the audit log or the policy, a write onto a protected place such as `~/.ssh` or `/etc`.
   - **Auto-approve is on by default.** These still ask you:
     - `rm -rf`, and deletes or overwrites outside the workspace
     - `sudo`, publish and force push
     - discarding work
     - running a script written this session
+    - reading a secret file, a private network address, and [the rest of the list](docs/security-model.md#auto-approve)
   - **`/manual`** answers every ask yourself.
   - **Fixed [behaviour rules](docs/behaviour-rules.md)** catch common model mistakes.
 - **A local audit.** One JSON line per event, hash-chained, every egress destination named; a receipt per session.
 - **Every edit undoable.** `/undo` brings a file back.
-- **Optional: a decision model beside your LLM.** Jev (TypeSafe AI) or OpenAI Decisions scores every approval ask, with your own key; off until you pick one.
 - **Context kept small and cached.** `/cost` shows what each strategy saved, as an estimate; `/budget` caps the spend.
 - **174 models across 15 providers**, including Claude, GPT and Nova on Amazon Bedrock, or a local one. Keys stay in your environment, never on disk.
 - **Images and files, on the record.** `@` picks a file; `@image` or Ctrl+V adds a screenshot on models that take them.
 - **Works while you are away.** `/queue` runs tasks unattended, `/goal` keeps going until your check passes, `/remote` sends the asks that remain to your phone.
 - **A learning record.** Which approach ran, whether your check passed, your rating and the cost, per repository, never leaving the machine.
+- **Optional: a decision model beside your LLM.** Jev (TypeSafe AI) or OpenAI Decisions scores every approval ask, with your own key; off until you pick one.
 - **Other harnesses under the same governance**, off by default, and the SecureVector app on top when you want detection.
 
 ## Decision model
