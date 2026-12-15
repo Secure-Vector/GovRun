@@ -1143,7 +1143,7 @@ fn nova_and_gpt_rows_send_no_cache_points() {
             None => panic!("{}: no family", m.id),
         }
     }
-    assert_eq!(checked, 21, "16 GPT and 5 Nova rows");
+    assert_eq!(checked, 27, "22 GPT and 5 Nova rows");
 }
 
 /// The availability check against a loopback stand-in for the control
