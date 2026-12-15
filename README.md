@@ -25,7 +25,16 @@ cd your-repo && govrun     # the harness, full screen at any size
 
 ## Why GovRun
 
-- **Governed, live.** Every tool call checked against your policy, observed by default, enforced on request, with a safety floor that refuses destructive commands in every mode. Auto-approve is on by default. rm -rf, deletes or overwrites outside the workspace, sudo, publish, force push, discarding work and running a script written this session still ask you; the safety floor's blocks are refused outright. /manual answers every ask yourself. Fixed [behaviour rules](docs/behaviour-rules.md) catch common model mistakes.
+- **Governed, live.** Every tool call is checked against your policy.
+  - **Observed by default, enforced on request.**
+  - **A safety floor in every mode.** Destructive commands are refused outright.
+  - **Auto-approve is on by default.** These still ask you:
+    - `rm -rf`, and deletes or overwrites outside the workspace
+    - `sudo`, publish and force push
+    - discarding work
+    - running a script written this session
+  - **`/manual`** answers every ask yourself.
+  - **Fixed [behaviour rules](docs/behaviour-rules.md)** catch common model mistakes.
 - **A local audit.** One JSON line per event, hash-chained, every egress destination named; a receipt per session.
 - **Every edit undoable.** `/undo` brings a file back.
 - **Optional: a decision model beside your LLM.** Jev (TypeSafe AI) or OpenAI Decisions scores every approval ask, with your own key; off until you pick one.
