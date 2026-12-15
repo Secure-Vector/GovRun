@@ -1,3 +1,15 @@
+<p align="center"><img src="docs/govrun-logo.png" width="600" alt="GovRun, the governed coding harness by SecureVector"></p>
+
+<p align="center">
+<a href="https://www.apache.org/licenses/LICENSE-2.0"><img src="https://img.shields.io/badge/License-Apache%202.0-blue.svg?style=for-the-badge" alt="License: Apache 2.0"></a>
+<a href="https://www.npmjs.com/package/@securevector/govrun"><img src="https://img.shields.io/npm/v/@securevector/govrun.svg?style=for-the-badge&logo=npm&label=%40securevector%2Fgovrun&color=CB3837" alt="npm version"></a>
+<a href="https://www.npmjs.com/package/@securevector/govrun"><img src="https://img.shields.io/npm/dm/@securevector/govrun?style=for-the-badge&label=downloads%2Fmonth&color=orange" alt="npm downloads per month"></a>
+<a href="https://www.npmjs.com/package/@securevector/govrun"><img src="https://img.shields.io/npm/dt/@securevector/govrun?style=for-the-badge&label=downloads%20total&color=orange" alt="npm downloads, total"></a>
+<a href="https://www.npmjs.com/package/@securevector/govrun"><img src="https://img.shields.io/node/v/@securevector/govrun?style=for-the-badge&logo=nodedotjs&logoColor=white" alt="Node version"></a>
+<a href="https://github.com/Secure-Vector/GovRun/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Secure-Vector/GovRun/ci.yml?branch=master&style=for-the-badge&label=CI" alt="CI status"></a>
+<img src="https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-555?style=for-the-badge" alt="Platforms: macOS, Linux, Windows">
+</p>
+
 # GovRun
 
 A coding agent harness with governance and observability built in, by SecureVector.
