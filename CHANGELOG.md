@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.0
+
+The first public release.
 
 ### Voice
 
@@ -13,7 +15,7 @@
 - A wrong key is caught before the input opens: GovRun checks it with the provider's free model list and reopens the key card if it is refused (401). No answer in 5 seconds, or a 403, opens the session with a notice.
 - `govrun run` exits non-zero with the reason when a model call fails (a refused key, a provider down), and a failed child's spend is still charged to its parent.
 
-### Models
+### OpenAI models
 
 - GPT-5.4, GPT-5.5, GPT-5.6, GPT-6 and GPT-6.1 run over OpenAI's Responses API, so tool calls work with reasoning on. Requests are sent with `store: false`; reasoning between tool calls stays in memory.
 - New: GPT-6.1 Terra and GPT-5.5 Pro. Cache-write prices for GPT-5.6 and later. All of these passed a tool-call smoke with a real key.
@@ -22,10 +24,6 @@
 ### Fixes
 
 - `npm i -g @securevector/govrun` allows 5 minutes for the download and says plainly when a release is not found or the host cannot be reached; `govrun init` reports the brief it writes as a template, not `brief ✗`; `govrun doctor` prints the font line once.
-
-## 0.1.0
-
-The first public release.
 
 ### The harness
 
@@ -46,6 +44,7 @@ The first public release.
 - Auto-approve is on by default: asks are answered yes and recorded as `auto`.
 - Auto-approve leaves these alone: denies and blocks, recursive deletes, deletes outside the workspace, `sudo`, force push, publishing, discarding work, and running a script the session wrote. They still ask or stay blocked.
 - `--manual`, `/manual` or `govrun config auto off` turn auto-approve off.
+- A shell call to a private, link-local or cloud metadata address asks every time, and so does reading a credential store (cloud CLI folders, browser profiles). Auto-approve never answers either.
 - The workspace boundary: a write outside the workspace asks; a shell `cwd` outside it is a move there; a create is judged by the path it makes; the system temp folder is free for scratch.
 - GovRun's own setup run from a session asks each time: `govrun mcp` and `govrun hook` add, remove and approve, `govrun config`, `govrun init`. Auto-approve never answers it.
 - Behaviour rules catch common model mistakes, such as a tampered test (`/behaviour`).
@@ -63,11 +62,13 @@ The first public release.
 
 ### Models and cost
 
-- 162 models across 15 providers, plus local models through Ollama. `govrun models` lists each price per 1M tokens with its source.
+- 174 models across 15 providers, plus local models through Ollama. `govrun models` lists each price per 1M tokens with its source.
 - The Anthropic, OpenAI, OpenAI-compatible and Ollama providers run. Amazon Bedrock runs in builds with `--features bedrock`.
 - Keys stay in your environment, or come from a `[model] key_command`. A key pasted in the session stays in memory only.
 - Catalog: Claude Fable 5.2 (Anthropic, Bedrock global and US), Gemini 4 Carbon and Gemini 4 Argon, and on Together Kimi K3.1 Pro, Qwen3.7 Plus, Qwen3.8 Flash, MiniMax M3.1 Flash, DeepSeek V4.1 Flash 1017 and Muse Spark Open; on Fireworks Kimi K3.1 Pro and MiniMax M3.1 Flash. Prices corrected for Kimi K3 on Together, Mistral Large 4, and the Qwen implicit cache hit; deprecation dates noted for OpenAI, Google, Mistral, Moonshot K2 and MiniMax M2 rows.
 - `/cost` shows the spend and what the context savers kept off the bill, as an estimate; `/budget` caps the spend.
+- `/prices` and `govrun prices check [provider ...]` bring model prices up to date between releases: one file from this repository, a table of each change, applied only on your yes; `govrun prices reset` puts the previous prices back.
+- Catalog: GPT-6.2 Astra and Sol, GPT-6.3 Astra, Gemini 4 Neon and Hydrogen; rows not yet run against the vendor are marked.
 - A call whose provider sends no usage shows as cost unknown, not $0.00.
 
 ### Sessions and unattended work
