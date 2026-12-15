@@ -100,7 +100,7 @@ Font: Cascadia Mono or JetBrains Mono (both SIL OFL); the mascot's block glyphs 
 - [Getting started](docs/getting-started.md), [How GovRun works](docs/how-it-works.md), [Commands](docs/commands.md)
 - [Models](docs/models.md), [Policy reference](docs/policy-reference.md), [Configuration reference](docs/configuration.md)
 - [Security model](docs/security-model.md), [Behaviour rules](docs/behaviour-rules.md), [Offline and air-gapped](docs/offline.md), [The benchmark](docs/bench.md)
-- [Bench notes, 2 November 2026](docs/bench-2026-11-02.md): what we measured on our own test set across four harnesses, and how
+- [Bench notes, 2 November 2026](docs/bench-2026-11-02.md): what we measured for GovRun on our own test set, and how
 - [Windows, Linux and macOS](docs/cross-platform.md), [Security policy](SECURITY.md), [Contributing](CONTRIBUTING.md), [Code of conduct](CODE_OF_CONDUCT.md)
 - [Acceptable use](docs/security-model.md#acceptable-use): no malware, no attacks on systems you may not test, no stealing credentials or data
 
