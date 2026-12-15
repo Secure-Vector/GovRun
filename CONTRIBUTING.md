@@ -74,7 +74,7 @@ Write plain sentences that say what changed and why. Do not add lines that name 
 The npm package is not published by the tag on its own: the Release workflow creates the GitHub Release with `GITHUB_TOKEN`, and events made with that token start no other workflow.
 
 1. Push the tag `v<version>` (the version in `Cargo.toml` and `npm/package.json`).
-2. Wait for the Release workflow to finish and attach the six archives and `SHA256SUMS`.
+2. Approve the `release` environment when the Release workflow waits for it, then wait for it to attach the six archives and `SHA256SUMS`.
 3. Run "Publish npm package" by hand (Actions, Run workflow), on the tag `v<version>`.
 4. Approve the `production-npm` environment when the run waits for it.
 

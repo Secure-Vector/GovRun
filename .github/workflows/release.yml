@@ -279,6 +279,9 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # The owner approves here before a release is created: the `release`
+    # environment has a required reviewer and accepts only version tags.
+    environment: release
     permissions:
       contents: write
     steps:
