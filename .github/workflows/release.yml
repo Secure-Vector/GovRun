@@ -39,10 +39,15 @@ jobs:
             exit 1
           fi
           expected_tag="v$cargo_version"
-          if [ "${GITHUB_REF_NAME}" != "$expected_tag" ]; then
-            echo "tag ${GITHUB_REF_NAME} does not match expected $expected_tag" >&2
-            exit 1
-          fi
+          # A release candidate carries a suffix on the same version:
+          # `v0.1.0-rc.1` for the package version 0.1.0.
+          case "${GITHUB_REF_NAME}" in
+            "$expected_tag" | "$expected_tag"-?*) ;;
+            *)
+              echo "tag ${GITHUB_REF_NAME} does not match expected $expected_tag or $expected_tag-<suffix>" >&2
+              exit 1
+              ;;
+          esac
 
   build:
     needs: verify
