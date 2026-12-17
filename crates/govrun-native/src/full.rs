@@ -1900,7 +1900,15 @@ pub fn render(f: &mut Frame, area: Rect, s: &PaneState) {
                     style,
                 ),
                 Span::styled(
-                    if i == 0 {
+                    // A draft in the input takes the letters and the
+                    // arrows: the row says how the ask is answered then.
+                    if !s.input.is_empty() && !govrun_agent::question::is_question(a) {
+                        if i == 0 {
+                            crate::pane::ASK_DRAFT_HINT
+                        } else {
+                            ""
+                        }
+                    } else if i == 0 {
                         govrun_tui::glyph("  y · ↑/↓ and Enter", "  y · up/down and Enter")
                     } else {
                         "  n"
@@ -2056,6 +2064,8 @@ pub fn render(f: &mut Frame, area: Rect, s: &PaneState) {
 
 /// The drawer's title line says how to hide it.
 pub const DRAWER_HIDE_HINT: &str = "g hides this";
+/// The drawer's title hint while it has the keys: how to give them back.
+pub const DRAWER_FOCUS_HINT: &str = "Esc back to input";
 
 /// The subagent rows the drawer's Context & Cost lists before `+N more`.
 pub const DRAWER_SPEND_ROWS: usize = 6;
@@ -2128,7 +2138,11 @@ pub(crate) fn drawer_lines(
         let mut head = vec![Span::styled("Governance", p.bold(TEXT))];
         let chip = zone_word(s, false, p);
         // How to put it away, where it fits beside the title and the mode.
-        let hint = format!(" · {DRAWER_HIDE_HINT}");
+        let hint = if s.drawer_focus {
+            format!(" · {DRAWER_FOCUS_HINT}")
+        } else {
+            format!(" · {DRAWER_HIDE_HINT}")
+        };
         if width_of(&head) + hint.width() + 1 + chip.content.width() <= width {
             head.push(Span::styled(hint, p.fg(MUTED)));
         }

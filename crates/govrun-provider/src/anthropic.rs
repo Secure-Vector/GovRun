@@ -408,7 +408,11 @@ impl Provider for AnthropicProvider {
                             ProviderError::RateLimited { retry_after } => *retry_after,
                             _ => None,
                         };
-                        tokio::time::sleep(self.retry.wait(attempt, ra)).await;
+                        let wait = self.retry.wait(attempt, ra);
+                        if matches!(e, ProviderError::RateLimited { .. }) {
+                            sink.retrying(attempt + 1, self.retry.max_retries, wait);
+                        }
+                        tokio::time::sleep(wait).await;
                         attempt += 1;
                     }
                     Err(e) => return Err(e),
@@ -433,6 +437,10 @@ impl StreamSink for CountingSink<'_> {
 
     fn attempt_failed(&mut self) {
         self.inner.attempt_failed();
+    }
+
+    fn retrying(&mut self, retry: u32, of: u32, wait: Duration) {
+        self.inner.retrying(retry, of, wait);
     }
 }
 

@@ -4753,10 +4753,8 @@ impl Harness {
             Some("clear: nobody to clear for")
         } else if !self.standalone && !self.adopted {
             Some("clear: this session is a launcher's child · children end instead")
-        } else if self.pane.running || self.pane.ask.is_some() || self.awaiting > 0 {
-            Some("stop the turn first (Esc)")
         } else {
-            None
+            crate::rewind::busy_line_for(self.pane.running, self.pane.ask_kind(), self.awaiting)
         };
         if let Some(why) = refuse {
             self.pane.apply(PaneEvent::Info(why.to_string()));

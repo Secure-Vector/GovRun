@@ -310,7 +310,7 @@ fn rewind_is_refused_mid_turn_for_an_unknown_turn_and_unattended() {
     submit(&mut h, "one ask");
     h.pane.begin_turn("working");
     h.act(PaneAction::Slash("/rewind 1".to_string()));
-    assert_eq!(infos(&h).last().unwrap(), "stop the turn first (Esc)");
+    assert_eq!(infos(&h).last().unwrap(), "stop the turn first (Ctrl-C)");
     assert_eq!(users(&h), vec!["one ask", "working"]);
     drop(h);
 
@@ -481,7 +481,7 @@ fn rewind_refusals_for_a_compacted_turn_an_open_ask_and_a_child() {
         },
     ));
     h.act(PaneAction::Slash("/rewind 1".to_string()));
-    assert_eq!(infos(&h).last().unwrap(), "stop the turn first (Esc)");
+    assert_eq!(infos(&h).last().unwrap(), "answer the ask first (y or n)");
     drop(h);
 
     // A launcher's child ends instead.

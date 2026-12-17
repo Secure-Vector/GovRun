@@ -7,6 +7,16 @@
 - The agent keeps working until the request is done: it plans multi-step work, checks before it says something works, and stops to ask only for a decision that is yours. A refusal is never worked around.
 - When the fix is a command only you can run, it names the exact one (`/mcp enable <name>`, `/add-dir <path>`, `/goal <text> --check "<command>"`).
 
+### The screen
+
+- While the model writes a tool call, the state line shows `preparing <tool>` with its time, so a long step never looks stuck.
+- The state line says `compacting context` while it compacts, and counts down a rate-limit wait (`rate limited, retrying in 10s · retry 1 of 3`, Anthropic models).
+- An ask that arrives closes the model picker and the keys overlay so it is never hidden; keys pressed for the overlay in that moment do not answer it.
+- A click outside the governance section gives the keys back to the input, and the section says `Esc back to input` while it has them.
+- With text in the input, the ask says how to answer it (`y or n on an empty line`).
+- `cd` or `cd <folder>` typed at the input works as `/cd`.
+- "Stop the turn first" names the key that stops it (Ctrl-C).
+
 ### Governance
 
 - Auto-approve asks less for ordinary work and still asks for a security concern:

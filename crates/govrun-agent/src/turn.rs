@@ -711,7 +711,9 @@ impl Agent {
             if self.ledger.request_tokens() <= limit {
                 return Ok(req);
             }
+            self.observer.compacting(true);
             let report = self.fit_pass(window, reserve, t).await;
+            self.observer.compacting(false);
             req = self.compose(t);
             match report.error {
                 Some(e @ ContextError::WindowTooSmall { .. }) => {
@@ -949,7 +951,9 @@ impl Agent {
         if plan.is_empty() {
             return false;
         }
+        self.observer.compacting(true);
         let Some(r) = self.apply_compaction(&plan, None, &t.spill).await else {
+            self.observer.compacting(false);
             return false;
         };
         if r.folded.is_some() {
@@ -958,6 +962,7 @@ impl Agent {
         }
         self.audit_context_usage().await;
         self.observer.note(NoteKind::Compaction, &r.note(true));
+        self.observer.compacting(false);
         if r.folded.is_some() {
             self.log_compaction(t.number, &r, true).await;
         }
@@ -3943,9 +3948,16 @@ impl StreamSink for ObserverSink {
         self.failed_attempts = self.failed_attempts.saturating_add(1);
     }
 
+    fn retrying(&mut self, retry: u32, of: u32, wait: std::time::Duration) {
+        self.observer.rate_limited(retry, of, wait);
+    }
+
     fn event(&mut self, e: StreamEvent) {
         use govrun_context::TokenCounter;
         match e {
+            // The name only: the input is still being written and the
+            // gate has not seen it.
+            StreamEvent::ToolUseStart { name, .. } => self.observer.tool_preparing(&name),
             StreamEvent::TextDelta(s) => {
                 self.output = self
                     .output
@@ -4229,6 +4241,62 @@ fn add_usage(total: &mut Usage, u: Usage) {
 #[cfg(test)]
 mod tests {
     use super::exit_code;
+
+    /// Keeps what the stream sink told the observer, as words.
+    #[derive(Default)]
+    struct Said(std::sync::Mutex<Vec<String>>);
+
+    impl crate::TurnObserver for Said {
+        fn text_delta(&self, s: &str) {
+            self.0.lock().unwrap().push(format!("text {s}"));
+        }
+        fn tool_started(&self, _call: &crate::ToolCallView) {}
+        fn tool_finished(&self, _call: &crate::ToolCallView, _o: &str, _v: &str) {}
+        fn status(&self, _line: crate::StatusLine) {}
+        fn context_line(&self, _line: &str) {}
+        fn ask(&self, _ask: crate::AskView) {}
+        fn note(&self, _kind: crate::NoteKind, _text: &str) {}
+        fn tool_preparing(&self, tool: &str) {
+            self.0.lock().unwrap().push(format!("preparing {tool}"));
+        }
+        fn rate_limited(&self, retry: u32, of: u32, wait: std::time::Duration) {
+            self.0
+                .lock()
+                .unwrap()
+                .push(format!("limited {retry}/{of} {}s", wait.as_secs()));
+        }
+    }
+
+    #[test]
+    fn the_sink_names_a_tool_call_as_it_starts_and_never_its_input() {
+        use govrun_provider::{StreamEvent, StreamSink};
+        let said = std::sync::Arc::new(Said::default());
+        let mut sink = super::ObserverSink {
+            observer: said.clone(),
+            output: 0,
+            failed_attempts: 0,
+        };
+        sink.event(StreamEvent::TextDelta("Let me edit it.".into()));
+        sink.event(StreamEvent::ToolUseStart {
+            id: "t1".into(),
+            name: "edit".into(),
+        });
+        sink.event(StreamEvent::ToolUseInputDelta {
+            id: "t1".into(),
+            partial_json: "{\"path\":\"secret.txt\"".into(),
+        });
+        sink.retrying(1, 3, std::time::Duration::from_secs(12));
+        let seen = said.0.lock().unwrap().clone();
+        assert_eq!(
+            seen,
+            vec![
+                "text Let me edit it.".to_string(),
+                "preparing edit".to_string(),
+                "limited 1/3 12s".to_string(),
+            ]
+        );
+        assert!(sink.output > 0, "the input still counts as output");
+    }
 
     #[test]
     fn exit_code_from_a_bash_summary() {

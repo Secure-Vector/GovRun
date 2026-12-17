@@ -79,6 +79,18 @@ pub enum PaneEvent {
     Status(StatusLine),
     /// A model call went out: the dots show until its first token.
     CallStarted,
+    /// The model began writing a call to this tool (its name only):
+    /// `preparing <tool>` with the time until the call starts.
+    ToolPreparing(String),
+    /// The loop's automatic compaction started (`true`) or ended.
+    Compacting(bool),
+    /// The provider was rate limited: retry `retry` of `of` goes out
+    /// after `wait`.
+    RateLimited {
+        retry: u32,
+        of: u32,
+        wait: std::time::Duration,
+    },
     Context(String),
     Ask(AskView),
     Note(NoteKind, String),
@@ -301,6 +313,18 @@ impl TurnObserver for ChannelObserver {
 
     fn call_started(&self) {
         self.send(PaneEvent::CallStarted);
+    }
+
+    fn tool_preparing(&self, tool: &str) {
+        self.send(PaneEvent::ToolPreparing(tool.to_string()));
+    }
+
+    fn compacting(&self, on: bool) {
+        self.send(PaneEvent::Compacting(on));
+    }
+
+    fn rate_limited(&self, retry: u32, of: u32, wait: std::time::Duration) {
+        self.send(PaneEvent::RateLimited { retry, of, wait });
     }
 
     fn decision_call(

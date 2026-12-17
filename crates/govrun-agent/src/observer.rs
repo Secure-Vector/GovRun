@@ -180,6 +180,15 @@ pub trait TurnObserver: Send + Sync {
     /// A model call is about to go out (after its in-flight status line):
     /// the pane shows the waiting dots until its first token.
     fn call_started(&self) {}
+    /// The model began writing a call to `tool` (its name only; the input
+    /// is not known yet): the pane shows `preparing <tool>` until the call
+    /// starts or the turn ends.
+    fn tool_preparing(&self, _tool: &str) {}
+    /// The loop's automatic compaction started (`true`) or ended.
+    fn compacting(&self, _on: bool) {}
+    /// The provider was rate limited and waits `wait` before retry
+    /// `retry` of `of`.
+    fn rate_limited(&self, _retry: u32, _of: u32, _wait: std::time::Duration) {}
     /// A decision model call the loop made (approval routing): `purpose`
     /// (`ask:<id>`), the answers as the audit writes them, the cost and
     /// the latency. The pane shows its row and adds the cost.

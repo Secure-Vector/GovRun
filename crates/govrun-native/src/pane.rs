@@ -336,6 +336,12 @@ pub const ASK_TICK_EVERY: u32 = 6;
 
 /// The hint when a line is queued while an ask is open.
 pub const STEER_ASK_HINT: &str = "queued · answer the ask with Enter on an empty line";
+/// The footer while an ask waits and the input holds a draft: letters
+/// type, so the way to answer is said.
+pub const ASK_DRAFT_HINT: &str = "  y or n on an empty line";
+/// After an ask closes an overlay to show itself, how long its answer
+/// keys are held: a key meant for the overlay never answers it.
+pub const ASK_GUARD: Duration = Duration::from_millis(600);
 
 /// The hint when a stopped turn had taken a steered line the model has
 /// not answered yet.
@@ -1032,6 +1038,16 @@ pub struct PaneState {
     /// When the model call in flight started; `None` once its first token
     /// or its usage came back.
     pub call_started: Option<Instant>,
+    /// The tool call the model is writing (its label) and when it began:
+    /// `preparing <tool>` until the call starts or the turn ends.
+    pub preparing: Option<(String, Instant)>,
+    /// The loop's automatic compaction runs.
+    pub compacting: bool,
+    /// A rate-limit wait: retry `.0` of `.1` goes out at `.2`.
+    pub rate_limit: Option<(u32, u32, Instant)>,
+    /// An ask closed an overlay to show itself: its answer keys are held
+    /// until this instant ([`ASK_GUARD`]).
+    pub ask_guard: Option<Instant>,
     /// The sensor command running after an edit, and when it started.
     pub sensor: Option<(String, Instant)>,
     /// Where the last full-screen frame put things.
@@ -1261,6 +1277,10 @@ impl PaneState {
             header_face_frame: 0,
             wait_tick: 0,
             call_started: None,
+            preparing: None,
+            compacting: false,
+            rate_limit: None,
+            ask_guard: None,
             sensor: None,
             screens: 1,
             hits: RefCell::new(Hits::default()),
@@ -1406,7 +1426,11 @@ impl PaneState {
         // (a running tool's own row carries its dots; streamed text is its
         // own sign).
         if let Some(live) = self.live_step(true)
-            && (self.call_started.is_some() || live.ask || (live.step == Step::Perceive))
+            && (self.call_started.is_some()
+                || self.preparing.is_some()
+                || self.rate_limit.is_some()
+                || live.ask
+                || (live.step == Step::Perceive))
         {
             let mut live = live;
             live.detail = match &self.ask {
@@ -1518,6 +1542,7 @@ impl PaneState {
         self.running = true;
         self.state_word = "thinking".to_string();
         self.call_started = Some(now);
+        self.clear_progress();
         self.status = StatusLine::default();
         self.scroll = 0;
         self.scroll_grown.set(0);
@@ -1644,6 +1669,7 @@ impl PaneState {
         self.queued.clear();
         self.dropped_rows.clear();
         self.call_started = None;
+        self.clear_progress();
         self.sensor = None;
         self.opening_note = None;
         self.start_effort = String::new();
@@ -1778,6 +1804,14 @@ impl PaneState {
             }
         }
         let tag = AskTag { owner, call };
+        // The ask is seen: the keys overlay and the model picker (a
+        // selection only, nothing unsaved) close over it.
+        if self.keys_open || self.picker.is_some() {
+            self.ask_guard = Some(self.now() + ASK_GUARD);
+        }
+        self.keys_open = false;
+        self.overlay_seed = None;
+        self.picker = None;
         self.open_sec(Sec::Inbox);
         if self.ask.is_none() {
             self.ask = Some(a);
@@ -1849,6 +1883,9 @@ impl PaneState {
     pub fn in_flight(&self) -> bool {
         self.running
             && (self.call_started.is_some()
+                || self.preparing.is_some()
+                || self.compacting
+                || self.rate_limit.is_some()
                 || self.sensor.is_some()
                 || self
                     .items
@@ -2045,6 +2082,9 @@ impl PaneState {
         if let Some(l) = &self.limit_wait {
             return (govrun_tui::sanitize(l), None);
         }
+        if let Some(l) = self.rate_limit_line() {
+            return (l, None);
+        }
         let Some(t) = self.call_started else {
             return ("thinking".to_string(), None);
         };
@@ -2096,6 +2136,12 @@ impl PaneState {
     pub fn wait_word(&self) -> String {
         if let Some(l) = &self.limit_wait {
             govrun_tui::sanitize(l)
+        } else if let Some(l) = self.rate_limit_line() {
+            l
+        } else if self.compacting {
+            "compacting context".to_string()
+        } else if let Some((tool, _)) = &self.preparing {
+            format!("preparing {tool}")
         } else if self.call_started.is_some() {
             "thinking".to_string()
         } else if let Some((cmd, t)) = &self.sensor {
@@ -2137,6 +2183,16 @@ impl PaneState {
         };
         if let Some(l) = &self.limit_wait {
             return live(Step::Think, govrun_tui::sanitize(l), None);
+        }
+        if let Some(l) = self.rate_limit_line() {
+            return live(Step::Think, l, None);
+        }
+        if self.compacting {
+            return live(Step::Perceive, "compacting context".to_string(), None);
+        }
+        if let Some((tool, t)) = &self.preparing {
+            let elapsed = now.saturating_duration_since(*t);
+            return live(Step::Think, format!("preparing {tool}"), Some(elapsed));
         }
         if let Some(t) = self.call_started {
             let elapsed = now.saturating_duration_since(t);
@@ -2352,6 +2408,8 @@ impl PaneState {
                 }
                 // The first token ends the `thinking` line.
                 self.call_started = None;
+                self.preparing = None;
+                self.rate_limit = None;
                 match self.items.last_mut() {
                     Some(Item::Assistant(t)) => t.push_str(&s),
                     _ => self.items.push(Item::Assistant(s)),
@@ -2387,6 +2445,8 @@ impl PaneState {
                 }));
                 // The model's call ended in a tool call.
                 self.call_started = None;
+                self.preparing = None;
+                self.rate_limit = None;
                 // A stale offset (left while the transcript still fit)
                 // is clamped, so the new row shows; a reader scrolled up
                 // stays where they are.
@@ -2506,6 +2566,10 @@ impl PaneState {
                 // that reports no usage leaves no stale `thinking`.
                 if !s.context_estimated {
                     self.call_started = None;
+                    // The call ended: no wait or call being written
+                    // outlives it.
+                    self.preparing = None;
+                    self.rate_limit = None;
                 }
                 self.status = s;
                 // The decision slot is the harness's: every status carries it.
@@ -2571,6 +2635,7 @@ impl PaneState {
                 self.status = StatusLine::default();
                 self.running = false;
                 self.call_started = None;
+                self.clear_progress();
                 self.sensor = None;
                 self.clear_steer_hint();
                 self.drop_asks(|t, _| t.owner == "root");
@@ -2728,6 +2793,32 @@ impl PaneState {
             PaneEvent::CallStarted => {
                 if self.running {
                     self.call_started = Some(now);
+                    self.preparing = None;
+                    self.compacting = false;
+                    self.rate_limit = None;
+                }
+            }
+            // The name only: the call's input is not shown before the
+            // gate has seen it.
+            PaneEvent::ToolPreparing(tool) => {
+                if self.running {
+                    // The model's output began: the `thinking` line ends.
+                    self.call_started = None;
+                    self.rate_limit = None;
+                    // Each call written restarts the time; the label is
+                    // capped at 40 columns.
+                    self.preparing = Some((fit(&tool_label(&tool), 40), now));
+                }
+            }
+            PaneEvent::Compacting(on) => {
+                self.compacting = on && self.running;
+                if self.compacting {
+                    self.call_started = None;
+                }
+            }
+            PaneEvent::RateLimited { retry, of, wait } => {
+                if self.running {
+                    self.rate_limit = Some((retry, of, now + wait));
                 }
             }
             PaneEvent::Idle
@@ -2788,10 +2879,40 @@ impl PaneState {
                 self.items.push(Item::Note(NoteKind::Error, s.clone()));
                 self.running = false;
                 self.call_started = None;
+                self.clear_progress();
                 self.state_word = "failed".to_string();
                 self.fatal = Some(s);
             }
         }
+    }
+
+    /// `Some(is_question)` while an ask is open.
+    pub fn ask_kind(&self) -> Option<bool> {
+        self.ask.as_ref().map(govrun_agent::question::is_question)
+    }
+
+    /// The live progress words a turn's end or a new turn leaves behind:
+    /// a call being written, a compaction, a rate-limit wait.
+    fn clear_progress(&mut self) {
+        self.preparing = None;
+        self.compacting = false;
+        self.rate_limit = None;
+    }
+
+    /// `rate limited, retrying in 10s · retry 1 of 3` while a rate-limit
+    /// wait runs.
+    pub fn rate_limit_line(&self) -> Option<String> {
+        let (retry, of, at) = self.rate_limit?;
+        let left = at.saturating_duration_since(self.now());
+        let secs = left.as_millis().div_ceil(1000);
+        let when = if secs == 0 {
+            "now".to_string()
+        } else {
+            format!("in {secs}s")
+        };
+        Some(format!(
+            "rate limited, retrying {when} · retry {retry} of {of}"
+        ))
     }
 
     /// The steering hint is stale once its line went in or the turn ended.
@@ -3076,6 +3197,26 @@ impl PaneState {
             self.hint = None;
             return PaneAction::None;
         }
+        // An ask that just closed an overlay: a key meant for the overlay
+        // never answers it.
+        if self.ask.is_some()
+            && self.list.is_none()
+            && self.ask_guard.is_some_and(|t| self.now() < t)
+        {
+            let answers = match k.code {
+                KeyCode::Enter | KeyCode::Esc | KeyCode::Up | KeyCode::Down => true,
+                KeyCode::Char(c) => {
+                    self.input.is_empty() && (c.is_ascii_digit() || "ynspajk".contains(c))
+                }
+                _ => false,
+            };
+            if answers {
+                // The guard slides: a held key keeps it up, so the ask
+                // answers only after a quiet moment.
+                self.ask_guard = Some(self.now() + ASK_GUARD);
+                return PaneAction::None;
+            }
+        }
         // While a list is open its keys go to the list; the ask waits.
         // The drawer and the keys overlay keep their arrows and Enter.
         let overlay = self.drawer_focus || self.keys_open || self.picker.is_some();
@@ -3118,10 +3259,13 @@ impl PaneState {
                 _ => {}
             }
         }
-        // (A question has no `y` or `n`: those letters are text.)
+        // (A question has no `y` or `n`: those letters are text.) The keys
+        // overlay and the picker keep their letters.
         if let Some(ask) = &self.ask
             && !govrun_agent::question::is_question(ask)
             && self.list.is_none()
+            && !self.keys_open
+            && self.picker.is_none()
             && self.input.is_empty()
             && k.modifiers.difference(KeyModifiers::SHIFT).is_empty()
         {
@@ -4744,6 +4888,12 @@ impl PaneState {
             }
         }
         let in_drawer = self.drawer && hits.drawer.is_some_and(inside);
+        // A click outside the drawer (the transcript, the input) gives
+        // the keys back to the input.
+        if self.drawer_focus && !in_drawer && matches!(m.kind, MouseEventKind::Down(_)) {
+            self.version += 1;
+            self.drawer_focus = false;
+        }
         match m.kind {
             MouseEventKind::ScrollUp if in_drawer => {
                 self.drawer_scroll = self.drawer_scroll.saturating_sub(3);
@@ -5032,6 +5182,15 @@ impl PaneState {
             return PaneAction::None;
         }
         let text = self.input.trim().to_string();
+        // `cd <folder>` alone, a folder that exists: the user means
+        // `/cd`, which moves the session (the model cannot).
+        // Mid-turn the line steers the model as any other.
+        let text = if self.running {
+            text
+        } else {
+            let home = govrun_core::paths::user_home();
+            crate::cd::bare_cd(&text, self.files_root.as_deref(), home.as_deref()).unwrap_or(text)
+        };
         // `!` alone runs nothing: the hint says what it does.
         if text == "!" {
             self.hint = Some(govrun_agent::user_run::RUN_HINT.to_string());
@@ -13548,5 +13707,417 @@ mod tests {
                 "{rows:#?}"
             );
         }
+    }
+
+    fn bash_ask(id: &str) -> AskView {
+        AskView {
+            ask_id: id.into(),
+            tool: "bash".into(),
+            summary: "rm -rf build".into(),
+            subject: "bash · rm -rf build".into(),
+            reason: None,
+            decision: None,
+        }
+    }
+
+    #[test]
+    fn a_tool_call_being_written_shows_preparing_with_its_time_until_it_starts() {
+        let t0 = Instant::now();
+        let mut s = PaneState::new(info(false, true));
+        s.begin_turn_at("fix it", t0);
+        s.apply_at(PaneEvent::CallStarted, t0);
+        s.apply_at(PaneEvent::Text("Let me edit the file.".into()), t0);
+        s.apply_at(
+            PaneEvent::ToolPreparing("ed\u{1b}[2Jit".into()),
+            t0 + Duration::from_secs(1),
+        );
+        s.now_override = Some(t0 + Duration::from_secs(8));
+        let live = s.live_step(false).expect("a live step");
+        assert!(live.detail.starts_with("preparing ed"), "{}", live.detail);
+        assert!(!live.detail.contains('\u{1b}'), "{:?}", live.detail);
+        assert_eq!(live.elapsed, Some(Duration::from_secs(7)));
+        assert!(s.in_flight(), "the dots move while it is written");
+        assert!(s.wait_word().starts_with("preparing "), "{}", s.wait_word());
+        let r = rows(&draw(&s, 80, 20));
+        assert!(r.iter().any(|l| l.contains("preparing ed")), "{r:#?}");
+        // The call starts: its row takes over.
+        s.apply_at(
+            PaneEvent::ToolStarted(view("c1", "edit", "src/x.rs")),
+            t0 + Duration::from_secs(9),
+        );
+        assert!(
+            s.live_step(false)
+                .is_none_or(|l| !l.detail.starts_with("preparing")),
+            "{:?}",
+            s.live_step(false)
+        );
+        assert!(!s.wait_word().starts_with("preparing"));
+    }
+
+    #[test]
+    fn preparing_ends_with_the_turn_a_failure_or_a_stop() {
+        let t0 = Instant::now();
+        let mut s = PaneState::new(info(false, true));
+        s.begin_turn_at("fix it", t0);
+        s.apply_at(PaneEvent::ToolPreparing("bash".into()), t0);
+        assert!(s.wait_word().starts_with("preparing"));
+        s.apply(PaneEvent::TurnDone {
+            stop: "stopped by you".into(),
+            totals: Totals::default(),
+        });
+        assert!(!s.wait_word().starts_with("preparing"), "{}", s.wait_word());
+        assert!(s.live_step(false).is_none());
+        // A new turn starts clean.
+        s.begin_turn_at("again", t0);
+        assert!(!s.wait_word().starts_with("preparing"));
+        s.apply_at(PaneEvent::ToolPreparing("bash".into()), t0);
+        s.apply(PaneEvent::Fatal("provider error".into()));
+        assert!(!s.wait_word().starts_with("preparing"));
+    }
+
+    #[test]
+    fn a_click_outside_the_drawer_gives_the_keys_back_to_the_input() {
+        let mut s = PaneState::new(info(false, true));
+        s.open_drawer();
+        s.drawer_focus = true;
+        {
+            let mut h = s.hits.borrow_mut();
+            h.transcript = Rect::new(0, 0, 60, 18);
+            h.drawer = Some(Rect::new(60, 0, 20, 20));
+        }
+        // A click in the drawer keeps them there.
+        s.on_mouse(mouse_at(left(), 65, 5));
+        assert!(s.drawer_focus);
+        // In the transcript.
+        s.on_mouse(mouse_at(left(), 5, 5));
+        assert!(!s.drawer_focus);
+        // In the input, below the transcript.
+        s.drawer_focus = true;
+        s.on_mouse(mouse_at(left(), 5, 19));
+        assert!(!s.drawer_focus);
+    }
+
+    #[test]
+    fn the_focused_drawer_says_how_to_leave_it() {
+        let mut s = PaneState::new(info(false, true));
+        s.open_drawer();
+        let head = |s: &PaneState| {
+            let (lines, _) = crate::full::drawer_lines(s, 60, 30, Pal(false));
+            lines[0].to_string()
+        };
+        assert!(
+            !head(&s).contains(crate::full::DRAWER_FOCUS_HINT),
+            "{}",
+            head(&s)
+        );
+        s.drawer_focus = true;
+        assert!(
+            head(&s).contains(crate::full::DRAWER_FOCUS_HINT),
+            "{}",
+            head(&s)
+        );
+    }
+
+    #[test]
+    fn an_ask_with_a_draft_in_the_input_says_how_to_answer_it() {
+        let mut s = PaneState::new(info(false, true));
+        s.begin_turn("go");
+        s.apply(PaneEvent::ToolStarted(view("c1", "bash", "rm -rf build")));
+        s.apply(PaneEvent::Ask(bash_ask("a1")));
+        // With a draft, the letters type into it, never answer.
+        s.input = "please ".into();
+        for c in "yes and".chars() {
+            let a = s.on_key(key(KeyCode::Char(c)));
+            assert!(!matches!(a, PaneAction::Answer { .. }), "{a:?}");
+        }
+        assert_eq!(s.input, "please yes and");
+        assert!(s.ask.is_some());
+        // The ask's row says how, the footer is the input's.
+        let r = rows(&draw(&s, 100, 30));
+        assert!(
+            r.iter().any(|l| l.contains(ASK_DRAFT_HINT.trim())),
+            "{r:#?}"
+        );
+        assert!(!r.iter().any(|l| l.contains("↑/↓ and Enter")), "{r:#?}");
+    }
+
+    #[test]
+    fn an_arriving_ask_closes_the_keys_overlay_and_the_model_picker() {
+        let mut s = PaneState::new(info(false, true));
+        s.begin_turn("go");
+        s.keys_open = true;
+        s.apply(PaneEvent::ToolStarted(view("c1", "bash", "rm -rf build")));
+        s.apply(PaneEvent::Ask(bash_ask("a1")));
+        assert!(!s.keys_open, "the keys overlay closes");
+        let mut s = PaneState::new(info(false, true));
+        s.begin_turn("go");
+        s.picker = Some(Picker::new("claude-sonnet-5"));
+        let t0 = Instant::now();
+        s.now_override = Some(t0);
+        s.apply(PaneEvent::ToolStarted(view("c1", "bash", "rm -rf build")));
+        s.apply(PaneEvent::Ask(bash_ask("a1")));
+        assert!(s.picker.is_none(), "the picker closes");
+        let r = rows(&draw(&s, 100, 30));
+        assert!(r.iter().any(|l| l.contains("rm -rf build")), "{r:#?}");
+        s.now_override = Some(t0 + ASK_GUARD);
+        assert_eq!(
+            s.on_key(key(KeyCode::Char('n'))),
+            PaneAction::Answer {
+                ask_id: "a1".into(),
+                allow: false,
+            }
+        );
+    }
+
+    #[test]
+    fn a_bare_cd_line_runs_as_the_cd_command_and_anything_more_goes_to_the_model() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("src")).unwrap();
+        std::fs::create_dir(dir.path().join("my dir")).unwrap();
+        let mut s = PaneState::new(info(false, true));
+        s.files_root = Some(dir.path().to_path_buf());
+        for (line, sent) in [
+            ("cd", PaneAction::Slash("/cd".into())),
+            ("cd src", PaneAction::Slash("/cd src".into())),
+            ("  cd src/  ", PaneAction::Slash("/cd src/".into())),
+            ("cd \"my dir\"", PaneAction::Slash("/cd \"my dir\"".into())),
+            ("cd 'my dir'", PaneAction::Slash("/cd 'my dir'".into())),
+            (
+                "cd into src and run tests",
+                PaneAction::Submit("cd into src and run tests".into()),
+            ),
+            ("cd src && ls", PaneAction::Submit("cd src && ls".into())),
+            ("cd nope", PaneAction::Submit("cd nope".into())),
+            ("cd my dir", PaneAction::Submit("cd my dir".into())),
+            ("cdsrc", PaneAction::Submit("cdsrc".into())),
+        ] {
+            assert_eq!(type_line(&mut s, line), sent, "{line}");
+        }
+    }
+
+    #[test]
+    fn compaction_names_itself_on_the_state_line_while_it_runs() {
+        let t0 = Instant::now();
+        let mut s = PaneState::new(info(false, true));
+        s.begin_turn_at("go", t0);
+        s.apply_at(PaneEvent::Compacting(true), t0);
+        assert!(s.wait_word().starts_with("compacting"), "{}", s.wait_word());
+        let live = s.live_step(false).unwrap();
+        assert_eq!(live.detail, "compacting context");
+        assert!(s.in_flight());
+        s.apply_at(PaneEvent::Compacting(false), t0);
+        assert!(!s.wait_word().starts_with("compacting"));
+        // A turn cut mid-compaction never leaves it on.
+        s.apply_at(PaneEvent::Compacting(true), t0);
+        s.apply(PaneEvent::TurnDone {
+            stop: "stopped by you".into(),
+            totals: Totals::default(),
+        });
+        s.begin_turn_at("again", t0);
+        assert!(!s.wait_word().starts_with("compacting"));
+    }
+
+    #[test]
+    fn a_rate_limit_wait_counts_down_on_the_state_line() {
+        let t0 = Instant::now();
+        let mut s = PaneState::new(info(false, true));
+        s.begin_turn_at("go", t0);
+        s.apply_at(PaneEvent::CallStarted, t0);
+        s.apply_at(
+            PaneEvent::RateLimited {
+                retry: 1,
+                of: 3,
+                wait: Duration::from_secs(12),
+            },
+            t0,
+        );
+        s.now_override = Some(t0 + Duration::from_secs(2));
+        assert_eq!(
+            s.wait_word(),
+            "rate limited, retrying in 10s · retry 1 of 3"
+        );
+        assert_eq!(
+            s.live_step(false).unwrap().detail,
+            "rate limited, retrying in 10s · retry 1 of 3"
+        );
+        let r = rows(&draw(&s, 100, 20));
+        assert!(r.iter().any(|l| l.contains("rate limited")), "{r:#?}");
+        // The retry's first token ends it.
+        s.apply_at(PaneEvent::Text("Hi".into()), t0 + Duration::from_secs(13));
+        assert!(!s.wait_word().starts_with("rate limited"));
+    }
+
+    #[test]
+    fn a_held_key_never_answers_the_ask_that_closed_its_overlay() {
+        let t0 = Instant::now();
+        let mut s = PaneState::new(info(false, true));
+        s.begin_turn("go");
+        s.picker = Some(Picker::new("claude-sonnet-5"));
+        s.now_override = Some(t0);
+        s.apply(PaneEvent::ToolStarted(view("c1", "bash", "rm -rf build")));
+        s.apply(PaneEvent::Ask(bash_ask("a1")));
+        // Enter held down: a press every 100 ms for two seconds.
+        for i in 0..20u64 {
+            s.now_override = Some(t0 + Duration::from_millis(100 * i));
+            let a = s.on_key(key(KeyCode::Enter));
+            assert!(!matches!(a, PaneAction::Answer { .. }), "{i}: {a:?}");
+        }
+        // Released, then a deliberate press after a quiet moment.
+        s.now_override = Some(t0 + Duration::from_millis(1900) + ASK_GUARD);
+        assert!(matches!(
+            s.on_key(key(KeyCode::Enter)),
+            PaneAction::Answer { .. }
+        ));
+    }
+
+    #[test]
+    fn a_key_meant_for_a_closed_overlay_never_answers_the_ask_that_closed_it() {
+        let t0 = Instant::now();
+        let mut s = PaneState::new(info(false, true));
+        s.begin_turn("go");
+        s.picker = Some(Picker::new("claude-sonnet-5"));
+        s.now_override = Some(t0);
+        s.apply(PaneEvent::ToolStarted(view("c1", "bash", "rm -rf build")));
+        s.apply(PaneEvent::Ask(bash_ask("a1")));
+        for k in [
+            KeyCode::Enter,
+            KeyCode::Char('y'),
+            KeyCode::Char('n'),
+            KeyCode::Char('s'),
+            KeyCode::Down,
+        ] {
+            let a = s.on_key(key(k));
+            assert!(!matches!(a, PaneAction::Answer { .. }), "{k:?}: {a:?}");
+        }
+        assert_eq!(s.ask_at, 0, "the arrow was held too");
+        assert!(s.input.is_empty());
+        s.now_override = Some(t0 + ASK_GUARD);
+        assert_eq!(
+            s.on_key(key(KeyCode::Enter)),
+            PaneAction::Answer {
+                ask_id: "a1".into(),
+                allow: true,
+            }
+        );
+        // An ask that arrives with no overlay open takes keys at once.
+        let mut s = PaneState::new(info(false, true));
+        s.begin_turn("go");
+        s.now_override = Some(t0);
+        s.apply(PaneEvent::ToolStarted(view("c1", "bash", "rm -rf build")));
+        s.apply(PaneEvent::Ask(bash_ask("a1")));
+        assert!(matches!(
+            s.on_key(key(KeyCode::Char('y'))),
+            PaneAction::Answer { .. }
+        ));
+    }
+
+    #[test]
+    fn letters_belong_to_an_overlay_opened_over_a_waiting_ask() {
+        for open in ["keys", "picker"] {
+            let mut s = PaneState::new(info(false, true));
+            s.begin_turn("go");
+            s.apply(PaneEvent::ToolStarted(view("c1", "bash", "rm -rf build")));
+            s.apply(PaneEvent::Ask(bash_ask("a1")));
+            for c in ['y', 'n', 's', 'p'] {
+                if open == "keys" {
+                    s.keys_open = true;
+                } else {
+                    s.picker = Some(Picker::new("claude-sonnet-5"));
+                }
+                s.input.clear();
+                let a = s.on_key(key(KeyCode::Char(c)));
+                assert!(
+                    !matches!(a, PaneAction::Answer { .. } | PaneAction::Remember { .. }),
+                    "{open} {c}: {a:?}"
+                );
+                assert!(s.ask.is_some());
+            }
+        }
+    }
+
+    #[test]
+    fn a_rate_limit_or_preparing_line_ends_when_the_call_does() {
+        let t0 = Instant::now();
+        let mut s = PaneState::new(info(false, true));
+        s.begin_turn_at("go", t0);
+        s.apply_at(PaneEvent::CallStarted, t0);
+        let wait = PaneEvent::RateLimited {
+            retry: 1,
+            of: 3,
+            wait: Duration::from_secs(2),
+        };
+        s.apply_at(wait.clone(), t0);
+        s.now_override = Some(t0 + Duration::from_secs(3));
+        assert_eq!(
+            s.wait_word(),
+            "rate limited, retrying now · retry 1 of 3",
+            "never `in 0s`"
+        );
+        // The retried call measured, with no text: thinking is back.
+        s.apply_at(
+            PaneEvent::Status(StatusLine {
+                context_estimated: false,
+                ..StatusLine::default()
+            }),
+            t0 + Duration::from_secs(3),
+        );
+        assert!(
+            !s.wait_word().starts_with("rate limited"),
+            "{}",
+            s.wait_word()
+        );
+        // A new call ends a wait too.
+        s.apply_at(wait, t0);
+        s.apply_at(PaneEvent::CallStarted, t0 + Duration::from_secs(3));
+        assert_eq!(s.wait_word(), "thinking");
+        // A call written but never started (denied, malformed, cut).
+        s.apply_at(PaneEvent::ToolPreparing("bash".into()), t0);
+        s.apply_at(
+            PaneEvent::Status(StatusLine {
+                context_estimated: false,
+                ..StatusLine::default()
+            }),
+            t0,
+        );
+        assert!(!s.wait_word().starts_with("preparing"), "{}", s.wait_word());
+    }
+
+    #[test]
+    fn the_preparing_label_is_capped_and_a_second_tool_restarts_its_time() {
+        let t0 = Instant::now();
+        let mut s = PaneState::new(info(false, true));
+        s.begin_turn_at("go", t0);
+        s.apply_at(PaneEvent::ToolPreparing("x".repeat(200)), t0);
+        let w = s.wait_word();
+        assert!(w.width() <= "preparing ".len() + 40, "{w}");
+        s.apply_at(
+            PaneEvent::ToolPreparing("edit".into()),
+            t0 + Duration::from_secs(5),
+        );
+        s.now_override = Some(t0 + Duration::from_secs(6));
+        assert_eq!(
+            s.live_step(false).unwrap().elapsed,
+            Some(Duration::from_secs(1))
+        );
+    }
+
+    #[test]
+    fn a_cd_line_mid_turn_steers_the_model_as_before() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("src")).unwrap();
+        std::fs::create_dir(dir.path().join("it's")).unwrap();
+        let mut s = PaneState::new(info(false, true));
+        s.files_root = Some(dir.path().to_path_buf());
+        s.begin_turn("go");
+        let a = type_line(&mut s, "cd src");
+        assert_eq!(a, PaneAction::None);
+        assert_eq!(s.queued, vec!["cd src".to_string()]);
+        // Quotes in an unquoted argument are not a path.
+        let mut s = PaneState::new(info(false, true));
+        s.files_root = Some(dir.path().to_path_buf());
+        assert_eq!(
+            type_line(&mut s, "cd it's"),
+            PaneAction::Submit("cd it's".into())
+        );
     }
 }
