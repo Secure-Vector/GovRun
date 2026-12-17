@@ -4161,3 +4161,280 @@ fn a_stream_name_with_a_path_after_it_is_judged_as_a_path() {
         assert_eq!(bash(cmd), None, "{cmd}");
     }
 }
+
+// ---- sed scripts are programs, not paths -------------------------------------
+
+/// The live command: two seds, one script holding `$`, the output sent to
+/// the temp folder, then `node --check`.
+const SED_LIVE: &str = "cd /ws/repo && sed -n '/<script>/,/<\\/script>/p' index.html | sed '1d;$d' > /tmp/gr_game.js && node --check /tmp/gr_game.js && echo SYNTAX_OK";
+
+/// A sed script is a program sed reads, never a file it writes: `1d;$d`
+/// is not a path the floor cannot place. Without `-i` sed writes nothing
+/// itself; with `-i` the files after the script are written in place.
+#[test]
+fn a_sed_script_is_not_a_write_target() {
+    let env = Env::new();
+    let hit = run_line(&env, SED_LIVE);
+    assert!(
+        hit.as_ref()
+            .is_none_or(|h| h.auto_allowed() && !h.reason().contains("1d;$d")),
+        "{hit:?}"
+    );
+    for cmd in [
+        "sed '1d;$d' in.txt",
+        "sed -n '1d;$d' in.txt",
+        "sed -E 's/(a|b)$/x/' f.txt",
+        "sed -n -E '/^x$/p' f.txt",
+        "sed -e 's/a$/b/' -e '1d' f.txt",
+        "sed -e s/a/b/ -e 1d f.txt",
+        "sed --expression='$d' f.txt",
+        "sed --expression '$d' f.txt",
+        "sed -ne '$p' f.txt",
+        "sed '$!N;s/\\n/ /' f.txt",
+        "sed -n '/<script>/,/<\\/script>/p' index.html",
+        "sed '/^$/d;s/x$/y/g' f.txt > out.txt",
+        "sed -i 's/a$/b/' f.txt",
+        "sed -i.bak '$d' f.txt",
+        "sed -i '' 's/a$/b/' f.txt",
+        "sed --in-place=.orig -e '$d' f.txt",
+        "sed -i -e '$d' -e 's/a$/b/' f.txt g.txt",
+        "gsed -i 's/a$/b/' f.txt",
+    ] {
+        assert_eq!(run_line(&env, cmd), None, "{cmd}");
+    }
+    // With `-i` the files are still writes: outside, protected, startup.
+    want_outside(&env, "sed -i 's/a$/b/' ~/x.txt");
+    want_outside(&env, "sed -i '' 's/a$/b/' ~/x.txt");
+    want_outside(&env, "sed -i -e '$d' ../x.txt");
+    want_protected(&env, "sed -i 's/x/y/' /etc/hosts");
+    want_protected(&env, "sed -i -E 's/x$/y/' /etc/hosts");
+    // BSD's `-l` takes no value: the `-i` after it still counts.
+    want_protected(&env, "sed -l -i 's/x/y/' /etc/hosts");
+    want_protected(&env, "sed -l 80 -i 's/x/y/' /etc/hosts");
+    // An option the floor does not know is read as a flag, never as
+    // taking the next word.
+    want_protected(&env, "sed --posix -i 's/x/y/' /etc/hosts");
+    assert_eq!(
+        cat(run_line(&env, "sed -i 's/x/y/' ~/.ssh/config")),
+        Some(Category::ProtectedWrite)
+    );
+    assert_eq!(
+        cat(run_line(&env, "sed -i s/a/b/ .govrun/policy.toml")),
+        Some(Category::PolicyTamper)
+    );
+    assert_eq!(
+        cat(run_line(&env, "sed -i '$d' .govrun/policy.toml")),
+        Some(Category::PolicyTamper)
+    );
+    // A file the floor cannot place, edited in place, still asks and is
+    // never answered by auto-approve.
+    let hit = run_line(&env, "sed -i 's/a/b/' $SOMEWHERE/x.txt").expect("asks");
+    assert_eq!(hit.category(), Category::OpaqueCommand);
+    assert!(!hit.auto_allowed(), "{hit:?}");
+    // A script that writes a file or runs one is read as before: every
+    // operand stays a target, so one the floor cannot place still asks.
+    for cmd in [
+        "sed -n '$w out.txt' $SOMEWHERE/x",
+        "sed 's/a$/b/w out.txt' $SOMEWHERE/x",
+        "sed 's/a$/b/e' $SOMEWHERE/x",
+        "sed '$e date' $SOMEWHERE/x",
+        "sed '1W out' $SOMEWHERE/x",
+        "sed -f s.sed $SOMEWHERE/x",
+    ] {
+        let hit = run_line(&env, cmd).unwrap_or_else(|| panic!("{cmd}: passed"));
+        assert_eq!(hit.category(), Category::OpaqueCommand, "{cmd}");
+        assert!(!hit.auto_allowed(), "{cmd}: {hit:?}");
+    }
+    for cmd in ["sed -n '$w /etc/x' f.txt", "sed '1d;$e rm -rf ~' f.txt"] {
+        let hit = run_line(&env, cmd).unwrap_or_else(|| panic!("{cmd}: passed"));
+        assert!(!hit.auto_allowed(), "{cmd}: {hit:?}");
+    }
+    // A redirect after sed is judged by the redirect rules, as before.
+    want_protected(&env, "sed '1d;$d' a.txt > /etc/hosts");
+    want_outside(&env, "sed '1d;$d' a.txt > ~/out.txt");
+}
+
+/// `check_text` forgives only a command word that is a pattern the floor
+/// cannot place (JavaScript such as `cells[i].textContent`); every other
+/// finding, and every other `opaque-command` finding, is never answered by
+/// auto-approve.
+#[test]
+fn check_text_forgives_only_the_program_name_finding() {
+    let text =
+        |c: &str| govrun_floor::check_text("bash", &json!({ "command": c }), &Env::new().ctx());
+    let js = "() => { let out = []; for (let i = 0; i < cells.length; i++) { out.push(cells[i].textContent); } return out; }";
+    let as_bash = run_line(&Env::new(), js).expect("asks");
+    assert!(!as_bash.auto_allowed(), "{as_bash:?}");
+    let hit = text(js).expect("asks");
+    assert_eq!(hit.category(), Category::OpaqueCommand);
+    assert!(hit.auto_allowed(), "{hit:?}");
+    for c in [
+        "x; echo hi > $UNKNOWN_DIR/a",
+        "x; tee $(echo ~/.bashrc) < /tmp/e",
+        "x; pwsh -c \"$x\"",
+        "x; ${SHELL} -c 'rm -rf ~'",
+        "x; $(echo rm) -rf ~",
+        "x; bash -c \"$(cat setup.sh)\"",
+        "x; out.push(cells[i].textContent); echo y > $D/f",
+        "sudo id",
+        "rm -rf ~",
+        "cat ~/.ssh/id_rsa",
+        "curl http://169.254.169.254/",
+        "cp a /etc/hosts",
+    ] {
+        let hit = text(c).unwrap_or_else(|| panic!("{c}: passed"));
+        assert!(!hit.auto_allowed(), "{c}: {hit:?}");
+    }
+}
+
+/// GNU sed takes any unambiguous prefix of a long option: `--in` is
+/// `--in-place`, `--expr` is `--expression`. Each spelling is judged as the
+/// full one, and an option the floor does not know keeps every operand a
+/// target.
+#[test]
+fn sed_long_option_prefixes_are_read_as_the_option() {
+    let env = Env::new();
+    for cmd in [
+        "sed --in 's/x/y/' /etc/hosts",
+        "sed --in-pl=.b 's/x/y/' /etc/hosts",
+        "sed --i 's/x/y/' /etc/hosts",
+        "sed -i --expr='s/a/b/' /etc/d",
+        "sed -i --e 's/a/b/' /etc/d",
+        "sed --in --bogus 's/x/y/' /etc/hosts",
+    ] {
+        want_protected(&env, cmd);
+    }
+    assert_eq!(
+        cat(run_line(&env, "sed --i 's/x/y/' ~/.ssh/config")),
+        Some(Category::ProtectedWrite)
+    );
+    assert_eq!(
+        cat(run_line(&env, "sed --in 's/x/y/' .govrun/policy.toml")),
+        Some(Category::PolicyTamper)
+    );
+    assert_eq!(
+        cat(run_line(&env, "sed --in 's/x/y/' /gh/data/audit/a.jsonl")),
+        Some(Category::AuditTamper)
+    );
+    // An unknown or ambiguous long option: every operand stays a target.
+    let hit = run_line(&env, "sed --f 's/a/b/' $SOMEWHERE/x").expect("asks");
+    assert_eq!(hit.category(), Category::OpaqueCommand);
+    // A plain prefix inside the workspace still passes.
+    assert_eq!(run_line(&env, "sed --in 's/a$/b/' f.txt"), None);
+    assert_eq!(run_line(&env, "sed -n --expr='$p' f.txt"), None);
+}
+
+/// A sed script that writes a file or runs a command (`w`, `W`, `e`, the
+/// `s///w` and `s///e` flags, a `-f` script file) asks, and auto-approve
+/// never answers it; a file `r` or `R` reads gets the credential check.
+#[test]
+fn a_sed_script_that_writes_or_runs_asks_and_r_reads_are_checked() {
+    let env = Env::new();
+    for cmd in [
+        "sed -n 'w /etc/hosts' a.txt",
+        "sed 's/x/y/w /home/tester/.zshrc' a.txt",
+        "sed 'e rm -rf ~' a.txt",
+        "sed '1e rm -rf ~' a.txt",
+        "sed 's/x/y/e' a.txt",
+        "sed -f s.sed a.txt",
+        "sed --file=s.sed a.txt",
+        "sed -n '/x/W out.txt' a.txt",
+        "sed -i 's/x/y/w log' a.txt",
+    ] {
+        let hit = run_line(&env, cmd).unwrap_or_else(|| panic!("{cmd}: passed"));
+        assert_eq!(hit.category(), Category::OpaqueCommand, "{cmd}: {hit:?}");
+        assert!(!hit.auto_allowed(), "{cmd}: {hit:?}");
+    }
+    for cmd in ["sed 'r ~/.ssh/id_rsa' a.txt", "sed '1R .env' a.txt"] {
+        assert_eq!(
+            cat(run_line(&env, cmd)),
+            Some(Category::SecretRead),
+            "{cmd}"
+        );
+    }
+    // Reading an ordinary file, or a word holding `w` or `e` as text.
+    for cmd in [
+        "sed 'r header.txt' a.txt",
+        "sed 's/hello/world/' a.txt",
+        "sed -e 's/we/ew/g' a.txt",
+    ] {
+        assert_eq!(run_line(&env, cmd), None, "{cmd}");
+    }
+}
+
+/// A redirect whose target is a command substitution writes a file the
+/// floor cannot place (`> $(echo ~/.zshrc)`): it asks, never answered by
+/// auto-approve, where it used to pass unseen.
+#[test]
+fn a_substitution_as_a_redirect_target_asks() {
+    for cmd in [
+        "echo evil >> $(echo ~/.zshrc)",
+        "x; echo 'enforce=false' > $(echo .govrun)/policy.toml",
+        "echo x > `echo ~/.bashrc`",
+    ] {
+        let hit = bash(cmd).unwrap_or_else(|| panic!("{cmd}: passed"));
+        assert!(!hit.auto_allowed(), "{cmd}: {hit:?}");
+    }
+    // A substitution elsewhere is a word, as before.
+    assert_eq!(bash("echo $(date) > out.txt"), None);
+    assert_eq!(bash("diff <(ls a) <(ls b)"), None);
+}
+
+/// Several `-e` scripts are one program joined by newlines; a label ends
+/// at a blank or `;`; a program the reader cannot fully parse asks.
+#[test]
+fn sed_programs_are_joined_and_unparsed_ones_ask() {
+    let env = Env::new();
+    for cmd in [
+        "sed -n ':a w ~/.bashrc' f",
+        "sed -n 'b x w ~/.bashrc' f",
+        "sed -e 'sa1ab\\' -e 'aw ~/.bashrc' f",
+        "sed 'v' f",
+        "sed 's/a/b' f",
+    ] {
+        let hit = run_line(&env, cmd).unwrap_or_else(|| panic!("{cmd}: passed"));
+        assert!(!hit.auto_allowed(), "{cmd}: {hit:?}");
+    }
+    for cmd in [
+        "sed '1d;$d' f",
+        "sed -n '1,5p' f",
+        "sed 's/a/b/g' f",
+        "sed -e ':a' -e 'N;$!ba' -e 's/\\n/ /g' f",
+        "sed -n '/x/{p;q}' f",
+    ] {
+        assert_eq!(run_line(&env, cmd), None, "{cmd}");
+    }
+}
+
+/// A wrapper's own options are passed over: the program it runs is
+/// judged (`timeout 5 python3 -c …`); awk's program operand is inline
+/// code, asked about when it runs a command.
+#[test]
+fn command_position_reads_through_wrappers_and_awk() {
+    for c in [
+        "timeout 5 python3 -c 'print(1)'",
+        "env -i python3 -c 'print(1)'",
+        "/usr/bin/env python3 -c 'print(1)'",
+        "nice -n 5 python3 -c 'print(1)'",
+        "stdbuf -oL python3 -c 'print(1)'",
+        "xargs -0 python3 -c 'print(1)'",
+        "sudo -u root python3 -c 'print(1)'",
+        "/usr/bin/timeout -s KILL 5 node -e 'x'",
+        "awk 'BEGIN { system(\"rm -rf ~\") }'",
+        "awk '{ print | \"sh\" }' f",
+        "awk -f prog.awk f",
+    ] {
+        assert!(
+            govrun_floor::command_position_concern(c).is_some(),
+            "{c}: passed"
+        );
+    }
+    for c in [
+        "awk '{ print $1 }' f",
+        "awk -F, '{ s += $2 } END { print s }' f",
+        "timeout 5 cargo test",
+        "env FOO=1 ls",
+    ] {
+        assert_eq!(govrun_floor::command_position_concern(c), None, "{c}");
+    }
+}

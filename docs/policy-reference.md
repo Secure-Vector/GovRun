@@ -12,7 +12,7 @@ Every tool call is decided in this order. The first step that stops the call win
 2. **Hooks.** A hook can deny or ask. It can never allow what a later step denies or asks about.
 3. **A policy deny.** When the first matching policy rule is `deny`, it stands, whatever the app says. Nothing remote loosens a repository's own deny.
 4. **The SecureVector app**, when it is connected and gives a verdict for the call. An app `allow` beats a policy `ask`; an app `ask` or `deny` beats a policy `allow`. When the app gives no verdict or cannot be reached, the policy rules decide.
-5. **The policy rules** in `[tiers]`. The first rule that matches the call decides. A call that no rule matches is allowed, except an MCP tool call, which asks.
+5. **The policy rules** in `[tiers]`. The first rule that matches the call decides. A call that no rule matches is allowed, except an MCP tool call, which asks (auto-approve answers it).
 6. **Session permissions** from `/permissions`. A setting of `ask` or `deny` tightens freely. A setting of `allow` loosens only a call that nothing but the default decided.
 
 When a hook and the app or a rule disagree, the stricter answer wins (deny, then ask, then allow). When the app and the policy disagree, the audit row names what the losing side would have said, for example `policy rule 1: destructive shell · app would allow` or `app: <reason> · policy rule 2 would ask`.
@@ -196,7 +196,7 @@ Allowed names: `privilege`, `attack-tools`, `persistence`, `destructive-outside`
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `auto_approve` | true or false | unset (on) | The gate answers `ask` verdicts from policy rules and the app with `allow`. Unset, your own `[gate] auto_approve` decides, else it is on; your own `false` wins over this file's `true`. A hook's ask, the ask for an MCP tool that no rule decides, `rm -rf`, a force push, a publish and a discard are always shown to you ([the list](security-model.md#auto-approve)). It never touches a `deny`, the floor, or observe mode. `govrun --manual` turns it off and `govrun --auto` on for one run. Auto-approve answers rule asks; a question the agent asks you is still shown and waits. It never widens a `deny`: a rule that denies still denies with `auto_approve` on. |
+| `auto_approve` | true or false | unset (on) | The gate answers `ask` verdicts from policy rules and the app with `allow`. Unset, your own `[gate] auto_approve` decides, else it is on; your own `false` wins over this file's `true`. A hook's ask, and an `rm -rf`, force push, publish or discard the gate can see (a shell call, or an MCP argument, a `command` string read with its `args`), ask you ([the list and its limits](security-model.md#auto-approve)). What an interpreter builds at run time is not seen. An MCP tool that no rule decides is answered `allow` too. It never touches a `deny` or the floor's other asks. `govrun --manual` turns it off and `govrun --auto` on for one run. Auto-approve answers rule asks; a question the agent asks you is still shown and waits. It never widens a `deny`: a rule that denies still denies with `auto_approve` on. |
 
 ## `[team]`
 

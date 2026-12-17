@@ -474,6 +474,7 @@ fn hits_at(
                     || th.wrappers.iter().any(|w| w == "xargs"))
         });
         secret_read(s, h, feeds_xargs, ctx, &mut out);
+        sed_program(s, h, ctx, &mut out);
         self_control(s, h, ctx, &mut out);
         persistence(s, h, ctx, &mut out);
         write_outside(s, h, ctx, &mut out);
@@ -1135,6 +1136,9 @@ fn segments(argv: &[String]) -> Vec<Seg> {
             outer: Box<Seg>,
             tick: bool,
             cases: usize,
+            /// The substitution is a redirect's target (`> $(echo ~/x)`):
+            /// its output names the file written.
+            target: bool,
         },
         /// A `( ... )` group.
         Group,
@@ -1169,6 +1173,9 @@ fn segments(argv: &[String]) -> Vec<Seg> {
         );
         let closes = (t == "`" && top_tick) || (t == ")" && top_paren);
         if !closes && (matches!(t, "$(" | "<(" | ">(") || t == "`") {
+            let target = t != "<("
+                && t != ">("
+                && matches!(pending, Pending::Out | Pending::Append | Pending::ReadWrite);
             pending = Pending::None;
             let outer = std::mem::take(&mut cur);
             cur.pipeline = outer.pipeline;
@@ -1176,17 +1183,23 @@ fn segments(argv: &[String]) -> Vec<Seg> {
                 outer: Box::new(outer),
                 tick: t == "`",
                 cases: 0,
+                target,
             });
             continue;
         }
         if closes {
             pending = Pending::None;
-            if let Some(Frame::Subst { outer, .. }) = stack.pop() {
+            if let Some(Frame::Subst { outer, target, .. }) = stack.pop() {
                 let done = std::mem::replace(&mut cur, *outer);
                 keep(&mut segs, done);
                 // The substitution's output stands in the outer command as
-                // a word the floor cannot read.
-                cur.words.push(SUBST_WORD.to_string());
+                // a word the floor cannot read; as a redirect's target, a
+                // file written that the floor cannot place.
+                if target {
+                    cur.outs.push(SUBST_WORD.to_string());
+                } else {
+                    cur.words.push(SUBST_WORD.to_string());
+                }
             }
             continue;
         }
@@ -1483,6 +1496,15 @@ fn every_write_target(s: &Seg, h: &Head) -> Vec<String> {
         out.extend(git_write_targets(a));
         return out;
     }
+    // sed's script is a program, not a path: only the files after it with
+    // `-i` are written. A script that may write or run something keeps
+    // every operand a target, as for any other writer.
+    if matches!(prog.as_str(), "sed" | "gsed")
+        && let Some(files) = sed_writes(a)
+    {
+        out.extend(files);
+        return out;
+    }
     let ops = operands(a);
     let dirs = if TARGET_DIR_PROGS.contains(&prog.as_str()) {
         target_dirs(a)
@@ -1502,6 +1524,411 @@ fn every_write_target(s: &Seg, h: &Head) -> Vec<String> {
         out.extend(ops.iter().map(|s| s.to_string()));
     }
     out
+}
+
+/// GNU sed's long options. A name given on the command line may be any
+/// unambiguous prefix of one (`--in` is `--in-place`).
+const SED_LONG: &[&str] = &[
+    "binary",
+    "debug",
+    "expression",
+    "file",
+    "follow-symlinks",
+    "help",
+    "in-place",
+    "line-length",
+    "null-data",
+    "posix",
+    "quiet",
+    "regexp-extended",
+    "sandbox",
+    "separate",
+    "silent",
+    "unbuffered",
+    "version",
+    "zero-terminated",
+];
+
+/// The long option `name` names: itself, or the one option it is an
+/// unambiguous prefix of. `None` for an unknown or ambiguous name.
+fn sed_long(name: &str) -> Option<&'static str> {
+    if let Some(exact) = SED_LONG.iter().find(|o| **o == name) {
+        return Some(exact);
+    }
+    let mut matches = SED_LONG
+        .iter()
+        .filter(|o| !name.is_empty() && o.starts_with(name));
+    let first = matches.next()?;
+    matches.next().is_none().then_some(*first)
+}
+
+/// sed's arguments as the floor reads them.
+struct SedArgs<'a> {
+    in_place: bool,
+    /// A script file (`-f`, `--file`): its commands are not seen.
+    script_file: bool,
+    /// A long option that is no known name or unambiguous prefix.
+    unknown_long: bool,
+    /// The `-e`/`--expression` values, else the first operand.
+    scripts: Vec<&'a str>,
+    /// The operands after the script.
+    files: Vec<&'a str>,
+}
+
+/// Reads sed's arguments `a`: GNU and BSD spellings, long options by
+/// unambiguous prefix. BSD's `-i ''` (an empty backup suffix) takes the
+/// operand after it as the script unless that operand could be a file the
+/// shell expands. `None` when an option's value is missing.
+fn sed_args(a: &[String]) -> Option<SedArgs<'_>> {
+    let mut in_place = false;
+    let mut script_file = false;
+    let mut unknown_long = false;
+    let mut scripts: Vec<&str> = Vec::new();
+    let mut ops: Vec<&str> = Vec::new();
+    let mut i = 0;
+    while i < a.len() {
+        let w = a[i].as_str();
+        if w == "--" {
+            ops.extend(a[i + 1..].iter().map(String::as_str));
+            break;
+        }
+        if let Some(long) = w.strip_prefix("--") {
+            let (name, value) = match long.split_once('=') {
+                Some((n, v)) => (n, Some(v)),
+                None => (long, None),
+            };
+            // The value as the next word when not attached.
+            let value_of = |i: &mut usize| -> Option<&str> {
+                match value {
+                    Some(v) => Some(v),
+                    None => {
+                        *i += 1;
+                        a.get(*i).map(String::as_str)
+                    }
+                }
+            };
+            match sed_long(name) {
+                Some("in-place") => in_place = true,
+                Some("expression") => scripts.push(value_of(&mut i)?),
+                Some("file") => {
+                    script_file = true;
+                    value_of(&mut i)?;
+                }
+                Some("line-length") => {
+                    value_of(&mut i)?;
+                }
+                Some(_) => {}
+                None => unknown_long = true,
+            }
+        } else if let Some(flags) = w.strip_prefix('-').filter(|f| !f.is_empty()) {
+            for (k, ch) in flags.char_indices() {
+                let rest = &flags[k + ch.len_utf8()..];
+                match ch {
+                    // What follows `-i` in the word is the backup suffix.
+                    'i' | 'I' => {
+                        in_place = true;
+                        break;
+                    }
+                    'e' | 'f' => {
+                        let value = if rest.is_empty() {
+                            i += 1;
+                            a.get(i)?.as_str()
+                        } else {
+                            rest
+                        };
+                        if ch == 'e' {
+                            scripts.push(value);
+                        } else {
+                            script_file = true;
+                        }
+                        break;
+                    }
+                    // GNU's `-l N` (line length) takes a number; BSD's `-l`
+                    // (line buffered) takes none, so only digits are its value.
+                    'l' => {
+                        let next_is_number = a.get(i + 1).is_some_and(|v| {
+                            !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit())
+                        });
+                        if rest.is_empty() && next_is_number {
+                            i += 1;
+                        }
+                        if !rest.bytes().all(|b| b.is_ascii_digit()) {
+                            continue;
+                        }
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+        } else {
+            ops.push(w);
+        }
+        i += 1;
+    }
+    let empty = |w: &str| w.is_empty() || w == "''" || w == "\"\"";
+    // A word the shell may expand into a file name (`$d`, `${f}`, `$(…)`):
+    // read as the script only where no reading makes it a file.
+    let expands = |w: &str| {
+        w.contains('`')
+            || w.char_indices().any(|(j, c)| {
+                c == '$'
+                    && w[j + 1..]
+                        .chars()
+                        .next()
+                        .is_some_and(|n| n.is_ascii_alphanumeric() || matches!(n, '_' | '{' | '('))
+            })
+    };
+    if scripts.is_empty() && !script_file {
+        if in_place && ops.len() >= 2 && empty(ops[0]) && !expands(ops[1]) {
+            // BSD `-i '' script file…`.
+            ops.remove(0);
+        }
+        if !ops.is_empty() {
+            scripts.push(ops.remove(0));
+        }
+    }
+    Some(SedArgs {
+        in_place,
+        script_file,
+        unknown_long,
+        scripts,
+        files: ops,
+    })
+}
+
+/// What `sed` (or `gsed`) writes itself, given its arguments `a`: with
+/// `-i`, `-I`, `-i<suffix>` or `--in-place[=<suffix>]` (or a prefix of
+/// it), the operands after the script; without, nothing (a redirect after
+/// it is the redirect rules' to judge).
+///
+/// `None` when the floor cannot tell: a script file (`-f`, `--file`), a
+/// long option it does not know, a missing value, no script, or a script
+/// that is not plainly [`SedScript::Edits`]. The caller then keeps every
+/// operand a target, as before ([`sed_risk`] asks about a script that
+/// writes or runs something).
+fn sed_writes(a: &[String]) -> Option<Vec<String>> {
+    let args = sed_args(a)?;
+    if args.script_file || args.unknown_long || args.scripts.is_empty() {
+        return None;
+    }
+    // Several `-e` scripts are one program, joined by newlines.
+    if sed_script(&args.scripts.join("\n")).0 != SedScript::Edits {
+        return None;
+    }
+    Some(if args.in_place {
+        args.files.into_iter().map(str::to_string).collect()
+    } else {
+        Vec::new()
+    })
+}
+
+/// Why a sed call's program may write or run something the floor cannot
+/// see: a script file, a `w`, `W` or `e` command or an `s///w`/`s///e`
+/// flag, or a program (the `-e` scripts joined by newlines) it cannot
+/// fully parse.
+fn sed_risk(a: &[String]) -> Option<&'static str> {
+    let args = sed_args(a)?;
+    if args.script_file {
+        return Some("sed runs a script file the floor cannot read");
+    }
+    if args.scripts.is_empty() {
+        return None;
+    }
+    match sed_script(&args.scripts.join("\n")).0 {
+        SedScript::Edits => None,
+        SedScript::WritesOrRuns => Some("sed's script writes a file or runs a command (w, W or e)"),
+        SedScript::Unknown => Some("sed's script is one the floor cannot fully read"),
+    }
+}
+
+/// The files a sed script reads with `r` or `R`.
+fn sed_reads(a: &[String]) -> Vec<String> {
+    sed_args(a)
+        .map(|args| sed_script(&args.scripts.join("\n")).1)
+        .unwrap_or_default()
+}
+
+/// What a sed script does, as [`sed_script`] reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SedScript {
+    /// Only edits the text it reads (prints, deletes, holds, branches,
+    /// reads a file, substitutes without `w` or `e`).
+    Edits,
+    /// A `w`, `W` or `e` command, or an `s///w` or `s///e` flag.
+    WritesOrRuns,
+    /// A command it does not know, or text it cannot parse.
+    Unknown,
+}
+
+/// What the sed script `script` does ([`SedScript`]), with the files its
+/// `r` and `R` commands read (as far as it read them).
+fn sed_script(script: &str) -> (SedScript, Vec<String>) {
+    let mut reads: Vec<String> = Vec::new();
+    let verdict = sed_script_walk(script, &mut reads);
+    (verdict, reads)
+}
+
+fn sed_script_walk(script: &str, reads: &mut Vec<String>) -> SedScript {
+    let c: Vec<char> = script.chars().collect();
+    let n = c.len();
+    // The index after the closing `d` of a part that starts at `i`, a
+    // backslash escaping the next character. `None` when unclosed.
+    let delimited = |mut i: usize, d: char| -> Option<usize> {
+        while i < n {
+            match c[i] {
+                '\\' => i += 2,
+                '\n' => return None,
+                x if x == d => return Some(i + 1),
+                _ => i += 1,
+            }
+        }
+        None
+    };
+    let digits = |mut i: usize| {
+        while i < n && c[i].is_ascii_digit() {
+            i += 1;
+        }
+        i
+    };
+    let blanks = |mut i: usize| {
+        while i < n && matches!(c[i], ' ' | '\t') {
+            i += 1;
+        }
+        i
+    };
+    // One address at `i`: its end, `i` itself when there is none, `None`
+    // when it does not parse.
+    let address = |i: usize| -> Option<usize> {
+        if i >= n {
+            return Some(i);
+        }
+        let mut j = match c[i] {
+            d if d.is_ascii_digit() => {
+                let j = digits(i);
+                if j < n && c[j] == '~' {
+                    digits(j + 1)
+                } else {
+                    j
+                }
+            }
+            '$' => i + 1,
+            '/' => delimited(i + 1, '/')?,
+            '\\' => {
+                let d = *c.get(i + 1)?;
+                if matches!(d, '\\' | '\n') {
+                    return None;
+                }
+                delimited(i + 2, d)?
+            }
+            _ => return Some(i),
+        };
+        if matches!(c[i], '/' | '\\') {
+            while j < n && matches!(c[j], 'I' | 'M') {
+                j += 1;
+            }
+        }
+        Some(j)
+    };
+    let mut i = 0;
+    loop {
+        while i < n && matches!(c[i], ' ' | '\t' | '\n' | ';' | '}') {
+            i += 1;
+        }
+        if i >= n {
+            return SedScript::Edits;
+        }
+        if c[i] == '#' {
+            while i < n && c[i] != '\n' {
+                i += 1;
+            }
+            continue;
+        }
+        let start = i;
+        let Some(after) = address(i) else {
+            return SedScript::Unknown;
+        };
+        i = blanks(after);
+        if after > start && i < n && c[i] == ',' {
+            i = blanks(i + 1);
+            let second = if i < n && matches!(c[i], '+' | '~') {
+                digits(i + 1)
+            } else {
+                match address(i) {
+                    Some(j) => j,
+                    None => return SedScript::Unknown,
+                }
+            };
+            if second == i || (matches!(c[i], '+' | '~') && second == i + 1) {
+                return SedScript::Unknown;
+            }
+            i = blanks(second);
+        }
+        while i < n && c[i] == '!' {
+            i = blanks(i + 1);
+        }
+        if i >= n {
+            return SedScript::Unknown;
+        }
+        let cmd = c[i];
+        i += 1;
+        let to = |mut i: usize, stops: &[char]| {
+            while i < n && !stops.contains(&c[i]) {
+                i += 1;
+            }
+            i
+        };
+        match cmd {
+            '{' => continue,
+            '=' | 'd' | 'D' | 'g' | 'G' | 'h' | 'H' | 'n' | 'N' | 'p' | 'P' | 'x' | 'z' | 'F' => {}
+            'l' | 'L' | 'q' | 'Q' => i = digits(blanks(i)),
+            // A label ends at a blank, `;` or the line's end; what follows
+            // must end the command.
+            ':' | 'b' | 't' | 'T' => i = to(blanks(i), &[';', '\n', ' ', '\t']),
+            // `r`/`R` read a file, and its name runs to the end of the line,
+            // as the text of `a`, `i` and `c` does.
+            'r' | 'R' | 'a' | 'i' | 'c' => {
+                let from = i;
+                while i < n && c[i] != '\n' {
+                    i += if c[i] == '\\' { 2 } else { 1 };
+                }
+                if matches!(cmd, 'r' | 'R') {
+                    let name: String = c[from..i.min(n)].iter().collect();
+                    let name = name.trim();
+                    if !name.is_empty() {
+                        reads.push(name.to_string());
+                    }
+                }
+            }
+            's' | 'y' => {
+                let Some(&d) = c.get(i) else {
+                    return SedScript::Unknown;
+                };
+                if matches!(d, '\\' | '\n') {
+                    return SedScript::Unknown;
+                }
+                let Some(j) = delimited(i + 1, d).and_then(|j| delimited(j, d)) else {
+                    return SedScript::Unknown;
+                };
+                i = j;
+                if cmd == 's' {
+                    while i < n && matches!(c[i], 'g' | 'p' | 'i' | 'I' | 'm' | 'M' | '0'..='9') {
+                        i += 1;
+                    }
+                    // The `w` flag writes a file, `e` runs the result.
+                    if i < n && matches!(c[i], 'w' | 'e') {
+                        return SedScript::WritesOrRuns;
+                    }
+                }
+            }
+            'w' | 'W' | 'e' => return SedScript::WritesOrRuns,
+            // `v` and anything unknown.
+            _ => return SedScript::Unknown,
+        }
+        i = blanks(i);
+        if i < n && !matches!(c[i], ';' | '\n' | '}' | '#') {
+            return SedScript::Unknown;
+        }
+    }
 }
 
 /// git's global options that take a value as the next word.
@@ -2842,6 +3269,26 @@ fn secret_read_word(word: &str, cwd: Option<&Path>, ctx: &Context, out: &mut Fou
     match creds.iter().find(|p| !kept(p)) {
         None => {}
         Some(key) => found_with_target(out, Category::SecretRead, reason, key.clone()),
+    }
+}
+
+/// A sed call's script: one that writes a file or runs a command the
+/// floor cannot see (`w`, `W`, `e`, an `s///w` or `s///e` flag, a `-f`
+/// script file) asks and is never answered by auto-approve; the files its
+/// `r` and `R` commands read get the credential-file check.
+fn sed_program(s: &Seg, h: &Head, ctx: &Context, out: &mut Found) {
+    let Some(prog) = prog_name(s, h) else {
+        return;
+    };
+    if !matches!(prog.as_str(), "sed" | "gsed") {
+        return;
+    }
+    let a = args(s, h);
+    for f in sed_reads(a) {
+        secret_read_word(&f, s.cwd.as_deref(), ctx, out);
+    }
+    if let Some(why) = sed_risk(a) {
+        never_auto(out, Category::OpaqueCommand, why.to_string());
     }
 }
 
@@ -4318,7 +4765,13 @@ fn outside_write_targets(s: &Seg, h: &Head) -> Vec<String> {
             ))),
             "mkdir" => out.extend(owned(positional(a, &["-m", "--mode"]))),
             "truncate" => out.extend(owned(positional(a, &["-s", "-r", "--size", "--reference"]))),
-            "sed" | "gsed" | "perl" => out.extend(in_place_files(&prog, a)),
+            // What sed writes, read as [`sed_writes`] reads it (long options
+            // by prefix); when it cannot tell, every operand.
+            "sed" | "gsed" => match sed_writes(a) {
+                Some(files) => out.extend(files),
+                None => out.extend(owned(operands(a))),
+            },
+            "perl" => out.extend(in_place_files(&prog, a)),
             "curl" => out.extend(
                 option_values(a, &["-o", "--output", "--output-dir"])
                     .into_iter()
@@ -4919,6 +5372,69 @@ fn private_dest(h: &str) -> Option<&'static str> {
         Some(IpScope::Private) => Some("a private address"),
         _ => None,
     }
+}
+
+/// A private, link-local or cloud metadata destination named anywhere in
+/// `text` (an MCP tool's argument): a URL's host, or a bare word that is
+/// an address in any spelling the network tools accept or a dotted
+/// metadata name (`169.254.169.254`, `2852039166`, `[fd00:ec2::254]`,
+/// `metadata.google.internal`). A bare word without a dot or `:` is a
+/// host only as a whole address number. One line, or `None`.
+pub(crate) fn private_destination_in(text: &str) -> Option<String> {
+    for word in text
+        .split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | '(' | ')' | '<' | '>'))
+    {
+        if word.is_empty() {
+            continue;
+        }
+        // A bare word with no dot or `:` is a host only as one whole
+        // address number (`2852039166`, `0xa9fea9fe`), never a short
+        // number or a plain word.
+        let whole_number = word.len() >= 9 && word.chars().all(|c| c.is_ascii_digit())
+            || word.to_ascii_lowercase().starts_with("0x");
+        if !word.contains("://") && !word.contains(['.', ':']) && !whole_number {
+            continue;
+        }
+        if let Dest::Host(h) = url_host(word)
+            && let Some(what) = private_dest(&h)
+        {
+            return Some(format!("names {h}, {what}"));
+        }
+    }
+    None
+}
+
+/// A login, startup or key place named in `text`, relative or not: a
+/// last part that is one of [`PERSIST_FILES`] (`.bashrc`, `.zshrc`,
+/// `authorized_keys`...), or a path through `.ssh/`, a login folder of
+/// [`PERSIST_HOME_DIRS`] (`LaunchAgents/`), `.git/hooks/`, `.govrun/` or
+/// `/etc/`. One line, or `None`.
+pub(crate) fn startup_or_key_place_in(text: &str) -> Option<String> {
+    let lower = text.replace('\\', "/").to_ascii_lowercase();
+    let folders: Vec<String> = PERSIST_HOME_DIRS
+        .iter()
+        .filter_map(|d| d.rsplit('/').next())
+        .map(|d| format!("{}/", d.to_ascii_lowercase()))
+        .chain([".ssh/", ".git/hooks/", ".govrun/", "/etc/"].map(String::from))
+        .collect();
+    if let Some(f) = folders.iter().find(|f| lower.contains(f.as_str())) {
+        return Some(format!("names a path through {f}"));
+    }
+    let names: Vec<&str> = PERSIST_FILES
+        .iter()
+        .filter_map(|f| f.rsplit('/').next())
+        .collect();
+    for word in lower.split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',')) {
+        let last = word
+            .trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .unwrap_or(word);
+        if names.contains(&last) {
+            return Some(format!("names {word}, a login or startup file"));
+        }
+    }
+    None
 }
 
 /// True when the user's own `[egress] allow` writes the address `h`

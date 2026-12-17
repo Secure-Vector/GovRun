@@ -9,6 +9,11 @@
 
 ### Governance
 
+- Auto-approve asks less for ordinary work and still asks for a security concern:
+  - A tool on an approved MCP server with no rule runs without an ask. It still asks when an argument reads as a destructive command, carries a secret, names a private or cloud metadata address, a startup file or a key folder, holds code that deletes or starts processes, or a destructive SQL statement, or when the tool's name says delete, drop, destroy, merge, push or deploy.
+  - A `sed` script such as `sed '1d;$d' file` is read as a script, not as a file to write. A script that writes or runs a command asks.
+  - A whole-file rewrite is noted in the audit and no longer asks.
+- Running a script written this session asks every time, as before.
 - Tool calls to an MCP server read apart from GovRun's own tools: `mcp <server> · <tool>` in the governance section, the timeline, the receipt and the ask. The Tool Calls header counts them: `Tool Calls (12 · 5 external)`.
 - An ask says why it asked on its live line (`ask · bash · rm -rf build · policy rule 2: deletes`).
 

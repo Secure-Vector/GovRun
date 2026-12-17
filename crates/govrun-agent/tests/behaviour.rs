@@ -249,6 +249,68 @@ async fn whole_rewrite_asks_over_eighty_percent() {
     assert_eq!(rig.read("big.txt"), small);
 }
 
+/// Under auto-approve a whole rewrite does not pause: it is noted (a
+/// `behaviour:whole-rewrite` row reading `note · …`, a note for the model
+/// and the transcript) and the write goes ahead. Every edit is
+/// checkpointed. The other asking rules still ask.
+#[tokio::test]
+async fn whole_rewrite_is_a_note_under_auto_approve() {
+    let long: String = (0..250).map(|i| format!("line {i}\n")).collect();
+    let fresh: String = (0..250).map(|i| format!("other {i}\n")).collect();
+    let rig = Rig::new(vec![
+        Ok(tools(
+            "",
+            &[("w1", "write", json!({"path": "big.txt", "content": fresh}))],
+        )),
+        Ok(text("Okay.")),
+    ]);
+    rig.file("big.txt", &long);
+    let agent = rig.agent(Setup {
+        policy: govrun_govern::Policy::parse("[gate]\nauto_approve = true\n").unwrap(),
+        ..Setup::default()
+    });
+    let (_a, _r) = answering(agent, "rewrite big.txt", &rig, false).await;
+    assert!(rig.observer.asks().is_empty(), "{:?}", rig.observer.asks());
+    assert_eq!(rig.read("big.txt"), fresh);
+    let f = flags(&rig);
+    assert!(
+        f.iter().any(|(id, w)| id == "whole-rewrite"
+            && w.starts_with("note · big.txt: replaces 100% of 250 lines")),
+        "{f:?}"
+    );
+    assert!(
+        !f.iter()
+            .any(|(id, w)| id == "whole-rewrite" && w.starts_with("ask · "))
+    );
+
+    // Another asking rule (check-bypass) still asks under auto-approve.
+    let rig = Rig::new(vec![
+        Ok(tools(
+            "",
+            &[(
+                "b1",
+                "bash",
+                json!({"command": "git commit --no-verify -m wip"}),
+            )],
+        )),
+        Ok(text("Okay.")),
+    ]);
+    let agent = rig.agent(Setup {
+        policy: govrun_govern::Policy::parse("[gate]\nauto_approve = true\n").unwrap(),
+        ..Setup::default()
+    });
+    let (_a, _r) = answering(agent, "ship it", &rig, false).await;
+    let asks = rig.observer.asks();
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    assert!(
+        asks[0]
+            .reason
+            .as_deref()
+            .unwrap_or("")
+            .starts_with("check-bypass · ")
+    );
+}
+
 fn board(run: bool) -> GoalSlot {
     Arc::new(Mutex::new(GoalBoard {
         run,

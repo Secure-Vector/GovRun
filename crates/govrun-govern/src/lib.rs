@@ -1045,7 +1045,9 @@ pub const NEVER_AUTO: &[&str] = &[
     "publishing: npm, cargo, pypi, gem, docker push, gh release",
     "git reset --hard, checkout --, restore, stash drop or clear, branch -D",
     "running a script this session wrote (python t.py, ./p.sh)",
-    "a hook's or a behaviour rule's ask",
+    "an MCP tool with no rule whose name or arguments look destructive",
+    "a sed program that writes, runs or cannot be read (w, W, e, -f); a redirect into $(...)",
+    "a hook's or a behaviour rule's ask (whole-rewrite is a note)",
     "every block and every policy deny (never asks)",
 ];
 
@@ -1300,6 +1302,24 @@ pub fn web_question(host: &str, url: &str) -> String {
 
 /// The reason an MCP call with no rule asks.
 pub const MCP_NO_RULE: &str = "an MCP server's tool with no rule";
+
+/// The reason an MCP call with no rule carries when auto-approve answered
+/// that default ask (its `Verdict` row reads `allowed · auto`).
+pub const MCP_NO_RULE_AUTO: &str = "an MCP server's tool with no rule, answered by auto-approve";
+
+/// The shell shapes that keep an MCP call's no-rule ask under
+/// auto-approve when any argument shows one: [`NEVER_AUTO_SHAPES`] and
+/// the shapes the built-in policy denies for a shell call.
+pub const MCP_CONCERN_SHAPES: &[govrun_tools::ShapeClass] = &[
+    govrun_tools::ShapeClass::ForceDelete,
+    govrun_tools::ShapeClass::ForcePush,
+    govrun_tools::ShapeClass::Publish,
+    govrun_tools::ShapeClass::Discard,
+    govrun_tools::ShapeClass::Privilege,
+    govrun_tools::ShapeClass::NetworkExec,
+    govrun_tools::ShapeClass::PipedExec,
+    govrun_tools::ShapeClass::HistoryRewrite,
+];
 
 /// The effect of a verdict in a mode.
 pub fn effect_for(
@@ -1710,12 +1730,12 @@ impl Gate {
         lock(&self.state).floor_targets.remove(call_id)
     }
 
-    fn floor_check_with(
+    /// Runs `f` with the floor's context for a call now.
+    fn with_floor_ctx<R>(
         &self,
-        intent: &Intent,
-        input: &Value,
         write_roots: &[PathBuf],
-    ) -> Option<Hit> {
+        f: impl FnOnce(&govrun_floor::Context) -> R,
+    ) -> R {
         let workspace = self.workspace_canon.as_ref().unwrap_or(&self.workspace);
         let (egress_allow, acknowledged) = self.floor_lists();
         let read_roots = self.floor_read_roots_now();
@@ -1732,37 +1752,154 @@ impl Gate {
             read_roots: &read_roots,
             secret_grants: &secret_grants,
         };
-        if intent.kind == ToolKind::Mcp {
-            // Each string argument that looks like a command, a path or a
-            // URL is checked as bash, write or fetch would be.
-            let (checks, unchecked) = mcp_floor_inputs(input);
-            // The gravest hit across every argument (a Block before an Ask).
-            let rank = |h: &Hit| {
-                (
-                    h.tier() != Tier::Block,
-                    Category::ALL.iter().position(|c| *c == h.category()),
-                )
-            };
-            if let Some(hit) = checks
-                .iter()
-                .filter_map(|(tool, v)| govrun_floor::check(tool, v, &ctx))
-                .min_by_key(rank)
-            {
-                return Some(hit);
+        f(&ctx)
+    }
+
+    fn floor_check_with(
+        &self,
+        intent: &Intent,
+        input: &Value,
+        write_roots: &[PathBuf],
+    ) -> Option<Hit> {
+        self.with_floor_ctx(write_roots, |ctx| {
+            if intent.kind == ToolKind::Mcp {
+                // Each string argument that looks like a command, a path or
+                // a URL is checked as bash, write or fetch would be.
+                let inputs = mcp_floor_inputs(input);
+                // A secret-shaped value handed to a tool leaves the machine
+                // as a shell call carrying it would: refused.
+                if inputs
+                    .lines
+                    .iter()
+                    .any(|(l, _)| govrun_core::secrets::redact(l).1 > 0)
+                {
+                    return Some(Hit::new(
+                        Category::SecretExfiltration,
+                        "hands a secret-shaped value to an MCP tool",
+                    ));
+                }
+                // The gravest hit across every argument (a Block before an
+                // Ask); between equal hits, one auto-approve never answers.
+                let rank = |h: &Hit| {
+                    (
+                        h.tier() != Tier::Block,
+                        Category::ALL.iter().position(|c| *c == h.category()),
+                        h.auto_allowed(),
+                    )
+                };
+                // A string read as bash only for its operators (its key
+                // names no command) is text: [`govrun_floor::check_text`].
+                if let Some(hit) = inputs
+                    .checks
+                    .iter()
+                    .filter_map(|(tool, v, text)| {
+                        if *text {
+                            govrun_floor::check_text(tool, v, ctx)
+                        } else {
+                            govrun_floor::check(tool, v, ctx)
+                        }
+                    })
+                    .min_by_key(rank)
+                {
+                    return Some(hit);
+                }
+                // What the floor could not read is never a silent pass.
+                return inputs.unchecked.then(|| {
+                    Hit::new(
+                        Category::OpaqueCommand,
+                        "an MCP call's arguments are too many, too deep or too long to check",
+                    )
+                });
             }
-            // What the floor could not read is never a silent pass.
-            return unchecked.then(|| {
-                Hit::new(
-                    Category::OpaqueCommand,
-                    "an MCP call's arguments are too many, too deep or too long to check",
-                )
-            });
+            let floor_input = floor_input(intent, input);
+            if floor_input.is_null() {
+                return None;
+            }
+            govrun_floor::check(intent.kind.name(), &floor_input, ctx)
+        })
+    }
+
+    /// Why an MCP call no rule decides still asks under auto-approve:
+    /// some string argument, whatever its key and whether or not it holds
+    /// an operator, read as a shell line, shows what auto-approve never
+    /// answers for a shell call. That is any floor finding auto-approve
+    /// would not answer, an `opaque-command` finding (text under a key
+    /// that names no command is forgiven only the program-name finding,
+    /// [`govrun_floor::check_text`]), or a shell shape in
+    /// [`MCP_CONCERN_SHAPES`]. Arguments past the caps are a reason too.
+    /// `None`: nothing found, and the default ask may be answered.
+    fn mcp_shell_concern(&self, input: &Value, write_roots: &[PathBuf]) -> Option<String> {
+        let inputs = mcp_floor_inputs(input);
+        if inputs.unchecked {
+            return Some("arguments too many, too deep or too long to check".to_string());
         }
-        let floor_input = floor_input(intent, input);
-        if floor_input.is_null() {
-            return None;
-        }
-        govrun_floor::check(intent.kind.name(), &floor_input, &ctx)
+        let ws = self.workspace_canon.as_ref().unwrap_or(&self.workspace);
+        self.with_floor_ctx(write_roots, |ctx| {
+            inputs
+                .lines
+                .iter()
+                .find_map(|(line, key)| {
+                    let text = &!mcp_command_key(key);
+                    // Code under a code-like key: never answered for the user. A
+                    // value with no newline, `(`, `;`, `=` or blank (`US`,
+                    // `github`) is a name, not code.
+                    if matches!(
+                        key.as_str(),
+                        "python" | "python_code" | "code" | "script" | "eval" | "source"
+                    ) && line.contains(['\n', '(', ';', '=', ' '])
+                    {
+                        return Some(format!("a `{key}` argument holds code"));
+                    }
+                    // Code that starts processes, removes trees or loads code,
+                    // under any key.
+                    if let Some(m) = MCP_CODE_MARKERS.iter().find(|m| line.contains(*m)) {
+                        return Some(format!("an argument holds code that uses {m}"));
+                    }
+                    if let Some(w) = govrun_floor::private_destination_in(line) {
+                        return Some(w);
+                    }
+                    if let Some(w) = govrun_floor::startup_or_key_place_in(line) {
+                        return Some(w);
+                    }
+                    if let Some(w) = sql_statement(line) {
+                        return Some(format!("a destructive SQL statement ({w})"));
+                    }
+                    let v = serde_json::json!({ "command": line, "argv": shell_words(line) });
+                    let hit = if *text {
+                        govrun_floor::check_text("bash", &v, ctx)
+                    } else {
+                        govrun_floor::check("bash", &v, ctx)
+                    };
+                    if let Some(h) = hit
+                        && (!h.auto_allowed()
+                            || (!*text && h.category() == Category::OpaqueCommand))
+                    {
+                        return Some(format!("{}: {}", h.category().name(), h.reason()));
+                    }
+                    // A program in an expansion, or an interpreter handed inline
+                    // code, under any key.
+                    if let Some(why) = govrun_floor::command_position_concern(line) {
+                        return Some(why);
+                    }
+                    let shape = govrun_tools::Shape::of_in(line, ws, ws);
+                    shape
+                        .classes
+                        .iter()
+                        .find(|c| MCP_CONCERN_SHAPES.contains(c))
+                        .map(|c| format!("a {} shell shape", c.label()))
+                })
+                // The backstop: every string value as one line, read for
+                // destructive shapes only (no opaque or program-name finding,
+                // so prose and page JavaScript do not ask).
+                .or_else(|| {
+                    let joined = inputs.joined.as_deref()?;
+                    govrun_tools::Shape::of_in(joined, ws, ws)
+                        .classes
+                        .iter()
+                        .find(|c| MCP_CONCERN_SHAPES.contains(c))
+                        .map(|c| format!("the arguments together read as a {} command", c.label()))
+                })
+        })
     }
 
     /// Records a floor hit and turns it into the gate's answer: Block
@@ -2357,10 +2494,31 @@ impl Gate {
         }
         let (mut verdict, mut source, mut reason) = decide(hook.as_ref(), app.as_ref(), local);
         // Third-party code acting for the user: an MCP call no rule
-        // decided asks.
+        // decided asks. Under auto-approve it is answered `allow` (below,
+        // `allowed · auto`) unless something stricter decides on the way:
+        // only a running server's tools reach the gate, and a server runs
+        // only once the user approved it. A hook's ask, the user's own
+        // `/permissions mcp:<server> ask` and a deny are not this default.
+        // The ask stays when any argument, read as a shell line, shows what
+        // auto-approve never answers ([`Gate::mcp_shell_concern`]).
+        let mut mcp_auto = false;
         if intent.kind == ToolKind::Mcp && source == Source::Default {
-            verdict = VerdictKind::Ask;
-            reason = Some(MCP_NO_RULE.to_string());
+            let concern = if self.auto_approve() {
+                mcp_destructive_tool_word(&intent.summary)
+                    .map(|w| format!("the tool's name says {w}"))
+                    .or_else(|| self.mcp_shell_concern(input, &write_roots))
+            } else {
+                None
+            };
+            if self.auto_approve() && concern.is_none() {
+                mcp_auto = true;
+            } else {
+                verdict = VerdictKind::Ask;
+                reason = Some(match concern {
+                    Some(c) => format!("{MCP_NO_RULE} · auto-approve leaves it: {c}"),
+                    None => MCP_NO_RULE.to_string(),
+                });
+            }
         }
         // The user's setting for this session: it tightens freely; its
         // `allow` loosens only what nothing but the default decided.
@@ -2504,14 +2662,20 @@ impl Gate {
                 return self.floor_decision(call_id, intent, hit);
             }
         }
-        // The floor's ask answered by auto-approve, and nothing below
-        // stricter: `allowed · auto`.
-        if floor_auto && verdict == VerdictKind::Allow {
+        // The floor's ask, or the MCP no-rule ask, answered by
+        // auto-approve, and nothing below stricter: `allowed · auto`.
+        let mcp_auto = mcp_auto && source == Source::Default;
+        if (floor_auto || mcp_auto) && verdict == VerdictKind::Allow {
+            // The MCP default answered says so, apart from other
+            // `allowed · auto` rows.
+            if mcp_auto {
+                reason = Some(MCP_NO_RULE_AUTO.to_string());
+            }
             self.emit(EventKind::Verdict {
                 tool: tool.to_string(),
                 verdict,
                 rule: Some(AUTO_RULE.to_string()),
-                reason: None,
+                reason: mcp_auto.then(|| MCP_NO_RULE_AUTO.to_string()),
             });
             lock(&self.state).calls.insert(call_id.to_string(), None);
             return GateDecision {
@@ -4103,17 +4267,15 @@ pub const SPEND_CHECK_RULE: &str = "spend-check";
 /// `shell`, `run`, `exec`; any case, any depth) is checked as bash: the
 /// sibling `command` string first, then each element shell-quoted, so
 /// `{"command": "rm", "args": ["-rf", "~"]}` and `["-c", "rm -rf ~"]` read
-/// as the shell would run them.
-fn mcp_floor_inputs(input: &Value) -> (Vec<(&'static str, Value)>, bool) {
+/// as the shell would run them. Each check carries whether it is bash
+/// only for the operators in it (its key names no command): such a
+/// string is text, and its `opaque-command` ask is one auto-approve may
+/// answer ([`Hit::for_text_not_command`]).
+fn mcp_floor_inputs(input: &Value) -> McpInputs {
     const MAX_STRINGS: usize = 256;
     const MAX_DEPTH: usize = 32;
     const MAX_LEN: usize = 64 * 1024;
-    fn command_key(key: &str) -> bool {
-        matches!(
-            key,
-            "args" | "argv" | "cmd" | "command" | "code" | "script" | "shell" | "run" | "exec"
-        )
-    }
+    use mcp_command_key as command_key;
     /// `w` as one POSIX shell word: single-quoted, a `'` written `'\''`.
     fn quote(w: &str) -> String {
         format!("'{}'", w.replace('\'', "'\\''"))
@@ -4137,15 +4299,41 @@ fn mcp_floor_inputs(input: &Value) -> (Vec<(&'static str, Value)>, bool) {
             Value::String(s) if out.len() >= MAX_STRINGS || s.len() > MAX_LEN => {
                 *unchecked = true;
             }
-            Value::String(s) => out.push((key.to_ascii_lowercase(), s)),
+            Value::String(s) => {
+                // A string of arguments beside a program: split into words
+                // and read with it (`{"command": "git push", "args":
+                // "--force"}`).
+                if let Some(p) = program
+                    && matches!(
+                        key.to_ascii_lowercase().as_str(),
+                        "args" | "arguments" | "argv"
+                    )
+                {
+                    let joined = shell_words(p)
+                        .into_iter()
+                        .chain(shell_words(s))
+                        .map(|w| quote(&w))
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    if joined.len() > MAX_LEN {
+                        *unchecked = true;
+                    } else {
+                        lists.push(joined);
+                    }
+                }
+                out.push((key.to_ascii_lowercase(), s))
+            }
             Value::Array(a) => {
                 if command_key(&key.to_ascii_lowercase()) {
                     // The program first, then every element quoted, so
                     // `["-c", "rm -rf ~"]` stays `-c` and one body.
+                    // The sibling command is split into its own words first
+                    // (`{"command": "git push", "args": ["--force"]}`).
                     let words: Vec<String> = program
                         .into_iter()
-                        .chain(a.iter().filter_map(Value::as_str))
-                        .map(quote)
+                        .flat_map(shell_words)
+                        .chain(a.iter().filter_map(Value::as_str).map(str::to_string))
+                        .map(|w| quote(&w))
                         .collect();
                     if words.len() > 1 {
                         let joined = words.join(" ");
@@ -4162,10 +4350,27 @@ fn mcp_floor_inputs(input: &Value) -> (Vec<(&'static str, Value)>, bool) {
             Value::Object(m) => {
                 let program = m
                     .iter()
-                    .find(|(k, _)| matches!(k.to_ascii_lowercase().as_str(), "command" | "cmd"))
+                    .find(|(k, _)| {
+                        matches!(
+                            k.to_ascii_lowercase().as_str(),
+                            "command" | "cmd" | "program" | "executable"
+                        )
+                    })
                     .and_then(|(_, v)| v.as_str());
                 m.iter().for_each(|(k, x)| {
-                    let program = program.filter(|_| !matches!(x, Value::String(_)));
+                    // A key is text a tool is handed too (`{"rm -rf ~": 1}`).
+                    if out.len() >= MAX_STRINGS || k.len() > MAX_LEN {
+                        *unchecked = true;
+                    } else {
+                        out.push((String::new(), k.as_str()));
+                    }
+                    // The program reaches its arguments: a list or object, or
+                    // a string under an arguments key.
+                    let args_key = matches!(
+                        k.to_ascii_lowercase().as_str(),
+                        "args" | "arguments" | "argv"
+                    );
+                    let program = program.filter(|_| args_key || !matches!(x, Value::String(_)));
                     walk(x, k, program, depth + 1, out, lists, unchecked)
                 })
             }
@@ -4176,34 +4381,260 @@ fn mcp_floor_inputs(input: &Value) -> (Vec<(&'static str, Value)>, bool) {
     let mut lists = Vec::new();
     let mut unchecked = false;
     walk(input, "", None, 0, &mut strings, &mut lists, &mut unchecked);
-    let bash = |t: &str| {
+    // Every string value in order, split into words, as one line: a
+    // command whose arguments sit elsewhere in the call.
+    fn values<'a>(v: &'a Value, depth: usize, out: &mut Vec<&'a str>) {
+        if depth > MAX_DEPTH || out.len() >= MAX_STRINGS {
+            return;
+        }
+        match v {
+            Value::String(s) if s.len() <= MAX_LEN => out.push(s),
+            Value::Array(a) => a.iter().for_each(|x| values(x, depth + 1, out)),
+            Value::Object(m) => m.values().for_each(|x| values(x, depth + 1, out)),
+            _ => {}
+        }
+    }
+    let mut all = Vec::new();
+    values(input, 0, &mut all);
+    let joined = all
+        .iter()
+        .flat_map(|s| shell_words(s))
+        .map(|w| quote(&w))
+        .collect::<Vec<_>>()
+        .join(" ");
+    // The third field: checked as bash only for the operators in it, not
+    // for its key (see [`Hit::for_text_not_command`]).
+    let bash = |t: &str, text: bool| {
         (
             "bash",
             serde_json::json!({ "command": t, "argv": shell_words(t) }),
+            text,
         )
     };
-    let mut out: Vec<(&'static str, Value)> = lists.iter().map(|l| bash(l)).collect();
+    let mut out: Vec<(&'static str, Value, bool)> = lists.iter().map(|l| bash(l, false)).collect();
+    // Every string and argument list as a shell line, for
+    // [`Gate::mcp_shell_concern`]: whether it is text (its key names no
+    // command).
+    let mut lines: Vec<(String, String)> = lists
+        .iter()
+        .map(|l| (l.clone(), "args".to_string()))
+        .collect();
     for (key, s) in strings {
         let t = s.trim();
+        lines.push((t.to_string(), key.clone()));
         let lower = t.to_ascii_lowercase();
         if lower.starts_with("http://") || lower.starts_with("https://") {
-            out.push(("fetch", serde_json::json!({ "url": t })));
+            out.push(("fetch", serde_json::json!({ "url": t }), false));
             continue;
         }
-        let commandish = command_key(&key)
-            || ["|", "&&", ";", "$(", "`", ">"]
-                .iter()
-                .any(|op| t.contains(op));
-        if commandish {
-            out.push(bash(t));
+        let by_key = command_key(&key);
+        let by_operator = ["|", "&&", ";", "$(", "`", ">"]
+            .iter()
+            .any(|op| t.contains(op));
+        if by_key || by_operator {
+            out.push(bash(t, !by_key));
         }
         let pathish = !t.contains('\n')
             && (t.contains('/') || t.contains('\\') || t.starts_with('~') || t.starts_with('.'));
         if pathish {
-            out.push(("mcp_path", serde_json::json!({ "paths": [t] })));
+            out.push(("mcp_path", serde_json::json!({ "paths": [t] }), false));
         }
     }
-    (out, unchecked)
+    McpInputs {
+        checks: out,
+        lines,
+        joined: (joined.len() <= MAX_LEN).then_some(joined),
+        unchecked,
+    }
+}
+
+/// Whether an MCP argument under `key` (lower-cased) is a command or
+/// program text by its key.
+fn mcp_command_key(key: &str) -> bool {
+    matches!(
+        key,
+        "args"
+            | "argv"
+            | "cmd"
+            | "command"
+            | "code"
+            | "script"
+            | "shell"
+            | "run"
+            | "exec"
+            | "bash"
+            | "sh"
+            | "cmdline"
+            | "command_line"
+            | "shell_command"
+            | "program"
+            | "executable"
+            | "arguments"
+            | "python"
+            | "python_code"
+            | "source"
+            | "sql"
+            | "query"
+            | "eval"
+    )
+}
+
+/// Code that starts a process, removes a tree or loads code at run time:
+/// under any MCP key it keeps the no-rule ask.
+const MCP_CODE_MARKERS: &[&str] = &[
+    "child_process",
+    "execSync",
+    "spawnSync",
+    "rmSync",
+    "rmtree",
+    "__import__",
+    "os.system",
+    "subprocess",
+    "eval(",
+    "Function(",
+];
+
+/// A destructive SQL statement shape in `text`, any case: `DROP TABLE`
+/// (or `DATABASE`, `SCHEMA`, `INDEX`, `VIEW`, `USER`, `ROLE`), `TRUNCATE
+/// TABLE` or a text that starts with `TRUNCATE`, `DELETE FROM`, a text
+/// that starts with `DELETE <word>`, `ALTER TABLE` (or `DATABASE`, `USER`,
+/// `ROLE`), `GRANT … TO`, and `UPDATE <x> SET` with no `WHERE`. Prose such
+/// as `how to drop a table` is none.
+fn sql_statement(text: &str) -> Option<&'static str> {
+    let w: Vec<String> = text
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .filter(|w| !w.is_empty())
+        .map(str::to_ascii_uppercase)
+        .collect();
+    let next = |i: usize| w.get(i + 1).map(String::as_str).unwrap_or("");
+    let first = w.first().map(String::as_str).unwrap_or("");
+    if first == "TRUNCATE" {
+        return Some("TRUNCATE");
+    }
+    if first == "DELETE" && w.len() > 1 {
+        return Some("DELETE");
+    }
+    // Redis: the whole value.
+    if matches!(first, "FLUSHALL" | "FLUSHDB")
+        && w[1..]
+            .iter()
+            .all(|t| matches!(t.as_str(), "ASYNC" | "SYNC"))
+    {
+        return Some("FLUSH");
+    }
+    for (i, x) in w.iter().enumerate() {
+        match x.as_str() {
+            "DROP"
+                if matches!(
+                    next(i),
+                    "TABLE"
+                        | "DATABASE"
+                        | "SCHEMA"
+                        | "INDEX"
+                        | "VIEW"
+                        | "USER"
+                        | "ROLE"
+                        | "FUNCTION"
+                        | "PROCEDURE"
+                        | "TRIGGER"
+                ) =>
+            {
+                return Some("DROP");
+            }
+            "TRUNCATE" if next(i) == "TABLE" => return Some("TRUNCATE"),
+            "DELETE" if next(i) == "FROM" => return Some("DELETE FROM"),
+            "ALTER" if matches!(next(i), "TABLE" | "DATABASE" | "USER" | "ROLE") => {
+                return Some("ALTER");
+            }
+            "GRANT" if w[i + 1..].iter().any(|t| t == "TO") => return Some("GRANT"),
+            "REVOKE" if w[i + 1..].iter().any(|t| t == "FROM") => return Some("REVOKE"),
+            "COPY"
+                if w[i + 1..]
+                    .windows(2)
+                    .any(|p| p[0] == "TO" && p[1] == "PROGRAM") =>
+            {
+                return Some("COPY TO PROGRAM");
+            }
+            "UPDATE"
+                if w.get(i + 2).is_some_and(|t| t == "SET")
+                    && !w[i..].iter().any(|t| t == "WHERE") =>
+            {
+                return Some("UPDATE without WHERE");
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The destructive word an MCP tool's name holds: the tool's part of
+/// `<server>.<tool>` (the server's name is not read), split at `.`, `_`,
+/// `-` and camelCase, lower-cased; a word matches a part that is it or
+/// starts with it (`deleterepository`, `DELETEREPO`), never one inside a
+/// part (`list_skills`). `dropdown` is not `drop`. `None` for none.
+pub fn mcp_destructive_tool_word(summary: &str) -> Option<&'static str> {
+    const WORDS: &[&str] = &[
+        "delete",
+        "destroy",
+        "drop",
+        "purge",
+        "wipe",
+        "truncate",
+        "erase",
+        "kill",
+        "uninstall",
+        "rmdir",
+        "rm",
+        "remove",
+        "reset",
+        "revoke",
+        "force",
+        "merge",
+        "push",
+        "publish",
+        "deploy",
+        "unlink",
+        "trash",
+        "terminate",
+        "flush",
+        "overwrite",
+    ];
+    let tool = summary.split_once('.').map_or(summary, |(_, t)| t);
+    let mut parts: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut prev_lower = false;
+    for c in tool.chars() {
+        if !c.is_alphanumeric() {
+            parts.push(std::mem::take(&mut cur));
+            prev_lower = false;
+            continue;
+        }
+        if c.is_uppercase() && prev_lower {
+            parts.push(std::mem::take(&mut cur));
+        }
+        prev_lower = c.is_lowercase() || c.is_ascii_digit();
+        cur.extend(c.to_lowercase());
+    }
+    parts.push(cur);
+    parts
+        .iter()
+        .filter(|p| !p.starts_with("dropdown"))
+        .find_map(|p| WORDS.iter().find(|w| p.starts_with(*w)).copied())
+}
+
+/// What [`mcp_floor_inputs`] reads from an MCP call's arguments.
+struct McpInputs {
+    /// The floor checks: tool, input, and whether a bash check is of text
+    /// (read as bash only for its operators).
+    checks: Vec<(&'static str, Value, bool)>,
+    /// Every string, object key and argument list as a shell line, with
+    /// its key, lower-cased (`""` for an object key).
+    lines: Vec<(String, String)>,
+    /// Every string value in order, split into words, as one line; `None`
+    /// past the caps. Read for destructive shapes only.
+    joined: Option<String>,
+    /// Arguments past the caps (too many, too deep, too long).
+    unchecked: bool,
 }
 
 /// What the floor reads for a call: the target paths for edit and write,

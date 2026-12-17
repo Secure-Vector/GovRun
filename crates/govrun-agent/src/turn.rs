@@ -3662,6 +3662,14 @@ impl Agent {
         for t in triggers {
             let r = match settings.response(t.rule) {
                 bh::Response::Ask if !self.cfg.behaviour_asks => bh::Response::Note,
+                // Under auto-approve a whole rewrite is noted, not asked:
+                // the user asked for the work and every edit is
+                // checkpointed. The other asking rules still ask.
+                bh::Response::Ask
+                    if t.rule == bh::Rule::WholeRewrite && self.gate.auto_approve() =>
+                {
+                    bh::Response::Note
+                }
                 r => r,
             };
             match r {

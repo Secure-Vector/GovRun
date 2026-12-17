@@ -85,7 +85,7 @@ pub fn effective(
     if key.starts_with("mcp:") {
         (
             VerdictKind::Ask,
-            "default (an MCP tool with no rule asks)".to_string(),
+            "default (an MCP tool with no rule asks; auto-approve answers it unless an argument looks risky)".to_string(),
         )
     } else {
         (VerdictKind::Allow, "default".to_string())

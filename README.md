@@ -34,6 +34,7 @@ cd your-repo && govrun     # the harness, full screen at any size
     - discarding work
     - running a script written this session
     - reading a secret file, a private network address, and [the rest of the list](docs/security-model.md#auto-approve)
+  - **Ordinary work is not interrupted.** A tool on an MCP server you approved runs without an ask, unless its name or an argument looks destructive, carries a secret or reaches a private address.
   - **`/manual`** answers every ask yourself.
   - **Fixed [behaviour rules](docs/behaviour-rules.md)** catch common model mistakes.
 - **A local audit.** One JSON line per event, hash-chained, every egress destination named; a receipt per session.

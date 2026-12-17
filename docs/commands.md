@@ -28,7 +28,7 @@
 | `govrun --manual` / `govrun --auto` | Auto-approve off, or on, for this run. `--manual` wins over `--auto` and every config. |
 | `govrun hook add\|list\|remove\|test\|approve` | Hooks: programs run before or after tool calls and at task start and end. A hook can deny or ask, never allow past the safety floor or a policy deny; one that fails before a call asks. A repository's own hooks run only after `govrun hook approve`. |
 | `govrun voice install\|remove\|status` | The voice model for `/voice`: OpenAI's Whisper base.en (148 MB, MIT). `install` asks before it downloads (`--yes` skips the ask, `--from <file>` copies a file you have, checked against the pinned SHA-256); `remove` deletes it; `status` shows the path, size, check and whether voice is on. Not from inside a session. |
-| `govrun mcp add\|list\|remove\|test\|approve` | MCP servers over stdio. Their tools reach the model as `mcp__<server>__<tool>` and every screen shows a call as `mcp <server> · <tool>` (the Tool Calls header adds `· N external`); every call passes the gate as tool `mcp` (a call no rule allows asks), and what a server returns is fenced as untrusted text. |
+| `govrun mcp add\|list\|remove\|test\|approve` | MCP servers over stdio. Their tools reach the model as `mcp__<server>__<tool>` and every screen shows a call as `mcp <server> · <tool>` (the Tool Calls header adds `· N external`); every call passes the gate as tool `mcp` (a call no rule allows asks; auto-approve answers it unless an argument or the tool's name shows a concern), and what a server returns is fenced as untrusted text. |
 
 ## In the pane
 

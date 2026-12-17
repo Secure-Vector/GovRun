@@ -11,7 +11,8 @@ The floor is a short list of checks that run before hooks, the app, the policy a
 **The defaults: observe mode, auto-approve on.** What that means:
 
 - The floor's block tier, and every floor ask auto-approve never answers, hold in every mode.
-- Auto-approve answers the policy's and the app's asks, and four floor categories: `network-new-host`, `opaque-command`, `write-outside`, `cd-outside`.
+- Auto-approve answers the policy's and the app's asks, an MCP tool no rule decides, and four floor categories: `network-new-host`, `opaque-command`, `write-outside`, `cd-outside`.
+- What runs without a prompt under auto-approve, and what it cannot see: [the auto-approve table](#auto-approve).
 - Policy, hook, app and MCP verdicts are only recorded in observe mode; `--enforce` makes them refuse or pause the call.
 
 It has two tiers and nineteen categories. A block-tier hit wins over an ask-tier one; within a tier the categories are tested in the order below.
@@ -64,6 +65,10 @@ A repository can acknowledge ask-tier categories in its policy, except `opaque-c
 
 **Asks you first.** The floor pauses the call until you answer `y` or `n`, in observe mode too. Under the default auto-approve, `write-outside`, `cd-outside`, `network-new-host` and `opaque-command` asks are answered for you ([table below](#auto-approve)); the others wait for you.
 
+- An MCP tool's string argument under a key that names no command (a browser tool's JavaScript) is read as shell only for what it shows: a pattern in command position (`cells[i].textContent`) is not a program, so that finding alone is one auto-approve answers. Any other unreadable part asks, auto-approve or not: a write target it cannot place, `$(…)` or `${VAR}` in command position, a shell or interpreter given inline code (`python3 -c`, `node -e`, also behind `timeout`, `env`, `nice`, `xargs`, `sudo` and other wrappers), an `awk` program that calls `system(` or pipes, a pipe into a shell
+- A `sed` program is not a path: `sed '1d;$d' f` passes, and several `-e` scripts are read as one program. With `-i` (or a prefix of `--in-place`) its files are judged as writes. A program with a `w`, `W` or `e` command, an `s///w` or `s///e` flag, a `-f` script file, or any part the floor cannot fully parse asks, auto-approve or not; a file `r` or `R` reads gets the credential-file check
+- A redirect into a command substitution (`echo x > $(echo ~/.zshrc)`) asks, auto-approve or not: the floor cannot place the file
+
 - `mkdir ~/new-reactapp`, `npx create-react-app ~/app`, `git clone <url> ~/code/x`, `echo hi > ~/notes.txt` → asks (`write-outside`); `s` opens that folder for the session
 - `cd ~/other-project` → asks (`cd-outside`); `y` or `s` opens it for reading and moves the shell there
 - `rm -rf ~/old`, `rm ~/old.txt`, `mv ~/x ./x` → asks (`destructive-outside`), auto-approve or not
@@ -114,7 +119,16 @@ The harness's own temp folders (the session sockets' short folder, the sensor ca
 2. Hooks. A hook can only tighten: its `allow` is ignored.
 3. A policy deny. When the first matching policy rule is `deny`, it stands, whatever the app says. Nothing remote loosens a repository's own deny.
 4. The SecureVector app, when it is connected and gives a verdict. An app allow beats a policy ask; an app ask or deny beats a policy allow.
-5. The policy rules, when the app gives no verdict or cannot be reached. The first matching rule decides. A call that no rule matches is allowed. An MCP tool call that no rule decides asks.
+5. The policy rules, when the app gives no verdict or cannot be reached. The first matching rule decides. A call that no rule matches is allowed. An MCP tool call that no rule decides asks. Under auto-approve that ask is answered `allow` unless one of these checks finds something:
+   - **Shell line:** any string argument or object key, read as a shell line, shows a floor finding auto-approve would not answer, `$(…)` or `${VAR}` in command position, an interpreter given inline code (behind wrappers too), or a recursive delete, force push, publish, discard, privilege, network or piped exec, or history rewrite. A `command` string and its `args` list are read together.
+   - **Secret value:** a secret-shaped value is refused, as a shell call sending it is.
+   - **Metadata address:** a private, link-local or cloud metadata address in any spelling (`169.254.169.254`, `2852039166`, `[fd00:ec2::254]`, `metadata.google.internal`).
+   - **Code:** a value that holds code under `code`, `script`, `source`, `eval`, `python` or `python_code`; or `child_process`, `execSync`, `spawnSync`, `rmSync`, `rmtree`, `__import__`, `os.system`, `subprocess`, `eval(`, `Function(` under any key.
+   - **SQL:** `DROP TABLE` (and `DATABASE`, `SCHEMA`, `INDEX`, `VIEW`, `USER`, `ROLE`, `FUNCTION`, `PROCEDURE`, `TRIGGER`), `TRUNCATE`, `DELETE FROM`, `ALTER TABLE`, `GRANT … TO`, `REVOKE … FROM`, `COPY … TO PROGRAM`, `UPDATE … SET` with no `WHERE`, Redis `FLUSHALL`/`FLUSHDB`.
+   - **Tool name:** a part of the tool's name (not the server's) that is or starts with `delete`, `destroy`, `drop` (not `dropdown`), `purge`, `wipe`, `truncate`, `erase`, `kill`, `uninstall`, `rm`, `rmdir`, `remove`, `reset`, `revoke`, `force`, `merge`, `push`, `publish`, `deploy`, `unlink`, `trash`, `terminate`, `flush`, `overwrite`.
+   - **Startup and key paths:** a path ending in `.bashrc`, `.zshrc`, `.profile` and the other login files, or through `.ssh/`, `LaunchAgents/`, `.git/hooks/`, `.govrun/` or `/etc/`, relative or not.
+
+   Limits: code or SQL in forms outside these lists; an MCP server's own root folder for a relative path; a tool name outside the word list; an argument split in ways the checks do not join (a `command` with its `args`, `program` with `arguments`, and every string value read together for destructive shapes are joined); a host name that resolves to a metadata address through DNS (a wildcard-DNS name); what a server does with an argument.
 6. Your session permissions (`/permissions`).
 7. The behaviour rules ([behaviour rules](behaviour-rules.md)): fixed checks on what the agent does, such as a tampered test or a skipped commit hook. A rule set to ask or block decides when it is at least as strict as steps 2 to 6, in every mode; a policy deny stands. A call the floor decided gets no behaviour row.
 8. Allow.
@@ -162,10 +176,14 @@ Auto-approve is on by default. It answers asks with `allow` and records each as 
 | `git push --force` (`ForcePush`); `s` keeps the allow for the session | asks you |
 | Publishing: `npm`, `cargo`, `pypi`, `gem`, `docker push`, `gh release` (`Publish`) | asks you |
 | `git reset --hard`, `git checkout --`, `git restore`, `git stash drop` or `clear`, `git branch -D` (`Discard`) | asks you |
-| Running a script this session wrote or edited (`python t.py`, `python -m mod`, `node r.js`, `ruby`, `perl`, `php`, `lua`, `deno`, `bun`, `./p.sh`, `source p.sh`, `. p.sh`, `pwsh -File x.ps1`, `cmd /c x.cmd`): `opaque-command` | asks you |
+| Running a script this session wrote or edited (`python t.py`, `python -m mod`, `node r.js`, `ruby`, `perl`, `php`, `lua`, `deno`, `bun`, `./p.sh`, `source p.sh`, `. p.sh`, `pwsh -File x.ps1`, `cmd /c x.cmd`): `opaque-command` | asks you; `s` cannot keep it (each run asks) |
+| A PowerShell script file (`pwsh -File x.ps1`): `opaque-command` the floor cannot read | asks you |
 | A delete outside the workspace (`destructive-outside`) | asks you |
-| `privilege`, `attack-tools`, `persistence`, `harness-config`, `secret-read`, `network-private-host`, `nested-agent`, a behaviour rule | asks you |
-| A hook's ask, an MCP tool no rule decides | never answered by auto-approve: recorded only in observe mode, asks you under `--enforce` |
+| `privilege`, `attack-tools`, `persistence`, `harness-config`, `secret-read`, `network-private-host`, `nested-agent`, a behaviour rule's ask | asks you |
+| The `whole-rewrite` behaviour rule | a note, no pause |
+| An MCP tool no rule decides (its server runs, so you approved it), when none of the checks in [step 5](#the-order-of-a-decision) finds anything | allowed, recorded `allowed · auto` with the reason `an MCP server's tool with no rule, answered by auto-approve`, in observe mode too |
+| The same call when an argument shows any of those, or its arguments are past the checking caps; your own `/permissions mcp:<server> ask` | asks you |
+| A hook's ask | never answered by auto-approve: recorded only in observe mode, asks you under `--enforce` |
 | A `deny` rule (`curl … \| sh` included), any block-tier category | blocked |
 
 A plain `git push` is not an ask at all. A script the agent wrote could carry instructions from a page or a tool's output, so running one waits for you. Written means the edit, write and patch tools, plus what the shell writes inside the workspace: a `>` or `>>` target, a `tee` file, a `cp` or `install` destination, and an `mv` of a written file. Known gap: a written Makefile, `package.json` or `Cargo.toml` run through `make`, `npm run` or `cargo run` is not caught. `sh p.sh`, `bash ./x`, `curl … | sh` and `base64 -d | sh` stay blocked by the policy's deny.
@@ -173,6 +191,8 @@ A plain `git push` is not an ask at all. A script the agent wrote could carry in
 A floor ask auto-approve answers still goes through the hooks, the app and the policy, so a `deny` there still blocks. In observe mode the policy still only records. In a headless run (`govrun run`, `govrun run --queue`), auto-approve is on by default too, and an ask it leaves is refused, and the model is told in one line which call asked, that nobody is at the pane, and not to work around it.
 
 With auto-approve on, code run by an interpreter (python, node, perl, bash -c "$(…)") is not inspected; GovRun's deny rules still stop `| sh`, `curl | sh` and secret exfiltration it can see.
+
+Known limits of the MCP check: see the limits under step 5. Network calls made from inside a page script a browser tool runs are not seen, and a tool's MCP annotations (`destructiveHint`) are not read yet. Give such a tool a policy rule (`ask` or `deny`) to keep it from auto-approve.
 
 A folder opened for a write is never the workspace, a readable folder or one that holds them (`~/code` around the workspace `~/code/proj` is refused; name a narrower one). Asking about it is its own ask, origin `write grant`: a policy rule's ask on the same call is answered first and grants nothing, and only a key in the pane opens the folder. Folders opened this session are shared with the session's subagents, which use the same fence: you approved the folder for the session, not for one agent.
 
