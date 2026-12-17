@@ -10,7 +10,7 @@
                                                                                 > Tool Calls (0)
   or quit (Ctrl-D), run in the window that starts govrun:                       > Timeline (no turns yet)
     export DEEPSEEK_API_KEY=...                                                 > Context & Cost (claude-sonnet-5)
-  then start govrun again · deepseek-v4-pro stays selected                      > Egress (in the audit)
+  then start govrun again · deepseek-v4-pro stays selected                      > Egress (none yet)
                                                                                 > Approval Inbox (0)
   or set [model] key_command in your config, for example:
     "security find-generic-password -w -s govrun-deepseek" | "op read op://~

@@ -296,6 +296,15 @@ pub fn mcp_egress_rows(ext: &Extensions) -> Vec<String> {
         .collect()
 }
 
+/// Whether a local (stdio) server is running (ready or in a call).
+pub fn mcp_local_running(ext: &Extensions) -> bool {
+    ext.hub.as_ref().is_some_and(|hub| {
+        hub.status()
+            .iter()
+            .any(|s| s.transport == "stdio" && matches!(s.state.as_str(), "ready" | "busy"))
+    })
+}
+
 /// The welcome's line for servers the agent proposed and the user has
 /// not approved: `mcp playwright: proposed by the agent · /mcp approve
 /// playwright`; none when there are none.

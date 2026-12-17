@@ -4438,3 +4438,166 @@ fn command_position_reads_through_wrappers_and_awk() {
         assert_eq!(govrun_floor::command_position_concern(c), None, "{c}");
     }
 }
+
+// ---- destinations a call names (for the audit, never for a decision) ------
+
+fn named(command: &str) -> Vec<(String, u16)> {
+    govrun_floor::named_destinations(command)
+}
+
+fn pairs(v: &[(&str, u16)]) -> Vec<(String, u16)> {
+    v.iter().map(|(h, p)| (h.to_string(), *p)).collect()
+}
+
+fn none() -> Vec<(String, u16)> {
+    Vec::new()
+}
+
+#[test]
+fn a_command_names_its_hosts_with_their_ports_and_nothing_else_of_the_url() {
+    assert_eq!(
+        named("curl -s https://user:pass@example.com/x?token=abc"),
+        pairs(&[("example.com", 443)])
+    );
+    assert_eq!(
+        named("curl http://api.test:8080/v1 && wget https://dl.test/f.tgz"),
+        pairs(&[("api.test", 8080), ("dl.test", 443)])
+    );
+    assert_eq!(
+        named("ssh deploy@build.test uptime"),
+        pairs(&[("build.test", 22)])
+    );
+    assert_eq!(
+        named("git clone https://github.com/a/b.git"),
+        pairs(&[("github.com", 443)])
+    );
+    assert_eq!(named("nc relay.test 9000"), pairs(&[("relay.test", 9000)]));
+    assert_eq!(
+        named("echo hi > /dev/tcp/sink.test/4444"),
+        pairs(&[("sink.test", 4444)])
+    );
+    // One row per distinct host and port.
+    assert_eq!(
+        named("curl https://a.test/1; curl https://a.test/2"),
+        pairs(&[("a.test", 443)])
+    );
+}
+
+#[test]
+fn a_package_install_names_only_a_registry_it_writes() {
+    assert_eq!(named("npm install left-pad"), none());
+    assert_eq!(named("pip install requests"), none());
+    assert_eq!(named("gh gist create notes.md"), none());
+    assert_eq!(
+        named("npm install --registry https://npm.corp.test/ left-pad"),
+        pairs(&[("npm.corp.test", 443)])
+    );
+}
+
+#[test]
+fn a_command_names_the_port_its_options_set() {
+    assert_eq!(named("ssh -p 2222 h.test"), pairs(&[("h.test", 2222)]));
+    assert_eq!(named("ssh -p2224 h.test"), pairs(&[("h.test", 2224)]));
+    assert_eq!(named("ssh -oPort=2200 h.test"), pairs(&[("h.test", 2200)]));
+    assert_eq!(named("ssh -o Port=2201 h.test"), pairs(&[("h.test", 2201)]));
+    assert_eq!(
+        named("scp -P 2022 f.txt u@h.test:/tmp/"),
+        pairs(&[("h.test", 2022)])
+    );
+    assert_eq!(named("sftp -P 2023 u@h.test"), pairs(&[("h.test", 2023)]));
+    assert_eq!(
+        named("rsync -a --port=8873 f.txt u@h.test:/x"),
+        pairs(&[("h.test", 8873)])
+    );
+    assert_eq!(
+        named("rsync -a --port 8874 f.txt u@h.test:/x"),
+        pairs(&[("h.test", 8874)])
+    );
+    // Where curl really connects is named too.
+    assert_eq!(
+        named("curl --connect-to example.com:443:edge.test:8443 https://example.com/"),
+        pairs(&[("example.com", 443), ("edge.test", 8443)])
+    );
+    assert_eq!(
+        named("curl --resolve example.com:8443:203.0.113.9 https://example.com:8443/"),
+        pairs(&[("example.com", 8443), ("203.0.113.9", 8443)])
+    );
+}
+
+#[test]
+fn a_named_host_is_plain_bounded_and_capped() {
+    // Lower-cased, trailing dot dropped.
+    assert_eq!(
+        named("curl https://EXAMPLE.COM./x"),
+        pairs(&[("example.com", 443)])
+    );
+    // An IPv6 literal keeps its brackets.
+    assert_eq!(
+        named("curl http://[2001:db8::1]:8080/"),
+        pairs(&[("[2001:db8::1]", 8080)])
+    );
+    // Too long, or not ASCII (no IDN helper here): nothing.
+    let long = format!("curl https://{}.test/", "a".repeat(300));
+    assert_eq!(named(&long), none());
+    assert_eq!(named("curl https://bücher.test/"), none());
+    // At most 32 rows a call.
+    let many: Vec<String> = (0..40).map(|i| format!("https://h{i}.test/")).collect();
+    let got = named(&format!("curl {}", many.join(" ")));
+    assert_eq!(got.len(), govrun_floor::NAMED_MAX);
+    assert_eq!(govrun_floor::NAMED_MAX, 32);
+}
+
+#[test]
+fn a_command_without_a_named_host_names_nothing() {
+    for c in [
+        "ls -la",
+        "cargo test",
+        "curl http://localhost:3000/health",
+        "curl http://127.0.0.1:8080/",
+        "curl $URL",
+        "git push origin main",
+        "echo example.com",
+    ] {
+        assert_eq!(named(c), none(), "{c}");
+    }
+}
+
+#[test]
+fn an_argument_names_urls_scp_specs_and_ip_ports_but_not_file_names() {
+    let hosts = govrun_floor::hosts_in;
+    assert_eq!(
+        hosts("open https://user:pass@example.com/x?token=abc please"),
+        pairs(&[("example.com", 443)])
+    );
+    assert_eq!(hosts("http://plain.test/a"), pairs(&[("plain.test", 80)]));
+    assert_eq!(hosts("wss://ws.test/feed"), pairs(&[("ws.test", 443)]));
+    assert_eq!(hosts("ssh://h.test:2222/x"), pairs(&[("h.test", 2222)]));
+    assert_eq!(
+        hosts("git@github.com:a/b.git"),
+        pairs(&[("github.com", 22)])
+    );
+    assert_eq!(hosts("db at 10.0.0.5:5432"), pairs(&[("10.0.0.5", 5432)]));
+    assert_eq!(hosts("[2001:db8::1]:443"), pairs(&[("[2001:db8::1]", 443)]));
+    for t in [
+        "README.md",
+        "src/main.rs:12",
+        "main.rs:12",
+        "db.internal.test:5432",
+        "Button.vue:10",
+        "App.Main:42",
+        "x.scala:4",
+        "12:30",
+        "1.2.3:4",
+        "16:9",
+        "me@example.com",
+        r"C:\x",
+        "version 1.2.3",
+        "http://localhost:9000/x",
+        "localhost:9000",
+        "file:///etc/hosts",
+        "postgres://db.test:5432/x",
+        "a plain sentence.",
+    ] {
+        assert_eq!(hosts(t), none(), "{t}");
+    }
+}

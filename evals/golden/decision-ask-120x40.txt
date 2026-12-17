@@ -12,7 +12,7 @@
   ●◦·  ask · bash · echo built · shell asks                                     ▸ Timeline (3 steps · <elapsed> so far)
                                                                                 ▸ Context & Cost (claude-sonnet-5)
                                                                                 ▸ Decisions (jev-latest · 1 call)
-                                                                                ▸ Egress (in the audit)
+                                                                                ▸ Egress (none yet)
                                                                                 ▾ Approval Inbox (1)
                                                                                   bash · echo built · jev:… d  <timer>
 

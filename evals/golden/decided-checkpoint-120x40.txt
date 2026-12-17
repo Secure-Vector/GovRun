@@ -12,7 +12,7 @@
     Done.                                                                       ▸ Timeline (3 steps · <elapsed>)
     no-evidence · no test or build ran this turn                                ▸ Context & Cost (claude-sonnet-5)
     checkpoint: done against the task → not started (0.90) · jev                ▸ Decisions (jev-latest · 2 calls)
-                                                                                ▸ Egress (in the audit)
+                                                                                ▸ Egress (none yet)
                                                                                 ▸ Approval Inbox (0)
 
 

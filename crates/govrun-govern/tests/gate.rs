@@ -1544,3 +1544,271 @@ fn the_audit_event_holds_answers_and_numbers_not_the_state() {
         other => panic!("{other:?}"),
     }
 }
+
+/// The destination rows: host, port, initiator and whether only named.
+fn destinations(sink: &VecSink) -> Vec<(String, u16, String, govrun_core::DestSource)> {
+    sink.kinds()
+        .into_iter()
+        .filter_map(|k| match k {
+            EventKind::NetworkDestination {
+                host,
+                port,
+                initiator,
+                source,
+            } => Some((host, port, initiator, source)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A gate whose auto-approve answers the floor's new-host ask, so a call
+/// to a host not on the list may run.
+fn auto_gate(mode: Mode, ws: &std::path::Path) -> (Gate, Arc<VecSink>) {
+    let (g, sink) = gate(mode, ws);
+    (g.with_auto_approve(true), sink)
+}
+
+/// Checks a call and answers its ask yes, if it asked: allowed to run.
+fn allow(g: &Gate, call_id: &str, i: &Intent, input: &serde_json::Value) {
+    let d = g.before_with_input(call_id, i, "", input);
+    if let Effect::Pause { ask_id } = &d.effect {
+        g.resolve_ask(ask_id, AskAnswer::Allow).unwrap();
+    }
+}
+
+fn mcp_call(summary: &str, network: Option<&str>) -> Intent {
+    Intent {
+        kind: ToolKind::Mcp,
+        paths: vec![],
+        writes: false,
+        network: network.map(str::to_string),
+        shape: None,
+        summary: summary.to_string(),
+    }
+}
+
+#[test]
+fn a_bash_call_that_ran_records_the_hosts_it_names_and_nothing_else_of_the_url() {
+    use govrun_core::DestSource::Named;
+    let ws = tempfile::tempdir().unwrap();
+    let (g, sink) = auto_gate(Mode::Observe, ws.path());
+    // A password or token in the URL is refused by the floor (no row at
+    // all); a user name, path and query that run are still not recorded.
+    let cmd = "curl -s https://deploy@example.com/x?page=abc && ssh build.test uptime";
+    let i = bash(ws.path(), cmd);
+    allow(&g, "c1", &i, &serde_json::json!({ "command": cmd }));
+    g.after_with_command("c1", &i, &outcome("ok"), Some(0), Some(cmd));
+    assert_eq!(
+        destinations(&sink),
+        [
+            ("example.com".to_string(), 443, "bash".to_string(), Named),
+            ("build.test".to_string(), 22, "bash".to_string(), Named),
+        ]
+    );
+    for e in sink.events() {
+        if matches!(e.kind, EventKind::NetworkDestination { .. }) {
+            let row = serde_json::to_string(&e).unwrap();
+            for secret in ["deploy", "page", "abc", "/x"] {
+                assert!(!row.contains(secret), "{row}");
+            }
+        }
+    }
+}
+
+#[test]
+fn recording_a_named_host_never_changes_a_bash_decision() {
+    let ws = tempfile::tempdir().unwrap();
+    for cmd in [
+        "curl https://example.com/x",
+        "curl http://10.0.0.5/",
+        "ssh build.test uptime",
+    ] {
+        let input = serde_json::json!({ "command": cmd });
+        let i = bash(ws.path(), cmd);
+        let (a, sink) = gate(Mode::Enforce, ws.path());
+        let first = a.before_with_input("c1", &i, "", &input);
+        // Allowed (an ask answered yes), so its rows land, then asked again.
+        if let Effect::Pause { ask_id } = &first.effect {
+            a.resolve_ask(ask_id, AskAnswer::Allow).unwrap();
+        }
+        a.after_with_command("c1", &i, &outcome("ok"), Some(0), Some(cmd));
+        assert!(!destinations(&sink).is_empty(), "{cmd}");
+        let again = a.before_with_input("c2", &i, "", &input);
+        let (b, _) = gate(Mode::Enforce, ws.path());
+        let fresh = b.before_with_input("c1", &i, "", &input);
+        assert_eq!(first, fresh, "{cmd}");
+        assert_eq!(
+            (again.verdict, again.source, again.reason.clone()),
+            (first.verdict, first.source, first.reason.clone()),
+            "{cmd}"
+        );
+    }
+}
+
+#[test]
+fn an_mcp_call_that_ran_records_the_hosts_its_arguments_name() {
+    use govrun_core::DestSource::{Connected, Named};
+    let ws = tempfile::tempdir().unwrap();
+    let (g, sink) = auto_gate(Mode::Observe, ws.path());
+    let i = mcp_call("web.open", None);
+    let input = serde_json::json!({
+        // Keys are read in name order.
+        // A user name in the URL is refused by the floor for MCP; a path
+        // and a query are not recorded.
+        "a_url": "https://example.com/x?page=abc",
+        "notes": ["see http://db.test:5432/ and README.md:4", "http://localhost:9000/"],
+    });
+    allow(&g, "c1", &i, &input);
+    g.after("c1", &i, &outcome("ok"), None);
+    assert_eq!(
+        destinations(&sink),
+        [
+            ("example.com".to_string(), 443, "mcp".to_string(), Named),
+            ("db.test".to_string(), 5432, "mcp".to_string(), Named),
+        ]
+    );
+    // A remote server's own host is its connected row, not named again.
+    let (g, sink) = auto_gate(Mode::Observe, ws.path());
+    let i = mcp_call("remote.open", Some("example.com"));
+    allow(&g, "c1", &i, &input);
+    g.after("c1", &i, &outcome("ok"), None);
+    assert_eq!(
+        destinations(&sink),
+        // Named when allowed, connected once it ran.
+        [
+            ("db.test".to_string(), 5432, "mcp".to_string(), Named),
+            ("example.com".to_string(), 443, "mcp".to_string(), Connected),
+        ]
+    );
+}
+
+#[test]
+fn a_refused_call_records_no_named_destination() {
+    let ws = tempfile::tempdir().unwrap();
+    let (g, sink) = gate(Mode::Enforce, ws.path());
+    g.set_session_permission("mcp:web", Some(VerdictKind::Deny));
+    let i = mcp_call("web.open", None);
+    let input = serde_json::json!({ "url": "https://example.com/" });
+    let d = g.before_with_input("c1", &i, "", &input);
+    assert_eq!(d.verdict, VerdictKind::Deny, "{d:?}");
+    // A later call that ran names nothing: the refused call's host stays out.
+    let j = mcp_call("web.list", None);
+    g.before_with_input("c2", &j, "", &serde_json::json!({}));
+    g.after("c2", &j, &outcome("ok"), None);
+    assert!(destinations(&sink).is_empty(), "{:?}", destinations(&sink));
+}
+
+/// The index of the first event of `kind` matching `f`.
+fn first_at(sink: &VecSink, f: impl Fn(&EventKind) -> bool) -> Option<usize> {
+    sink.kinds().iter().position(f)
+}
+
+#[test]
+fn a_named_row_lands_when_the_call_is_allowed_before_it_runs() {
+    let ws = tempfile::tempdir().unwrap();
+    let (g, sink) = auto_gate(Mode::Observe, ws.path());
+    let cmd = "curl https://example.com/x";
+    let i = bash(ws.path(), cmd);
+    g.before_with_input("c1", &i, "", &serde_json::json!({ "command": cmd }));
+    // Allowed: the row is there before the call ran.
+    assert_eq!(destinations(&sink).len(), 1, "{:?}", sink.kinds());
+    g.after_with_command("c1", &i, &outcome("ok"), Some(0), Some(cmd));
+    let dest = first_at(&sink, |k| matches!(k, EventKind::NetworkDestination { .. })).unwrap();
+    let call = first_at(&sink, |k| matches!(k, EventKind::ToolCall { .. })).unwrap();
+    assert!(dest < call, "{:?}", sink.kinds());
+    // Recorded once, not again when it finishes.
+    assert_eq!(destinations(&sink).len(), 1);
+}
+
+#[test]
+fn an_allowed_call_that_errors_keeps_its_row_and_adds_none() {
+    let ws = tempfile::tempdir().unwrap();
+    let (g, sink) = auto_gate(Mode::Observe, ws.path());
+    let cmd = "curl https://example.com/x";
+    let i = bash(ws.path(), cmd);
+    g.before_with_input("c1", &i, "", &serde_json::json!({ "command": cmd }));
+    g.after_with_error("c1", &i, &outcome(""), Some(cmd), "could not start");
+    assert_eq!(destinations(&sink).len(), 1, "{:?}", sink.kinds());
+}
+
+#[test]
+fn a_declined_or_denied_bash_call_records_no_destination() {
+    let ws = tempfile::tempdir().unwrap();
+    let cmd = "curl https://example.com/x";
+    let input = serde_json::json!({ "command": cmd });
+    let i = bash(ws.path(), cmd);
+    // Asked and declined: none. Asked and allowed: the row lands then.
+    let (g, sink) = gate(Mode::Enforce, ws.path());
+    let d = g.before_with_input("c1", &i, "", &input);
+    let Effect::Pause { ask_id } = d.effect.clone() else {
+        panic!("{d:?}")
+    };
+    assert!(destinations(&sink).is_empty());
+    g.resolve_ask(&ask_id, AskAnswer::Deny).unwrap();
+    assert!(destinations(&sink).is_empty(), "{:?}", sink.kinds());
+    let d = g.before_with_input("c2", &i, "", &input);
+    let Effect::Pause { ask_id } = d.effect.clone() else {
+        panic!("{d:?}")
+    };
+    g.resolve_ask(&ask_id, AskAnswer::Allow).unwrap();
+    assert_eq!(destinations(&sink).len(), 1, "{:?}", sink.kinds());
+    // Denied by a setting (auto-approve answers the floor's new-host ask,
+    // so the setting decides): none.
+    let (g, sink) = auto_gate(Mode::Enforce, ws.path());
+    g.set_session_permission("bash", Some(VerdictKind::Deny));
+    let cmd = "ssh build.test ls";
+    let d = g.before_with_input(
+        "c1",
+        &bash(ws.path(), cmd),
+        "",
+        &serde_json::json!({ "command": cmd }),
+    );
+    assert!(matches!(d.effect, Effect::Refuse { .. }), "{d:?}");
+    assert!(destinations(&sink).is_empty(), "{:?}", sink.kinds());
+}
+
+#[test]
+fn a_full_set_of_waiting_asks_drops_the_oldest_not_the_rest() {
+    let ws = tempfile::tempdir().unwrap();
+    let (g, sink) = gate(Mode::Enforce, ws.path());
+    let mut asks = Vec::new();
+    for n in 0..=govrun_govern::NAMED_PENDING_MAX {
+        let cmd = format!("curl https://h{n}.test/");
+        let d = g.before_with_input(
+            &format!("c{n}"),
+            &bash(ws.path(), &cmd),
+            "",
+            &serde_json::json!({ "command": cmd }),
+        );
+        let Effect::Pause { ask_id } = d.effect else {
+            panic!("{d:?}")
+        };
+        asks.push(ask_id);
+    }
+    assert_eq!(g.named_pending(), govrun_govern::NAMED_PENDING_MAX);
+    // The oldest lost its hosts; the second oldest kept them.
+    g.resolve_ask(&asks[0], AskAnswer::Allow).unwrap();
+    assert!(destinations(&sink).is_empty());
+    g.resolve_ask(&asks[1], AskAnswer::Allow).unwrap();
+    assert_eq!(destinations(&sink).len(), 1, "{:?}", destinations(&sink));
+}
+
+#[test]
+fn a_refused_intent_records_nothing_until_the_call_runs_then_once() {
+    let ws = tempfile::tempdir().unwrap();
+    let cmd = "curl https://example.com/";
+    let input = serde_json::json!({ "command": cmd });
+    let i = bash(ws.path(), cmd);
+    for mode in [Mode::Observe, Mode::Enforce] {
+        let (g, sink) = auto_gate(mode, ws.path());
+        let plain = auto_gate(mode, ws.path()).0;
+        let d = g.before_refused("c1", &i, "", &input, None);
+        // The same decision as the normal check, and nothing named or kept.
+        assert_eq!(d, plain.before_with_input("c1", &i, "", &input));
+        assert!(destinations(&sink).is_empty(), "{:?}", sink.kinds());
+        assert_eq!(g.named_pending(), 0);
+        // Granted and run: one row.
+        g.record_named_run(&i, &input);
+        assert_eq!(destinations(&sink).len(), 1, "{:?}", sink.kinds());
+    }
+}

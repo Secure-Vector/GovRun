@@ -14,7 +14,7 @@
  │    auto-approve on · rm -rf, deletes outside the workspace, sudo, publish    ▸ Tool Calls (0)                      │
  │    and force push still ask · /manual answers every ask yourself             ▸ Timeline (no turns yet)             │
  │                                                                              ▸ Context & Cost (claude-sonnet-5)    │
- │                                                                              ▸ Egress (in the audit)               │
+ │                                                                              ▸ Egress (none yet)                   │
  │                                                                              ▸ Approval Inbox (0)                  │
  │                                                                                                                    │
  │                                                                                                                    │

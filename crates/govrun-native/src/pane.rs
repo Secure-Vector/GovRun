@@ -222,15 +222,37 @@ fn owner_of(tool: &str) -> &str {
 /// The session's MCP servers, shared with the pane for the governance
 /// column's Egress rows (read without waiting).
 #[derive(Clone)]
-pub struct McpView(pub std::sync::Arc<std::sync::Mutex<crate::extensions::Extensions>>);
+pub struct McpView(
+    pub std::sync::Arc<std::sync::Mutex<crate::extensions::Extensions>>,
+    /// Whether a local server ran at the last read, for a busy slot.
+    pub std::sync::Arc<std::sync::atomic::AtomicBool>,
+);
 
 impl McpView {
+    pub fn new(ext: std::sync::Arc<std::sync::Mutex<crate::extensions::Extensions>>) -> McpView {
+        McpView(ext, Default::default())
+    }
+
     /// One row per server: `mcp <name> · <host>` (`stdio` for a program,
     /// `· off` when turned off). Empty while the slot is busy.
     pub fn rows(&self) -> Vec<String> {
         match self.0.try_lock() {
             Ok(e) => crate::extensions::mcp_egress_rows(&e),
             Err(_) => Vec::new(),
+        }
+    }
+
+    /// Whether a local (stdio) server is running: what it connects to by
+    /// itself is not seen. While the slot is busy, the last known answer.
+    pub fn local_running(&self) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        match self.0.try_lock() {
+            Ok(e) => {
+                let on = crate::extensions::mcp_local_running(&e);
+                self.1.store(on, Relaxed);
+                on
+            }
+            Err(_) => self.1.load(Relaxed),
         }
     }
 }
@@ -521,6 +543,19 @@ pub struct Notice {
     /// The wall-clock time it came (`HH:MM`), for the drawer.
     pub stamp: String,
 }
+
+/// One destination in the drawer's Egress list: host, port, whether the
+/// call only named it, and how many rows recorded it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EgressRow {
+    pub host: String,
+    pub port: u16,
+    pub named: bool,
+    pub count: u32,
+}
+
+/// Most destinations the pane keeps; the oldest seen drop past it.
+pub const EGRESS_KEPT: usize = 1000;
 
 /// One decision call as the drawer lists it: `purpose · answer ·
 /// confidence · ms`.
@@ -839,6 +874,12 @@ pub struct PaneState {
     /// The session's last decision calls, oldest first (the drawer's
     /// DECISIONS), at most [`DECISION_ROWS`].
     pub decisions: Vec<DecisionRow>,
+    /// The session's destinations as the audit records them, the one
+    /// seen last at the end (the drawer's Egress list).
+    pub egress: Vec<EgressRow>,
+    /// A shell command ran this session: the Egress section says what it
+    /// cannot see.
+    pub shell_ran: bool,
     /// Model rounds so far: one more at every status the loop sends (it
     /// sends one after each model reply).
     pub model_round: u32,
@@ -1201,6 +1242,8 @@ impl PaneState {
             resolved: Vec::new(),
             decision: None,
             decisions: Vec::new(),
+            egress: Vec::new(),
+            shell_ran: false,
             model_round: 0,
             row_round: std::collections::HashMap::new(),
             shown_out: std::collections::HashMap::new(),
@@ -1626,6 +1669,8 @@ impl PaneState {
         self.repaired = 0;
         self.recorded = 0;
         self.recorded_external = 0;
+        self.egress.clear();
+        self.shell_ran = false;
         self.input_tokens = 0;
         self.output_tokens = 0;
         self.cache_read_tokens = 0;
@@ -2464,6 +2509,11 @@ impl PaneState {
                     self.items.iter().rev().any(
                         |i| matches!(i, Item::Tool(r) if r.call_id == call.call_id && r.asked),
                     );
+                if !matches!(verdict.as_str(), "not run" | "blocked")
+                    && call.tool.rsplit(" · ").next() == Some("bash")
+                {
+                    self.shell_ran = true;
+                }
                 if verdict != "not run" || asked {
                     self.recorded += 1;
                     if mcp_parts(&call.tool).is_some() {
@@ -2576,6 +2626,26 @@ impl PaneState {
                 self.status.decision = self.decision.clone();
             }
             PaneEvent::Context(l) => self.context_line = l,
+            PaneEvent::Egress { host, port, named } => {
+                let host = govrun_tui::sanitize(&host);
+                let count = match self
+                    .egress
+                    .iter()
+                    .position(|r| r.host == host && r.port == port && r.named == named)
+                {
+                    Some(i) => self.egress.remove(i).count.saturating_add(1),
+                    None => 1,
+                };
+                if self.egress.len() >= EGRESS_KEPT {
+                    self.egress.remove(0);
+                }
+                self.egress.push(EgressRow {
+                    host,
+                    port,
+                    named,
+                    count,
+                });
+            }
             PaneEvent::Ask(a) => self.push_ask(a),
             // An automatic compaction's note becomes its card (`auto ·`).
             PaneEvent::Note(NoteKind::Compaction, t)
@@ -14119,5 +14189,27 @@ mod tests {
             type_line(&mut s, "cd it's"),
             PaneAction::Submit("cd it's".into())
         );
+    }
+}
+
+#[cfg(test)]
+mod mcp_view_tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn a_busy_slot_keeps_the_last_known_local_server_state() {
+        let v = McpView::new(Arc::new(Mutex::new(
+            crate::extensions::Extensions::default(),
+        )));
+        // Free: read now (no server runs).
+        assert!(!v.local_running());
+        // Known running, then the slot is held: still running.
+        v.1.store(true, std::sync::atomic::Ordering::Relaxed);
+        let held = v.0.lock().unwrap();
+        assert!(v.local_running());
+        drop(held);
+        // Free again: read now.
+        assert!(!v.local_running());
     }
 }

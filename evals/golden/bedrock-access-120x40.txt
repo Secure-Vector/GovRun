@@ -10,7 +10,7 @@
                                                                                 ▸ Tool Calls (0)
   then pick it again, or /model with its id: the check runs again               ▸ Timeline (no turns yet)
   us.amazon.nova-pro-v1:0 stays selected                                        ▸ Context & Cost
-                                                                                ▸ Egress (in the audit)
+                                                                                ▸ Egress (none yet)
                                                                                 ▸ Approval Inbox (0)
 
 

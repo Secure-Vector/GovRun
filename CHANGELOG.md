@@ -27,6 +27,7 @@
 
 ### Governance
 
+- Egress is listed live in the governance section: `Egress (3 hosts)` with a row per destination. A host a shell command or an MCP call names is recorded in the audit when the call is allowed to run, marked `named`; only the host and port are kept. What a shell command or a local MCP server reaches by itself is not seen, and the section says so.
 - Auto-approve asks less for ordinary work and still asks for a security concern:
   - A tool on an approved MCP server with no rule runs without an ask. It still asks when an argument reads as a destructive command, carries a secret, names a private or cloud metadata address, a startup file or a key folder, holds code that deletes or starts processes, or a destructive SQL statement, or when the tool's name says delete, drop, destroy, merge, push or deploy.
   - A `sed` script such as `sed '1d;$d' file` is read as a script, not as a file to write. A script that writes or runs a command asks.

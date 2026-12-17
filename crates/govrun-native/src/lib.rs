@@ -901,15 +901,19 @@ pub fn prepare(setup: Setup) -> Result<Harness, String> {
         .link
         .clone()
         .unwrap_or_else(|| govrun_app::AppLink::fixed(setup.connection.clone()));
-    // Every row also goes to the app's tool-call audit while one answers.
-    let sink: Arc<dyn AuditSink> = Arc::new(app_audit::AppAuditSink::new(
-        setup
-            .sink
-            .clone()
-            .unwrap_or_else(|| Arc::new(setup.audit.clone())),
-        link.clone(),
-    ));
     let (tx, rx) = observer::channel();
+    // Every row also goes to the app's tool-call audit while one answers,
+    // and each destination row to the drawer's Egress list.
+    let sink: Arc<dyn AuditSink> = Arc::new(observer::EgressTap::new(
+        Arc::new(app_audit::AppAuditSink::new(
+            setup
+                .sink
+                .clone()
+                .unwrap_or_else(|| Arc::new(setup.audit.clone())),
+            link.clone(),
+        )),
+        tx.clone(),
+    ));
     let observer = Arc::new(ChannelObserver::new(tx.clone()));
     let cancel = Arc::new(Mutex::new(CancellationToken::new()));
     let (limit_wait, limit_note) = limit_wait_for(setup.limit_wait, setup.args.resume_on_reset);
@@ -1246,7 +1250,7 @@ pub fn prepare(setup: Setup) -> Result<Harness, String> {
     pane.model_images = Some((model_images.clone(), image_cfg_enabled));
     pane.team = team.clone().map(pane::TeamView);
     pane.jobs = Some(pane::JobsView(jobs.clone()));
-    pane.mcp = Some(pane::McpView(extensions.clone()));
+    pane.mcp = Some(pane::McpView::new(extensions.clone()));
     // A server the agent added from an earlier session waits for the
     // user: the welcome names it and the command that approves it.
     if pane.opening_note.is_none() {

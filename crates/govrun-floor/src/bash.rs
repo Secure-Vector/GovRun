@@ -5404,6 +5404,278 @@ pub(crate) fn private_destination_in(text: &str) -> Option<String> {
     None
 }
 
+/// The destinations a command line's network tools name, host and port,
+/// read with the floor's own extraction ([`network`], `/dev/tcp`): one
+/// entry per distinct pair, at most [`crate::NAMED_MAX`], loopback left
+/// out. Only a host written in the segment's words counts: a default the
+/// floor assumes (a package registry, `gh`'s API host), a git remote by
+/// name, a hidden host (`$URL`), a nested `sh -c` body and whatever a
+/// program connects to by itself are not here. For the audit; it never
+/// feeds a decision.
+pub(crate) fn named_destinations(command: &str) -> Vec<(String, u16)> {
+    if command.len() > MAX_COMMAND {
+        return Vec::new();
+    }
+    reset_budget();
+    let argv = shell_words(command);
+    let mut segs = segments(&argv);
+    if !expand_locals(&mut segs, &[]) {
+        return Vec::new();
+    }
+    let mut out: Vec<(String, u16)> = Vec::new();
+    for s in &segs {
+        let h = head(&s.words);
+        let words: Vec<String> = s
+            .words
+            .iter()
+            .chain(&s.outs)
+            .chain(&s.ins)
+            .cloned()
+            .collect();
+        let text = words.join(" ").to_ascii_lowercase();
+        let args: Vec<String> = match h.prog {
+            Some(i) => s.words[i + 1..].to_vec(),
+            None => Vec::new(),
+        };
+        for (tool, dests) in network(s, &h).into_iter().chain(dev_socket(s)) {
+            for d in dests {
+                let Dest::Host(host) = d else { continue };
+                // Written in the words, not a default the floor assumes.
+                let bare = host.trim_end_matches('.');
+                if bare.is_empty() || !text.contains(bare) {
+                    continue;
+                }
+                let Some(shown) = recorded_host(&host) else {
+                    continue;
+                };
+                let port = named_port(&words, &args, &tool, &host);
+                push_named(&mut out, (shown, port));
+            }
+        }
+    }
+    out
+}
+
+/// The destinations the words of `text` (an MCP tool's argument) name:
+/// a URL of a network scheme (`http`, `https`, `ws`, `wss`, `ftp`,
+/// `ssh`, `sftp`, `git`), a `user@host:path` spec, or an IP address with
+/// its port. Host and port only, at most [`crate::NAMED_MAX`], loopback
+/// left out. A bare `name:number` (a file and line, a time, a ratio) is
+/// never a host.
+pub(crate) fn hosts_in(text: &str) -> Vec<(String, u16)> {
+    const SCHEMES: &[&str] = &["http", "https", "ws", "wss", "ftp", "ssh", "sftp", "git"];
+    let mut out: Vec<(String, u16)> = Vec::new();
+    for word in text
+        .split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | '(' | ')' | '<' | '>'))
+    {
+        let word = word.trim_end_matches(['.', ';', ':']);
+        let pair = if let Some((scheme, _)) = word.split_once("://") {
+            let scheme = scheme.to_ascii_lowercase();
+            if !SCHEMES.contains(&scheme.as_str()) {
+                continue;
+            }
+            let Dest::Host(h) = url_host(word) else {
+                continue;
+            };
+            let p = explicit_port(word).unwrap_or_else(|| scheme_port(&scheme));
+            (h, p)
+        } else if let Some(h) = scp_host(word) {
+            (h, 22)
+        } else {
+            // `ip:port` or `[v6]:port` only.
+            let Some(p) = explicit_port(word) else {
+                continue;
+            };
+            let Dest::Host(h) = url_host(word) else {
+                continue;
+            };
+            if h.parse::<std::net::IpAddr>().is_err() {
+                continue;
+            }
+            (h, p)
+        };
+        let Some(shown) = recorded_host(&pair.0) else {
+            continue;
+        };
+        push_named(&mut out, (shown, pair.1));
+    }
+    out
+}
+
+/// Adds `pair` once, up to [`crate::NAMED_MAX`].
+fn push_named(out: &mut Vec<(String, u16)>, pair: (String, u16)) {
+    if out.len() < crate::NAMED_MAX && !out.contains(&pair) {
+        out.push(pair);
+    }
+}
+
+/// `git@host:path`: an SCP-style spec (a user, a host with a dot, a
+/// path after the colon that is not a bare number); its host.
+fn scp_host(word: &str) -> Option<String> {
+    if word.contains("://") {
+        return None;
+    }
+    let (user, rest) = word.split_once('@')?;
+    let (host, path) = rest.split_once(':')?;
+    let user_ok = !user.is_empty()
+        && user
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
+    if !user_ok
+        || !host.contains('.')
+        || path.is_empty()
+        || path.chars().all(|c| c.is_ascii_digit())
+    {
+        return None;
+    }
+    Some(host.to_string())
+}
+
+/// A host as it is recorded: lower-cased, a trailing dot dropped, at most
+/// 253 characters of `a-z 0-9 . -`, or an IPv6 literal in brackets. A
+/// dotted number that is no IPv4 address, a non-ASCII (IDN) name and
+/// loopback are dropped: there is no punycode helper here.
+fn recorded_host(h: &str) -> Option<String> {
+    let h = h.trim().trim_end_matches('.').to_ascii_lowercase();
+    let inner = h
+        .strip_prefix('[')
+        .and_then(|r| r.strip_suffix(']'))
+        .unwrap_or(&h);
+    if let Ok(v6) = inner.parse::<std::net::Ipv6Addr>() {
+        return (!v6.is_loopback() && !v6.is_unspecified()).then(|| format!("[{v6}]"));
+    }
+    if h.is_empty()
+        || h.len() > 253
+        || !h
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-'))
+    {
+        return None;
+    }
+    if h.chars().all(|c| c.is_ascii_digit() || c == '.') && h.parse::<std::net::Ipv4Addr>().is_err()
+    {
+        return None;
+    }
+    if is_loopback(&h) || loose_loopback(&h) {
+        return None;
+    }
+    Some(h)
+}
+
+/// The port a URL or `[user@]host:port` word writes, if any.
+fn explicit_port(word: &str) -> Option<u16> {
+    let rest = word.split_once("://").map_or(word, |(_, r)| r);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let authority = authority.rsplit('@').next().unwrap_or(authority);
+    let (h, p) = authority.rsplit_once(':')?;
+    if h.contains(':') && !(h.starts_with('[') && h.ends_with(']')) {
+        return None;
+    }
+    p.parse().ok()
+}
+
+/// A URL scheme's usual port.
+fn scheme_port(scheme: &str) -> u16 {
+    match scheme.to_ascii_lowercase().as_str() {
+        "http" | "ws" => 80,
+        "ftp" => 21,
+        "ssh" | "sftp" | "scp" => 22,
+        "git" => 9418,
+        "rsync" => 873,
+        _ => 443,
+    }
+}
+
+/// The port `tool` reaches `host` on: curl's `--connect-to` / `--resolve`
+/// target, a `/dev/tcp/host/port`, the port the host's own word writes
+/// (or its URL scheme's), a `TCP:host:port` address, the port word after
+/// an `nc`/`telnet` host, the port option of ssh (`-p`, `-o Port=`),
+/// scp and sftp (`-P`) or rsync (`--port`), else the tool's usual one.
+fn named_port(words: &[String], args: &[String], tool: &str, host: &str) -> u16 {
+    if tool == "curl" {
+        for (opt, v) in option_values(args, &["--connect-to", "--resolve"]) {
+            let f = colon_fields(v.trim_start_matches('+'));
+            let (target, port) = if opt == "--connect-to" {
+                (f.get(2), f.get(3).or(f.get(1)))
+            } else {
+                (f.get(2), f.get(1))
+            };
+            if target.is_some_and(|t| t.split(',').any(|t| bare_host(t) == host))
+                && let Some(p) = port.and_then(|p| p.parse().ok())
+            {
+                return p;
+            }
+        }
+    }
+    let mut scheme = None;
+    for (i, w) in words.iter().enumerate() {
+        let w = w.trim_matches(|c| c == '"' || c == '\'');
+        if let Some(at) = w.find("/dev/tcp/").or_else(|| w.find("/dev/udp/")) {
+            let mut parts = w[at + 9..].split('/');
+            if parts.next().map(bare_host).as_deref() == Some(host)
+                && let Some(p) = parts.next().and_then(|p| p.parse().ok())
+            {
+                return p;
+            }
+            continue;
+        }
+        if url_host(w) == Dest::Host(host.to_string()) {
+            if let Some(p) = explicit_port(w) {
+                return p;
+            }
+            if let Some((s, _)) = w.split_once("://") {
+                scheme = Some(s.to_string());
+            } else if matches!(tool, "nc" | "ncat" | "netcat" | "telnet")
+                && let Some(p) = words.get(i + 1).and_then(|n| n.parse().ok())
+            {
+                return p;
+            }
+            break;
+        }
+        let f = colon_fields(w);
+        if f.len() >= 3
+            && bare_host(&f[1]) == host
+            && let Ok(p) = f[2].split(',').next().unwrap_or("").parse()
+        {
+            return p;
+        }
+    }
+    let option_port = match tool {
+        "ssh" => option_values(args, &["-p", "-o"])
+            .into_iter()
+            .find_map(|(opt, v)| {
+                if opt == "-p" {
+                    return v.parse().ok();
+                }
+                let (k, val) = v.split_once(['=', ' '])?;
+                k.trim()
+                    .eq_ignore_ascii_case("port")
+                    .then(|| val.trim().parse().ok())
+                    .flatten()
+            }),
+        "scp" | "sftp" => option_values(args, &["-P"])
+            .into_iter()
+            .find_map(|(_, v)| v.parse().ok()),
+        "rsync" => option_values(args, &["--port"])
+            .into_iter()
+            .find_map(|(_, v)| v.parse().ok()),
+        _ => None,
+    };
+    if let Some(p) = option_port {
+        return p;
+    }
+    if let Some(s) = scheme {
+        return scheme_port(&s);
+    }
+    match tool {
+        "ssh" | "scp" | "sftp" | "rsync" | "git" => 22,
+        "telnet" => 23,
+        "ftp" | "lftp" => 21,
+        "tftp" => 69,
+        _ => 443,
+    }
+}
+
 /// A login, startup or key place named in `text`, relative or not: a
 /// last part that is one of [`PERSIST_FILES`] (`.bashrc`, `.zshrc`,
 /// `authorized_keys`...), or a path through `.ssh/`, a login folder of

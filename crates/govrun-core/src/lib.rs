@@ -34,7 +34,7 @@ pub use engine::{
 };
 pub use error::{Error, Result};
 pub use event::{
-    ASK_PURPOSE_PREFIX, AuditAnswer, ChangedFile, Event, EventKind, FinishReason,
+    ASK_PURPOSE_PREFIX, AuditAnswer, ChangedFile, DestSource, Event, EventKind, FinishReason,
     INTERRUPTED_REASON, NAME_MAX_CHARS, NAME_WORDS, RECORDED_RULE, Severity, UNATTENDED_REASON,
     USER_RULE, USER_VERDICT, VerdictKind, VerdictOutcome, context_detail, context_pct,
     context_usage_line, default_agent_name, given_agent_name, is_recorded_verdict, is_user_verdict,

@@ -359,8 +359,13 @@ pub fn render_summary_with(
             EventKind::ChangeSet { files: changed } => {
                 files.extend(changed.iter().map(|f| f.path.clone()));
             }
-            EventKind::NetworkDestination { host, .. } => {
-                let host = sanitize(host);
+            EventKind::NetworkDestination { host, source, .. } => {
+                // A destination only named in a call reads as named.
+                let host = if source.is_named() {
+                    format!("{} (named)", sanitize(host))
+                } else {
+                    sanitize(host)
+                };
                 if !hosts.contains(&host) {
                     hosts.push(host);
                 }

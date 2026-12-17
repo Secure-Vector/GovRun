@@ -2317,7 +2317,7 @@ impl Agent {
         cancel: &CancellationToken,
     ) -> Slot {
         self.observer.tool_started(&view(call, Some(&ri)));
-        let decision = self.gate_before(call, &ri, None).await;
+        let decision = self.gate_before_refused(call, &ri).await;
         // A read outside the workspace and its readable folders: ask the
         // user whether its folder may be read this session (every mode,
         // never auto-approved), unless it is never offered.
@@ -2610,10 +2610,14 @@ impl Agent {
             )),
         );
         match self.toolbox.intent(call) {
-            Ok(intent) => Slot::Run {
-                verdict: if auto { "allow (auto)" } else { "allowed" },
-                intent,
-            },
+            Ok(intent) => {
+                // Granted: it runs now, so what it names is recorded.
+                self.gate_named_run(call, &intent).await;
+                Slot::Run {
+                    verdict: if auto { "allow (auto)" } else { "allowed" },
+                    intent,
+                }
+            }
             Err(e) => Slot::Settled {
                 text: format!("error: {e}"),
                 verdict: "error",
@@ -2692,10 +2696,14 @@ impl Agent {
             )),
         );
         match self.toolbox.intent(call) {
-            Ok(intent) => Slot::Run {
-                verdict: "allowed",
-                intent,
-            },
+            Ok(intent) => {
+                // Granted: it runs now, so what it names is recorded.
+                self.gate_named_run(call, &intent).await;
+                Slot::Run {
+                    verdict: "allowed",
+                    intent,
+                }
+            }
             Err(e) => Slot::Settled {
                 text: format!("error: {e}"),
                 verdict: "error",
@@ -3133,6 +3141,25 @@ impl Agent {
         })
         .await
         .unwrap_or_else(|_| unavailable())
+    }
+
+    /// [`Agent::gate_before`] for a call the fence refused: the same
+    /// decision, no named destination recorded (see
+    /// [`Gate::before_refused`]); a grant that lets it run records them.
+    async fn gate_before_refused(&self, call: &ToolCall, intent: &Intent) -> GateDecision {
+        let gate = self.gate.clone();
+        let (id, i, s) = (call.id.clone(), intent.clone(), subject(call));
+        let input = call.input.clone();
+        tokio::task::spawn_blocking(move || gate.before_refused(&id, &i, &s, &input, None))
+            .await
+            .unwrap_or_else(|_| unavailable())
+    }
+
+    /// The named destinations of a refused call a grant lets run.
+    async fn gate_named_run(&self, call: &ToolCall, intent: &Intent) {
+        let gate = self.gate.clone();
+        let (i, input) = (intent.clone(), call.input.clone());
+        let _ = tokio::task::spawn_blocking(move || gate.record_named_run(&i, &input)).await;
     }
 
     /// Closes an ask the turn's stop left unanswered: the audit's verdict

@@ -11,7 +11,7 @@
     Summary                                                                       none yet
                                                                                 ▸ Timeline (3 steps · <elapsed>)
     The build is green and the tests pass.                                      ▸ Context & Cost (claude-sonnet-5)
-                                                                                ▸ Egress (in the audit)
+                                                                                ▸ Egress (none yet)
     • one fix in main.py                                                        ▸ Approval Inbox (0)
     • two notes for the next run
       ◦ the cache is cold

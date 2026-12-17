@@ -1403,7 +1403,20 @@ struct State {
     /// Pending asks a decision model may be asked about (a policy rule's
     /// or the app's ask), with the state's parts.
     decidable: HashMap<String, decide::Decidable>,
+    /// The tool and the destinations a paused call names, per ask id,
+    /// recorded when the ask is allowed (see [`NAMED_PENDING_MAX`]).
+    ask_named: HashMap<String, NamedWait>,
+    /// The order the entries of `ask_named` came in.
+    named_seq: u64,
 }
+
+/// A paused call's named destinations: the order it came in, its tool
+/// and the hosts with their ports.
+type NamedWait = (u64, String, Vec<(String, u16)>);
+
+/// Most pending asks whose named destinations wait for an answer; past
+/// it the oldest waiting one (an ask never answered) is dropped.
+pub const NAMED_PENDING_MAX: usize = 256;
 
 /// A live folder list the fence shares with the gate.
 type SharedFolders = Arc<std::sync::RwLock<Vec<PathBuf>>>;
@@ -2380,7 +2393,130 @@ impl Gate {
     /// (see [`behaviour`]). The floor still comes first; a hit then writes
     /// its `behaviour:<id>` row and decides when it is at least as strict
     /// as what the hooks, the app and the policy decided, in every mode.
+    /// A call allowed to run gets a named destination row for each host
+    /// it names (see [`Gate::record_named`]).
     pub fn before_with_behaviour(
+        &self,
+        call_id: &str,
+        intent: &Intent,
+        subject: &str,
+        input: &Value,
+        hit: Option<&behaviour::Hit>,
+    ) -> GateDecision {
+        let d = self.before_checked(call_id, intent, subject, input, hit);
+        self.record_named(intent, input, &d);
+        d
+    }
+
+    /// The destinations a call names, once its decision is made: recorded
+    /// when it may run, kept for its ask while it waits (recorded on an
+    /// allow), and nothing for a refused call. Read only: it never changes
+    /// the decision.
+    fn record_named(&self, intent: &Intent, input: &Value, d: &GateDecision) {
+        match &d.effect {
+            Effect::Proceed => {
+                let named = self.named_in(intent, input);
+                self.emit_named(intent.kind.name(), named);
+            }
+            Effect::Pause { ask_id } => {
+                let named = self.named_in(intent, input);
+                if named.is_empty() {
+                    return;
+                }
+                let mut st = lock(&self.state);
+                if st.ask_named.len() >= NAMED_PENDING_MAX
+                    && let Some(oldest) = st
+                        .ask_named
+                        .iter()
+                        .min_by_key(|(_, (seq, ..))| *seq)
+                        .map(|(k, _)| k.clone())
+                {
+                    st.ask_named.remove(&oldest);
+                }
+                st.named_seq += 1;
+                let seq = st.named_seq;
+                st.ask_named
+                    .insert(ask_id.clone(), (seq, intent.kind.name().to_string(), named));
+            }
+            Effect::Refuse { .. } => {}
+        }
+    }
+
+    /// The destinations a bash command line or an MCP call's arguments
+    /// name, at most [`govrun_floor::NAMED_MAX`]; a remote MCP server's own
+    /// host is left to its connected row.
+    fn named_in(&self, intent: &Intent, input: &Value) -> Vec<(String, u16)> {
+        let mut named = match intent.kind {
+            ToolKind::Bash => {
+                let command = input
+                    .get("command")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .or_else(|| {
+                        input.get("argv").and_then(Value::as_array).map(|a| {
+                            a.iter()
+                                .filter_map(Value::as_str)
+                                .collect::<Vec<_>>()
+                                .join(" ")
+                        })
+                    });
+                command
+                    .map(|c| govrun_floor::named_destinations(&c))
+                    .unwrap_or_default()
+            }
+            ToolKind::Mcp => mcp_named_destinations(input),
+            _ => Vec::new(),
+        };
+        if intent.kind == ToolKind::Mcp
+            && let Some(server) = intent.network.as_deref()
+        {
+            named.retain(|(h, _)| !h.eq_ignore_ascii_case(server));
+        }
+        named.truncate(govrun_floor::NAMED_MAX);
+        named
+    }
+
+    /// [`Gate::before_with_behaviour`] for a call the tool layer refused
+    /// before it had its own intent (the fence): the same decision, but
+    /// nothing named is recorded or kept, since the call does not run as
+    /// checked. When a grant lets it run after all, the caller records it
+    /// with [`Gate::record_named_run`].
+    pub fn before_refused(
+        &self,
+        call_id: &str,
+        intent: &Intent,
+        subject: &str,
+        input: &Value,
+        hit: Option<&behaviour::Hit>,
+    ) -> GateDecision {
+        self.before_checked(call_id, intent, subject, input, hit)
+    }
+
+    /// The named destination rows of a call about to run that
+    /// [`Gate::before_refused`] checked (its grant was given).
+    pub fn record_named_run(&self, intent: &Intent, input: &Value) {
+        let named = self.named_in(intent, input);
+        self.emit_named(intent.kind.name(), named);
+    }
+
+    /// How many asks wait with the destinations their call names.
+    pub fn named_pending(&self) -> usize {
+        lock(&self.state).ask_named.len()
+    }
+
+    /// One `named` destination row each.
+    fn emit_named(&self, tool: &str, named: Vec<(String, u16)>) {
+        for (host, port) in named {
+            self.emit(EventKind::NetworkDestination {
+                host,
+                port,
+                initiator: tool.to_string(),
+                source: govrun_core::DestSource::Named,
+            });
+        }
+    }
+
+    fn before_checked(
         &self,
         call_id: &str,
         intent: &Intent,
@@ -2819,6 +2955,18 @@ impl Gate {
         subject: &str,
         input: &Value,
     ) -> GateDecision {
+        let d = self.before_user_checked(call_id, intent, subject, input);
+        self.record_named(intent, input, &d);
+        d
+    }
+
+    fn before_user_checked(
+        &self,
+        call_id: &str,
+        intent: &Intent,
+        subject: &str,
+        input: &Value,
+    ) -> GateDecision {
         let tool = intent.kind.name();
         let started = self.try_emit(EventKind::ToolCallStarted {
             tool: tool.to_string(),
@@ -3020,6 +3168,7 @@ impl Gate {
                 host: host.clone(),
                 port: fetch_port(&intent.summary),
                 initiator: tool.to_string(),
+                source: govrun_core::DestSource::Connected,
             });
         }
         // A remote MCP server's call: its host, with the port the server's
@@ -3036,6 +3185,7 @@ impl Gate {
                 host: host.clone(),
                 port,
                 initiator: tool.to_string(),
+                source: govrun_core::DestSource::Connected,
             });
         }
 
@@ -3078,6 +3228,7 @@ impl Gate {
                     host: host.clone(),
                     port: *port,
                     initiator: tool.to_string(),
+                    source: govrun_core::DestSource::Connected,
                 });
                 let new = lock(&self.state).hosts.insert(host.to_ascii_lowercase());
                 let cfg = self.policy.flags.egress_new_host;
@@ -3147,6 +3298,7 @@ impl Gate {
             st.decidable.remove(ask_id);
             (st.asks.remove(ask_id), st.floor_asks.remove(ask_id))
         };
+        let named = lock(&self.state).ask_named.remove(ask_id);
         let enforced = self.mode == Mode::Enforce || floor_ask;
         let Some(tool) = tool else {
             self.emit(EventKind::Flag {
@@ -3213,6 +3365,12 @@ impl Gate {
             rule: Some(rule.to_string()),
             reason: reason.clone(),
         });
+        // Allowed: the call may run now, so what it names is recorded.
+        if effect == Effect::Proceed
+            && let Some((_, tool, named)) = named
+        {
+            self.emit_named(&tool, named);
+        }
         Ok(GateDecision {
             verdict,
             source: if by_model.is_some() {
@@ -3695,6 +3853,8 @@ impl Gate {
             st.decidable.remove(ask_id);
             (st.asks.remove(ask_id), st.floor_asks.remove(ask_id))
         };
+        // Closed unanswered: what it named is never recorded.
+        lock(&self.state).ask_named.remove(ask_id);
         let enforced = self.mode == Mode::Enforce || floor_ask;
         let Some(tool) = tool else {
             self.emit(EventKind::Flag {
@@ -4252,6 +4412,21 @@ impl Gate {
             model: model.to_string(),
         });
     }
+}
+
+/// The destinations an MCP call's string arguments name (see
+/// [`govrun_floor::hosts_in`]), host and port only, one each, in order, at
+/// most [`govrun_floor::NAMED_MAX`].
+fn mcp_named_destinations(input: &Value) -> Vec<(String, u16)> {
+    let mut out: Vec<(String, u16)> = Vec::new();
+    for (line, _) in mcp_floor_inputs(input).lines {
+        for pair in govrun_floor::hosts_in(&line) {
+            if out.len() < govrun_floor::NAMED_MAX && !out.contains(&pair) {
+                out.push(pair);
+            }
+        }
+    }
+    out
 }
 
 /// The rule of the warning row [`Gate::spend_mismatch`] writes.

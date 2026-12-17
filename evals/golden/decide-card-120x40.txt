@@ -11,7 +11,7 @@
     decision model: jev-latest · Enter changes                                  ▸ Timeline (no turns yet)
   ▸ question                                                                    ▸ Context & Cost (claude-sonnet-5)
     kind        ◂ choice ▸                                                      ▸ Decisions (jev-latest · 0 calls)
-    options     a comma list: auth, billing, api                                ▸ Egress (in the audit)
+    options     a comma list: auth, billing, api                                ▸ Egress (none yet)
     look at     ◂ my recent lines ▸                                             ▸ Approval Inbox (0)
 
     the answer is a decided: line in the transcript, and the model reads it

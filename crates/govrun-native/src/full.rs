@@ -2292,7 +2292,7 @@ pub(crate) fn drawer_lines(
                 v.push(crate::pane::plural(n as u32, "call", "calls"));
                 v.join(" · ")
             }
-            Sec::Egress => "in the audit".to_string(),
+            Sec::Egress => egress_facts(&s.egress),
             Sec::Inbox if waiting == 0 && !s.resolved.is_empty() => {
                 format!("0 · {} answered", s.resolved.len())
             }
@@ -2523,11 +2523,25 @@ pub(crate) fn drawer_lines(
                 }
             }
             Sec::Egress => {
-                for l in crate::pane::wrap(
-                    "fetch destinations: see the launcher column, /audit and govrun summary",
-                    row_w,
-                ) {
-                    rows.push(Line::styled(format!("  {l}"), p.fg(MUTED)));
+                // The destinations as recorded, the one seen last first.
+                for r in s.egress.iter().rev().take(EGRESS_ROWS) {
+                    rows.push(Line::styled(
+                        format!("  {}", crate::pane::fit_shown(&egress_row(r), row_w)),
+                        p.fg(SECONDARY),
+                    ));
+                }
+                if s.egress.len() > EGRESS_ROWS {
+                    rows.push(Line::styled(
+                        format!("  +{} more", s.egress.len() - EGRESS_ROWS),
+                        p.fg(MUTED),
+                    ));
+                }
+                // What the list cannot hold.
+                let local_mcp = s.mcp.as_ref().is_some_and(|m| m.local_running());
+                if let Some(l) = egress_limit_line(s.shell_ran, local_mcp) {
+                    for l in crate::pane::wrap(&l, row_w) {
+                        rows.push(Line::styled(format!("  {l}"), p.fg(MUTED)));
+                    }
                 }
                 // Each MCP server's host (pinned to that server alone).
                 for r in s.mcp.as_ref().map(|m| m.rows()).unwrap_or_default() {
@@ -2661,6 +2675,47 @@ pub(crate) fn stamped(line: Line<'static>, at: &str, width: usize, p: Pal) -> Li
     spans.push(Span::raw(" ".repeat(pad)));
     spans.push(Span::styled(at.to_string(), p.fg(MUTED)));
     Line::from(spans)
+}
+
+/// Most destinations the Egress section lists; the rest are counted.
+const EGRESS_ROWS: usize = 6;
+
+/// The Egress header's facts: `3 hosts`, or `none yet`.
+fn egress_facts(egress: &[crate::pane::EgressRow]) -> String {
+    let mut hosts: Vec<&str> = egress.iter().map(|r| r.host.as_str()).collect();
+    hosts.sort_unstable();
+    hosts.dedup();
+    if hosts.is_empty() {
+        "none yet".to_string()
+    } else {
+        crate::pane::plural(hosts.len() as u32, "host", "hosts")
+    }
+}
+
+/// One Egress row: `example.com:443 · named · 2 calls`.
+fn egress_row(r: &crate::pane::EgressRow) -> String {
+    let mut v = vec![format!("{}:{}", r.host, r.port)];
+    if r.named {
+        v.push("named".to_string());
+    }
+    if r.count > 1 {
+        v.push(format!("{} calls", r.count));
+    }
+    v.join(" · ")
+}
+
+/// The Egress section's one line on what it cannot see, when a shell
+/// command ran or a local MCP server runs.
+fn egress_limit_line(shell_ran: bool, local_mcp: bool) -> Option<String> {
+    let who = match (shell_ran, local_mcp) {
+        (true, true) => "a shell command or local MCP server",
+        (true, false) => "a shell command",
+        (false, true) => "a local MCP server",
+        (false, false) => return None,
+    };
+    Some(format!(
+        "lists hosts a call names; not what {who} reaches by itself"
+    ))
 }
 
 /// `facts` (` · `-joined) in `width` columns: whole facts dropped from
@@ -4940,7 +4995,7 @@ mod tests {
             "▾ Tool Calls (2)",
             "▸ Timeline (1 step · ",
             "▸ Context & Cost (claude-sonnet-5",
-            "▸ Egress (in the audit)",
+            "▸ Egress (none yet)",
             "▾ Approval Inbox (1)",
             "bash · rm -rf build",
         ] {
@@ -7010,6 +7065,70 @@ mod tests {
     }
 
     #[test]
+    fn the_egress_section_lists_destinations_live_and_says_what_it_cannot_see() {
+        // Fancy glyphs whatever the shell's terminal.
+        govrun_tui::glyphs::force(Some(false));
+        let dest = |host: &str, named| PaneEvent::Egress {
+            host: host.into(),
+            port: 443,
+            named,
+        };
+        // No destination yet, no shell command: no limit line.
+        let mut s = PaneState::new(info(true));
+        s.transcript_rows = false;
+        s.begin_turn("hi");
+        s.toggle_sec(Sec::Egress);
+        let t = drawer_text(&s);
+        assert!(t.contains(&"▾ Egress (none yet)".to_string()), "{t:#?}");
+        assert!(!t.join(" ").contains("not seen"), "{t:#?}");
+        // A shell command ran: what it reaches by itself is not seen.
+        let mut s = quiet_turn();
+        s.toggle_sec(Sec::Egress);
+        s.apply(dest("example.com", true));
+        s.apply(dest("docs.rs", false));
+        s.apply(dest("example.com", true));
+        let t = drawer_text(&s);
+        let at = t
+            .iter()
+            .position(|l| l == "▾ Egress (2 hosts)")
+            .unwrap_or_else(|| panic!("{t:#?}"));
+        // Newest first, a repeat counted, a named one marked.
+        assert_eq!(t[at + 1], "  example.com:443 · named · 2 calls");
+        assert_eq!(t[at + 2], "  docs.rs:443");
+        let rest = t[at + 3..].join(" ");
+        assert!(
+            rest.contains("lists hosts a call names; not what a shell command")
+                && rest.contains("a shell command"),
+            "{t:#?}"
+        );
+        assert!(!rest.contains("MCP server"), "{t:#?}");
+        // Capped, the rest counted.
+        for i in 0..10 {
+            s.apply(dest(&format!("h{i}.test"), true));
+        }
+        let t = drawer_text(&s);
+        let at = t
+            .iter()
+            .position(|l| l == "▾ Egress (12 hosts)")
+            .unwrap_or_else(|| panic!("{t:#?}"));
+        assert_eq!(t[at + 1], "  h9.test:443 · named");
+        assert!(
+            t.contains(&format!("  +{} more", 12 - EGRESS_ROWS)),
+            "{t:#?}"
+        );
+        // A new session starts with none.
+        s.clear_session(&crate::observer::Cleared {
+            old_task: uuid::Uuid::new_v4(),
+            old_session: "s1".into(),
+            new_task: uuid::Uuid::new_v4(),
+            session: "s2".into(),
+            receipt_error: None,
+        });
+        let t = drawer_text(&s);
+        assert!(t.iter().any(|l| l.ends_with("Egress (none yet)")), "{t:#?}");
+    }
+
+    #[test]
     fn the_drawer_opens_tool_calls_only_and_headers_carry_the_facts() {
         // Fancy glyphs whatever the shell's terminal.
         govrun_tui::glyphs::force(Some(false));
@@ -7024,7 +7143,7 @@ mod tests {
             t[6],
             "▸ Context & Cost (claude-sonnet-5 · $0.01 · 1k of 1M)"
         );
-        assert_eq!(t[7], "▸ Egress (in the audit)");
+        assert_eq!(t[7], "▸ Egress (none yet)");
         assert_eq!(t[8], "▸ Approval Inbox (0)");
         assert_eq!(t.len(), 9, "{t:#?}");
         // Observed, the first word is `recorded`; notes only when kept.
@@ -7139,8 +7258,9 @@ mod tests {
         });
         assert!(s.sec_open(Sec::Egress));
         let r = rows(&draw(&s, 120, 40));
-        let (ey, _) = row_with(&r, "▾ Egress (in the audit)");
-        assert!(r[ey + 1].contains("fetch destinations: see the"), "{r:#?}");
+        let (ey, _) = row_with(&r, "▾ Egress (none yet)");
+        // A shell command ran: what it reaches by itself is not listed.
+        assert!(r[ey + 1].contains("lists hosts a call names"), "{r:#?}");
     }
 
     #[test]

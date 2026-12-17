@@ -10,7 +10,7 @@
       ✗ read · missing.txt · error                                     <timer>
     ▸ Timeline (5 steps · <elapsed>)
     ▸ Context & Cost (claude-sonnet-5 · $0.0011 · 120 tokens of 1M)
-    ▸ Egress (in the audit)
+    ▸ Egress (none yet)
     ▸ Approval Inbox (0)
 
 

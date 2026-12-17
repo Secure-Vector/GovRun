@@ -13,7 +13,7 @@
     │ 4 lines                                                                     ✗ read · …ssing.txt · error  <timer>
     ● read  main.py                                                 recorded    ▸ Timeline (5 steps · <elapsed>)
     │ 7 lines                                                                   ▸ Context & Cost (claude-sonnet-5)
-    ● read  missing.txt                                               failed    ▸ Egress (in the audit)
+    ● read  missing.txt                                               failed    ▸ Egress (none yet)
     │ NotFound: not found: <tmp>…    ▸ Approval Inbox (0)
     Both files are short.                                                       ▸ Notices (1)
 

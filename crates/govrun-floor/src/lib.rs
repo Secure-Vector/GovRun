@@ -617,6 +617,24 @@ pub fn private_destination_in(text: &str) -> Option<String> {
     bash::private_destination_in(text).map(|w| sanitize(&w))
 }
 
+/// Most named destinations recorded for one call; the rest are left out.
+pub const NAMED_MAX: usize = 32;
+
+/// The destinations (host, port) a bash command line names for its
+/// network tools, as the floor reads them; loopback left out. Only what
+/// the words name: what a program connects to by itself is not seen. For
+/// the audit, never for a decision.
+pub fn named_destinations(command: &str) -> Vec<(String, u16)> {
+    bash::named_destinations(command)
+}
+
+/// The URLs and `host:port` words in `text` (an MCP tool's argument):
+/// host and port only, never a URL's user, path or query; loopback left
+/// out.
+pub fn hosts_in(text: &str) -> Vec<(String, u16)> {
+    bash::hosts_in(text)
+}
+
 /// A login, startup or key place named in `text`, relative or not
 /// (`.bashrc`, `.ssh/`, `LaunchAgents/`, `.git/hooks/`, `.govrun/`,
 /// `/etc/`): one sanitised line, or `None`.
