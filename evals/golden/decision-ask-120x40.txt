@@ -1,7 +1,7 @@
     •╲     ╱•
      ▄█████▄     █▀▀ █▀█ █ █ █▀▄ █ █ █▄ █                                                                    1 waiting
     █ ◉ ? ◉ █    █▄█ █▄█ ▀▄▀ █▀▄ █▄█ █ ▀█
-     ▀█████▀     0.1.0 · harness by SecureVector
+     ▀█████▀     0.1.1 · harness by SecureVector
 
     auto-approve off · asks wait for your answer · /auto on
                                                                                 Governance              approvals on
@@ -9,7 +9,7 @@
 
     Building.                                                                   ▾ Tool Calls (0 · 1 running)
     ● bash  echo built                                       waiting · y/n d      ◦ bash · …o built · wait… d  <timer>
-  ●◦·  ask · bash · echo built                                                  ▸ Timeline (3 steps · <elapsed> so far)
+  ●◦·  ask · bash · echo built · shell asks                                     ▸ Timeline (3 steps · <elapsed> so far)
                                                                                 ▸ Context & Cost (claude-sonnet-5)
                                                                                 ▸ Decisions (jev-latest · 1 call)
                                                                                 ▸ Egress (in the audit)

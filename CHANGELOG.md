@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.1
+
+### The agent
+
+- The agent keeps working until the request is done: it plans multi-step work, checks before it says something works, and stops to ask only for a decision that is yours. A refusal is never worked around.
+- When the fix is a command only you can run, it names the exact one (`/mcp enable <name>`, `/add-dir <path>`, `/goal <text> --check "<command>"`).
+
+### Governance
+
+- Tool calls to an MCP server read apart from GovRun's own tools: `mcp <server> · <tool>` in the governance section, the timeline, the receipt and the ask. The Tool Calls header counts them: `Tool Calls (12 · 5 external)`.
+- An ask says why it asked on its live line (`ask · bash · rm -rf build · policy rule 2: deletes`).
+
 ## 0.1.0
 
 The first public release.

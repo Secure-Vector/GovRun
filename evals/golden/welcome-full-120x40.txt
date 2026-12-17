@@ -1,11 +1,11 @@
- ◆ GovRun Launcher 0.1.0                                      ◉_◉  governance · 0 recorded · 0 waiting   Ctrl-G, then g
+ ◆ GovRun Launcher 0.1.1                                      ◉_◉  governance · 0 recorded · 0 waiting   Ctrl-G, then g
  ◐ repo   + new
 
  ╭─ ◐ repo · idle ────────────────────────────────────────────────────────────────────────────────────────────────────╮
  │    •╲     ╱•                                                                                                       │
  │     ▄█████▄     █▀▀ █▀█ █ █ █▀▄ █ █ █▄ █                                                                           │
  │    █ ◉ _ ◉ █    █▄█ █▄█ ▀▄▀ █▀▄ █▄█ █ ▀█                                                                           │
- │     ▀█████▀     0.1.0 · harness by SecureVector                                                                    │
+ │     ▀█████▀     0.1.1 · harness by SecureVector                                                                    │
  │                                                                                                                    │
  │                 n runs other engines beside it                                                                     │
  │                 detection off · install the SecureVector app                 Governance            auto-approve    │
