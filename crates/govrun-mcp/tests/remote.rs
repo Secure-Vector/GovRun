@@ -3,7 +3,7 @@
 //! transport, the URL rules, redirects and the headers.
 #![cfg(unix)]
 
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
@@ -355,37 +355,46 @@ async fn a_connection_blip_keeps_the_server_and_an_unreachable_one_is_retried() 
         return;
     }
     let ws = tempfile::tempdir().unwrap();
-    let f = fake("http", None);
-    let port = f.port;
-    let url = format!("http://127.0.0.1:{port}/mcp");
-    let h = hub_with(ws.path(), remote(url, vec![]));
-    let tb = toolbox(ws.path(), &h);
-    lookup(&tb).await.unwrap();
-    // The server goes away and comes back on the same port 0.3 s after
-    // it says `up`.
-    drop(f);
+    // One fake for the whole test: it drops its connections and its
+    // listener itself and listens again on the same port, so nothing
+    // hangs on a killed process or a second one starting.
     let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fake_http_server.py");
-    let mut back = Command::new("python3")
+    let mut child = Command::new("python3")
         .arg(script)
         .arg("http")
-        .env("FAKE_PORT", port.to_string())
-        .env("FAKE_DELAY", "0.3")
+        .env("FAKE_CONTROL", "1")
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
-    // Its output stays open: it prints its port once bound.
-    let mut out = BufReader::new(back.stdout.take().unwrap());
+    let mut control = child.stdin.take().unwrap();
+    let mut out = BufReader::new(child.stdout.take().unwrap());
     let mut line = String::new();
     out.read_line(&mut line).unwrap();
-    assert_eq!(line.trim(), "up");
+    let port: u16 = line.trim().parse().unwrap();
+    let f = Fake { child, port };
+    let url = format!("http://127.0.0.1:{port}/mcp");
+    let h = hub_with(ws.path(), remote(url, vec![]));
+    let tb = toolbox(ws.path(), &h);
+    lookup(&tb).await.unwrap();
+    // The server goes away and listens again 0.3 s later, inside the
+    // client's retry pause.
+    writeln!(control, "blip 0.3").unwrap();
+    control.flush().unwrap();
+    let mut said = |want: &str| {
+        line.clear();
+        out.read_line(&mut line).unwrap();
+        assert_eq!(line.trim(), want);
+    };
+    said("down");
     // The kept connection is dead: that call may fail, but the server
     // is kept; a call that cannot connect waits and goes once more.
     let first = lookup(&tb).await;
     let st = h.status()[0].state.clone();
+    said("up");
     let second = lookup(&tb).await;
-    let _ = back.kill();
-    let _ = back.wait();
+    drop(f);
     if let Err(e) = &first {
         assert!(e.contains("call the tool again"), "{e}");
     }

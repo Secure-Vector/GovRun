@@ -1194,15 +1194,29 @@ pub fn runs_written_script(
     if written.is_empty() {
         return None;
     }
+    // The same file by another spelling (`/private/var` for `/var` on
+    // macOS, the long `\\?\` form for an 8.3 name on Windows): both sides
+    // resolved by the file system, read only when the plain compare misses.
+    let resolved = std::cell::OnceCell::new();
     let is_written = |w: &str| {
         let p = Path::new(w);
-        if p.is_absolute() {
-            written.contains(&normalize(p))
+        let full: Vec<PathBuf> = if p.is_absolute() {
+            vec![normalize(p)]
         } else {
-            roots
-                .iter()
-                .any(|r| written.contains(&normalize(&r.join(p))))
+            roots.iter().map(|r| normalize(&r.join(p))).collect()
+        };
+        if full.iter().any(|f| written.contains(f)) {
+            return true;
         }
+        let resolved: &HashSet<PathBuf> = resolved.get_or_init(|| {
+            written
+                .iter()
+                .filter_map(|f| std::fs::canonicalize(f).ok())
+                .collect()
+        });
+        full.iter()
+            .filter_map(|f| std::fs::canonicalize(f).ok())
+            .any(|f| resolved.contains(&f))
     };
     for seg in shell_segments(command) {
         let first = &seg[0];

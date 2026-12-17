@@ -1607,7 +1607,9 @@ fn a_bash_call_that_ran_records_the_hosts_it_names_and_nothing_else_of_the_url()
     );
     for e in sink.events() {
         if matches!(e.kind, EventKind::NetworkDestination { .. }) {
-            let row = serde_json::to_string(&e).unwrap();
+            // The recorded destination, not the row's random id and time
+            // (a hex id may hold `abc`).
+            let row = serde_json::to_string(&e.kind).unwrap();
             for secret in ["deploy", "page", "abc", "/x"] {
                 assert!(!row.contains(secret), "{row}");
             }

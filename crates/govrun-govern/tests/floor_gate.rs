@@ -2153,7 +2153,9 @@ fn auto_approve_still_asks_before_running_a_written_script_outside_the_workspace
     let w = change(ToolKind::Write, out.clone());
     let _ = g.before_with_input("w", &w, "write", &json!({"file_path": out}));
     g.after("w", &w, &common::touched("wrote", out.clone()), None);
-    let c = format!("python3 {}", out.display());
+    // Quoted: unquoted, the shell reads a Windows path's backslashes as
+    // escapes and runs another file.
+    let c = format!("python3 '{}'", out.display());
     let r = run(&g, "o1", &wsp, &c);
     assert!(matches!(r.effect, Effect::Pause { .. }), "{c}: {r:?}");
     assert_eq!(r.source, Source::Floor(Category::OpaqueCommand), "{c}");
@@ -2170,6 +2172,38 @@ fn auto_approve_still_asks_before_running_a_written_script_outside_the_workspace
             .any(|f| f.ends_with("a file this session wrote")),
         "{:?}",
         floor_flags(&sink)
+    );
+}
+
+/// A written script run by another spelling of the same file (the
+/// resolved path: `/private/var/...` for `/var/...` on macOS, the long
+/// `\\?\` form for an 8.3 short name on Windows) is still a run of a
+/// written script.
+#[test]
+fn a_written_script_run_by_its_resolved_path_is_still_recognised() {
+    let ws = tempfile::tempdir().unwrap();
+    let file = ws.path().join("t.py");
+    std::fs::write(&file, "print(1)\n").unwrap();
+    let written: std::collections::HashSet<PathBuf> =
+        [govrun_govern::normalize(&file)].into_iter().collect();
+    let roots = [ws.path().to_path_buf()];
+    let real = std::fs::canonicalize(&file).unwrap();
+    for c in [
+        format!("python3 '{}'", file.display()),
+        format!("python3 '{}'", real.display()),
+    ] {
+        assert!(
+            govrun_govern::runs_written_script(&c, &written, &roots).is_some(),
+            "{c}"
+        );
+    }
+    // Another file in the same folder is not.
+    std::fs::write(ws.path().join("u.py"), "").unwrap();
+    let other = std::fs::canonicalize(ws.path().join("u.py")).unwrap();
+    let c = format!("python3 '{}'", other.display());
+    assert_eq!(
+        govrun_govern::runs_written_script(&c, &written, &roots),
+        None
     );
 }
 
@@ -2470,9 +2504,13 @@ fn a_sed_script_with_a_dollar_runs_under_auto_approve() {
     let ws = tempfile::tempdir().unwrap();
     let (g, sink) = gate(Mode::Enforce, ws.path());
     let g = g.with_auto_approve(true);
+    // The output goes to this host's temp folder (`/tmp` is none on
+    // Windows), quoted so a Windows path keeps its backslashes.
+    let out = std::env::temp_dir().join("gr_game.js");
     let c = format!(
-        "cd {} && sed -n '/<script>/,/<\\/script>/p' index.html | sed '1d;$d' > /tmp/gr_game.js && node --check /tmp/gr_game.js && echo SYNTAX_OK",
-        ws.path().display()
+        "cd '{}' && sed -n '/<script>/,/<\\/script>/p' index.html | sed '1d;$d' > '{out}' && node --check '{out}' && echo SYNTAX_OK",
+        ws.path().display(),
+        out = out.display()
     );
     let r = run(&g, "s1", ws.path(), &c);
     assert_eq!(r.effect, Effect::Proceed, "{r:?}");

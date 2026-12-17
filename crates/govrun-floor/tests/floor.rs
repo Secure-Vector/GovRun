@@ -4165,8 +4165,16 @@ fn a_stream_name_with_a_path_after_it_is_judged_as_a_path() {
 // ---- sed scripts are programs, not paths -------------------------------------
 
 /// The live command: two seds, one script holding `$`, the output sent to
-/// the temp folder, then `node --check`.
-const SED_LIVE: &str = "cd /ws/repo && sed -n '/<script>/,/<\\/script>/p' index.html | sed '1d;$d' > /tmp/gr_game.js && node --check /tmp/gr_game.js && echo SYNTAX_OK";
+/// the temp folder, then `node --check`. The temp folder is this host's
+/// (`/tmp` is none on Windows), quoted so a Windows path keeps its
+/// backslashes.
+fn sed_live() -> String {
+    let out = std::env::temp_dir().join("gr_game.js");
+    let out = out.display();
+    format!(
+        "cd /ws/repo && sed -n '/<script>/,/<\\/script>/p' index.html | sed '1d;$d' > '{out}' && node --check '{out}' && echo SYNTAX_OK"
+    )
+}
 
 /// A sed script is a program sed reads, never a file it writes: `1d;$d`
 /// is not a path the floor cannot place. Without `-i` sed writes nothing
@@ -4174,7 +4182,7 @@ const SED_LIVE: &str = "cd /ws/repo && sed -n '/<script>/,/<\\/script>/p' index.
 #[test]
 fn a_sed_script_is_not_a_write_target() {
     let env = Env::new();
-    let hit = run_line(&env, SED_LIVE);
+    let hit = run_line(&env, &sed_live());
     assert!(
         hit.as_ref()
             .is_none_or(|h| h.auto_allowed() && !h.reason().contains("1d;$d")),
@@ -4332,7 +4340,7 @@ fn a_sed_script_that_writes_or_runs_asks_and_r_reads_are_checked() {
     let env = Env::new();
     for cmd in [
         "sed -n 'w /etc/hosts' a.txt",
-        "sed 's/x/y/w /home/tester/.zshrc' a.txt",
+        "sed 's/x/y/w ~/.zshrc' a.txt",
         "sed 'e rm -rf ~' a.txt",
         "sed '1e rm -rf ~' a.txt",
         "sed 's/x/y/e' a.txt",
@@ -4340,6 +4348,11 @@ fn a_sed_script_that_writes_or_runs_asks_and_r_reads_are_checked() {
         "sed --file=s.sed a.txt",
         "sed -n '/x/W out.txt' a.txt",
         "sed -i 's/x/y/w log' a.txt",
+        // The script is a program, never a path: an address that reads
+        // like a system folder (or, on Windows, `/x/` like a drive) is
+        // not a write there.
+        "sed -n '/etc/W out.txt' a.txt",
+        "sed -n '/c/w out.txt' a.txt",
     ] {
         let hit = run_line(&env, cmd).unwrap_or_else(|| panic!("{cmd}: passed"));
         assert_eq!(hit.category(), Category::OpaqueCommand, "{cmd}: {hit:?}");

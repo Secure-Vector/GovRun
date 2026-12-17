@@ -1500,7 +1500,7 @@ fn every_write_target(s: &Seg, h: &Head) -> Vec<String> {
     // `-i` are written. A script that may write or run something keeps
     // every operand a target, as for any other writer.
     if matches!(prog.as_str(), "sed" | "gsed")
-        && let Some(files) = sed_writes(a)
+        && let Some(files) = sed_targets(a)
     {
         out.extend(files);
         return out;
@@ -1720,6 +1720,23 @@ fn sed_writes(a: &[String]) -> Option<Vec<String>> {
     } else {
         Vec::new()
     })
+}
+
+/// The operands a sed call may write: [`sed_writes`] when the floor can
+/// tell, else every file after the script. The script is a program, never
+/// a path (`/etc/W out.txt` is an address and a `W`); what it writes or
+/// runs is [`sed_risk`]'s to ask about. `None` when the floor cannot tell
+/// which word is the script (a long option it does not know, a missing
+/// value): the caller keeps every operand a target.
+fn sed_targets(a: &[String]) -> Option<Vec<String>> {
+    if let Some(files) = sed_writes(a) {
+        return Some(files);
+    }
+    let args = sed_args(a)?;
+    if args.unknown_long {
+        return None;
+    }
+    Some(args.files.into_iter().map(str::to_string).collect())
 }
 
 /// Why a sed call's program may write or run something the floor cannot
@@ -4767,7 +4784,7 @@ fn outside_write_targets(s: &Seg, h: &Head) -> Vec<String> {
             "truncate" => out.extend(owned(positional(a, &["-s", "-r", "--size", "--reference"]))),
             // What sed writes, read as [`sed_writes`] reads it (long options
             // by prefix); when it cannot tell, every operand.
-            "sed" | "gsed" => match sed_writes(a) {
+            "sed" | "gsed" => match sed_targets(a) {
                 Some(files) => out.extend(files),
                 None => out.extend(owned(operands(a))),
             },
