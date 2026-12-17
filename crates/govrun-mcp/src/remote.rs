@@ -17,6 +17,8 @@
 //! callers (plain threads and `spawn_blocking`) never block a runtime.
 
 use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
@@ -31,12 +33,20 @@ use crate::client::{MAX_BYTES, MAX_LINE, PROTOCOL, Rpc, START_TIMEOUT, WRITE_TIM
 pub const SESSION_HEADER: &str = "mcp-session-id";
 /// The header naming the negotiated protocol revision.
 pub const PROTOCOL_HEADER: &str = "mcp-protocol-version";
+/// How long a request waits before it is tried again after the server
+/// could not be reached.
+pub const RETRY_PAUSE: Duration = Duration::from_millis(500);
+/// How often a running request looks at its stop flag.
+const TICK: Duration = Duration::from_millis(25);
+/// Marks an error after which the connection is kept.
+const KEEP: &str = "keep: ";
 
 enum Job {
     Request {
         method: String,
         params: Value,
         timeout: Duration,
+        stop: Option<Arc<AtomicBool>>,
         reply: Sender<Result<Value, String>>,
     },
     Notify {
@@ -53,6 +63,8 @@ pub struct Remote {
     /// `http` (Streamable HTTP) or `sse` (the older transport).
     mode: String,
     closed: Option<String>,
+    /// Set while a call runs: once true, the request is cancelled.
+    stop: Option<Arc<AtomicBool>>,
 }
 
 impl Remote {
@@ -97,7 +109,13 @@ impl Remote {
             port,
             mode,
             closed: None,
+            stop: None,
         })
+    }
+
+    /// The flag that cancels the running request once it is set.
+    pub fn set_stop(&mut self, stop: Option<Arc<AtomicBool>>) {
+        self.stop = stop;
     }
 
     pub fn host(&self) -> &str {
@@ -147,6 +165,7 @@ impl Rpc for Remote {
                 method: method.to_string(),
                 params,
                 timeout,
+                stop: self.stop.clone(),
                 reply,
             })
             .is_err()
@@ -159,6 +178,9 @@ impl Rpc for Remote {
             Ok(Err(why)) if why.starts_with("server: ") => {
                 Err(why.trim_start_matches("server: ").to_string())
             }
+            // Cancelled, or a dropped connection: the next call opens a
+            // new one.
+            Ok(Err(why)) if why.starts_with(KEEP) => Err(why.trim_start_matches(KEEP).to_string()),
             Ok(Err(why)) => Err(self.close(why)),
             Err(_) => Err(self.close(format!("{}: timed out", self.host))),
         }
@@ -241,6 +263,10 @@ struct Wire {
     session: Option<String>,
     protocol: Option<String>,
     next_id: u64,
+    /// The `initialize` parameters, sent again when the session ends.
+    init: Value,
+    /// The id of the caller's request in flight (not a renewal's).
+    inflight: u64,
     /// The older transport: where to POST, and the stream's messages.
     legacy: Option<(Url, tokio::sync::mpsc::Receiver<Ev>)>,
 }
@@ -268,6 +294,11 @@ fn worker(
     };
     let started = rt.block_on(async {
         let http = build_client(&url, &host, port, loopback).await?;
+        let params = json!({
+            "protocolVersion": PROTOCOL,
+            "capabilities": {},
+            "clientInfo": { "name": client_name, "version": env!("CARGO_PKG_VERSION") },
+        });
         let mut w = Wire {
             http,
             url,
@@ -276,13 +307,10 @@ fn worker(
             session: None,
             protocol: None,
             next_id: 1,
+            init: params.clone(),
+            inflight: 0,
             legacy: None,
         };
-        let params = json!({
-            "protocolVersion": PROTOCOL,
-            "capabilities": {},
-            "clientInfo": { "name": client_name, "version": env!("CARGO_PKG_VERSION") },
-        });
         let r = tokio::time::timeout(START_TIMEOUT, w.initialize(params))
             .await
             .map_err(|_| format!("{host}: timed out"))??;
@@ -313,15 +341,35 @@ fn worker(
                 method,
                 params,
                 timeout,
+                stop,
                 reply,
             } => {
                 let host = w.host.clone();
+                let stopped = || stop.as_ref().is_some_and(|s| s.load(Ordering::Relaxed));
                 let r = rt.block_on(async {
-                    tokio::time::timeout(timeout, w.request(&method, params))
-                        .await
-                        .unwrap_or_else(|_| Err(format!("{host}: timed out")))
+                    let run = tokio::time::timeout(timeout, w.request(&method, params));
+                    let mut run = std::pin::pin!(run);
+                    loop {
+                        match tokio::time::timeout(TICK, &mut run).await {
+                            Ok(r) => break r.unwrap_or_else(|_| Err(format!("{host}: timed out"))),
+                            Err(_) if stopped() => break Err(format!("{KEEP}cancelled")),
+                            Err(_) => {}
+                        }
+                    }
                 });
-                let failed = matches!(&r, Err(e) if !e.starts_with("server: "));
+                if stopped() && r.is_err() {
+                    let id = w.inflight;
+                    let note = json!({ "requestId": id, "reason": "cancelled by the user" });
+                    let _ = rt.block_on(async {
+                        tokio::time::timeout(
+                            WRITE_TIMEOUT,
+                            w.notify("notifications/cancelled", note),
+                        )
+                        .await
+                    });
+                }
+                let failed =
+                    matches!(&r, Err(e) if !e.starts_with("server: ") && !e.starts_with(KEEP));
                 let _ = reply.send(r);
                 if failed {
                     break;
@@ -438,14 +486,54 @@ impl Wire {
     }
 
     async fn request(&mut self, method: &str, params: Value) -> Result<Value, String> {
-        let id = self.take_id();
-        let msg = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
         if self.legacy.is_some() {
+            let id = self.take_id();
+            self.inflight = id;
+            let msg = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
             return self.legacy_request(&msg, id).await;
         }
+        let (mut renewed, mut paused) = (false, false);
+        loop {
+            let id = self.take_id();
+            self.inflight = id;
+            let msg = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+            match self.post(&msg, Some(id)).await {
+                // The server ended the session: one new one, the request
+                // once more (a 404 means it was not taken).
+                Err(Post::Status(404)) if self.session.is_some() && !renewed => {
+                    renewed = true;
+                    self.renew().await?;
+                }
+                // Never reached: once more after a short pause.
+                Err(Post::Connect(_)) if !paused => {
+                    paused = true;
+                    tokio::time::sleep(RETRY_PAUSE).await;
+                }
+                Err(Post::Dropped(why)) => {
+                    return Err(format!(
+                        "{KEEP}{why} · the connection dropped · call the tool again"
+                    ));
+                }
+                r => return r.map_err(|e| e.text(&self.host)),
+            }
+        }
+    }
+
+    /// A new session after the server ended the old one.
+    async fn renew(&mut self) -> Result<(), String> {
+        self.session = None;
+        let id = self.take_id();
+        let msg = json!({ "jsonrpc": "2.0", "id": id, "method": "initialize", "params": self.init.clone() });
         self.post(&msg, Some(id))
             .await
-            .map_err(|e| e.text(&self.host))
+            .map_err(|e| e.text(&self.host))?;
+        self.post(
+            &json!({ "jsonrpc": "2.0", "method": "notifications/initialized", "params": {} }),
+            None,
+        )
+        .await
+        .map(|_| ())
+        .map_err(|e| e.text(&self.host))
     }
 
     async fn notify(&mut self, method: &str, params: Value) -> Result<(), String> {
@@ -470,10 +558,16 @@ impl Wire {
                 .header("accept", "application/json, text/event-stream")
                 .json(msg),
         );
-        let mut resp = r
-            .send()
-            .await
-            .map_err(|e| Post::Net(net_error(&self.host, &e)))?;
+        let mut resp = r.send().await.map_err(|e| {
+            let text = net_error(&self.host, &e);
+            if e.is_connect() {
+                Post::Connect(text)
+            } else if e.is_timeout() {
+                Post::Net(text)
+            } else {
+                Post::Dropped(text)
+            }
+        })?;
         let code = resp.status().as_u16();
         if !(200..300).contains(&code) {
             return Err(Post::Status(code));
@@ -682,6 +776,11 @@ enum Post {
     Status(u16),
     /// The connection, the size or the shape of the reply.
     Net(String),
+    /// The server could not be reached: nothing was sent.
+    Connect(String),
+    /// The connection broke with no answer: the request may have been
+    /// taken, so it is not sent again; the next call opens a new one.
+    Dropped(String),
     /// The server answered with a JSON-RPC error: the connection stays.
     Rpc(String),
 }
@@ -690,7 +789,7 @@ impl Post {
     fn text(self, host: &str) -> String {
         match self {
             Post::Status(code) => status_text(host, code),
-            Post::Net(s) => s,
+            Post::Net(s) | Post::Connect(s) | Post::Dropped(s) => s,
             Post::Rpc(s) => format!("server: {s}"),
         }
     }

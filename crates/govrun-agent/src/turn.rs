@@ -2741,13 +2741,20 @@ impl Agent {
                             .map(|r| r.unwrap_or_else(|p| Err(panicked(p.as_ref()))));
                     // A command, a job's read wait or its stop: Esc ends the
                     // wait (a stop already sent carries on in the background).
-                    if !matches!(call.name.as_str(), "bash" | "job" | "test") {
+                    // An MCP call too: dropping it cancels the request.
+                    let mcp = call.name.starts_with(govrun_core::ext::MCP_TOOL_PREFIX);
+                    if !mcp && !matches!(call.name.as_str(), "bash" | "job" | "test") {
                         return Some(guarded.await);
                     }
+                    let why = if mcp {
+                        "interrupted: the MCP call was cancelled"
+                    } else {
+                        "interrupted: the command was stopped"
+                    };
                     tokio::select! {
                         r = guarded => Some(r),
                         _ = cancel.cancelled() => Some(Err(ToolError::Io(
-                            std::io::Error::other("interrupted: the command was stopped"),
+                            std::io::Error::other(why),
                         ))),
                     }
                 })
@@ -2797,6 +2804,12 @@ impl Agent {
             }
             (Slot::Run { intent, .. }, Some(Err(e))) => {
                 let text = format!("error: {e}");
+                // A server's stderr in an MCP error is its text: data.
+                let text = if crate::untrusted::mcp_sourced(&call.name) {
+                    crate::untrusted::mcp_error_text(&text)
+                } else {
+                    text
+                };
                 let summary = error_summary(&e);
                 // The gate still records the call, so its start is completed;
                 // the row carries the error, so the column reads `error`

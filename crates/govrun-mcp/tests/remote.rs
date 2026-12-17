@@ -313,3 +313,83 @@ async fn mcp_enable_starts_it_again() {
     assert!(h.remove("more"));
     assert!(!h.specs().iter().any(|s| s.name.starts_with("mcp__more__")));
 }
+
+async fn lookup(tb: &Toolbox) -> Result<String, String> {
+    let call = ToolCall {
+        id: "c1".into(),
+        name: "mcp__words__lookup".into(),
+        input: json!({"q": "x"}),
+    };
+    let _ = tb.specs();
+    let intent = tb.intent(&call).map_err(|e| e.to_string())?;
+    tb.run_with_intent(&call, &intent)
+        .await
+        .map(|o| o.text)
+        .map_err(|e| e.to_string())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ended_session_is_started_again_and_the_call_retried_once() {
+    if !have_python() {
+        return;
+    }
+    let ws = tempfile::tempdir().unwrap();
+    let log = ws.path().join("seen.jsonl");
+    let f = fake("expire", Some(&log));
+    let url = format!("http://127.0.0.1:{}/mcp", f.port);
+    let h = hub_with(ws.path(), remote(url, vec![]));
+    let tb = toolbox(ws.path(), &h);
+    let text = lookup(&tb).await.unwrap();
+    assert!(text.contains("remote answer"), "{text}");
+    assert_eq!(h.status()[0].state, "ready");
+    let seen = std::fs::read_to_string(&log).unwrap();
+    let inits = seen.lines().filter(|l| l.contains("\"POST\"")).count();
+    // initialize, initialized, tools/list, the 404'd call, initialize,
+    // initialized, the call again.
+    assert_eq!(inits, 7, "{seen}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_connection_blip_keeps_the_server_and_an_unreachable_one_is_retried() {
+    if !have_python() {
+        return;
+    }
+    let ws = tempfile::tempdir().unwrap();
+    let f = fake("http", None);
+    let port = f.port;
+    let url = format!("http://127.0.0.1:{port}/mcp");
+    let h = hub_with(ws.path(), remote(url, vec![]));
+    let tb = toolbox(ws.path(), &h);
+    lookup(&tb).await.unwrap();
+    // The server goes away and comes back on the same port 0.3 s after
+    // it says `up`.
+    drop(f);
+    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fake_http_server.py");
+    let mut back = Command::new("python3")
+        .arg(script)
+        .arg("http")
+        .env("FAKE_PORT", port.to_string())
+        .env("FAKE_DELAY", "0.3")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    // Its output stays open: it prints its port once bound.
+    let mut out = BufReader::new(back.stdout.take().unwrap());
+    let mut line = String::new();
+    out.read_line(&mut line).unwrap();
+    assert_eq!(line.trim(), "up");
+    // The kept connection is dead: that call may fail, but the server
+    // is kept; a call that cannot connect waits and goes once more.
+    let first = lookup(&tb).await;
+    let st = h.status()[0].state.clone();
+    let second = lookup(&tb).await;
+    let _ = back.kill();
+    let _ = back.wait();
+    if let Err(e) = &first {
+        assert!(e.contains("call the tool again"), "{e}");
+    }
+    assert_eq!(st, "ready", "{first:?}");
+    let text = second.unwrap();
+    assert!(text.contains("remote answer"), "{text}");
+}

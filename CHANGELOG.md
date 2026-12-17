@@ -17,6 +17,14 @@
 - `cd` or `cd <folder>` typed at the input works as `/cd`.
 - "Stop the turn first" names the key that stops it (Ctrl-C).
 
+### MCP servers
+
+- A server that stops is started again when one of its tools is called, up to three times a session, and the call goes through. Only a server that is approved, turned on, unchanged since it started and not running code from the workspace; otherwise GovRun says to type `/mcp enable <name>`.
+- A remote server survives an ended session or a connection that did not open. A call whose connection dropped midway is not sent twice.
+- Ctrl-C cancels a running MCP call at once.
+- `/mcp enable`, `approve`, `add` and `test` say `starting…` right away, and a failure names the exit code, the server's last error line and the command to type.
+- Stopping a server also ends the processes it left behind (macOS and Linux).
+
 ### Governance
 
 - Auto-approve asks less for ordinary work and still asks for a security concern:

@@ -1262,6 +1262,10 @@ pub fn build(input: BuildInput) -> Result<Built, String> {
             )))
     };
     extensions.fence = Some(toolbox.fence().clone());
+    // Its folders count as the workspace's when a server is restarted.
+    if let Some(hub) = &extensions.hub {
+        hub.set_fence(toolbox.fence().clone());
+    }
     // The team: `agent`, `plan` and the talk tools, children built by
     // [`ChildFactory`], separate sessions run as `govrun run`.
     let mut team_warnings = Vec::new();
@@ -1366,6 +1370,25 @@ pub fn build(input: BuildInput) -> Result<Built, String> {
             });
         });
     }
+    // A server the hub restarted is an audit row (the call's summary
+    // tells the user).
+    if let Some(hub) = &extensions.hub {
+        let (sink, task) = (input.audit.clone(), input.task_id);
+        hub.on_notice(move |line| {
+            let _ = sink.append(&govrun_core::Event {
+                prev: None,
+                id: Uuid::new_v4(),
+                task_id: task,
+                at: chrono::Utc::now(),
+                kind: govrun_core::EventKind::Flag {
+                    severity: govrun_core::Severity::Low,
+                    rule: MCP_RESTART_RULE.to_string(),
+                    what: govrun_govern::floor::sanitize(line),
+                    where_to: None,
+                },
+            });
+        });
+    }
     let deps = AgentDeps {
         provider,
         toolbox,
@@ -1398,6 +1421,9 @@ pub fn build(input: BuildInput) -> Result<Built, String> {
         extensions,
     })
 }
+
+/// The audit rule of a row saying an MCP server was restarted.
+pub const MCP_RESTART_RULE: &str = "mcp-restart";
 
 /// Compaction's summarizer: one model call (no tools, at most
 /// [`SUMMARY_MAX_OUTPUT`] tokens, [`SUMMARY_TIMEOUT`], the turn's cancel

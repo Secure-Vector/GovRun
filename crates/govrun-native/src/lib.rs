@@ -4571,15 +4571,21 @@ impl Harness {
             ));
             return;
         };
+        // `starting <name>…` shows at once, not after the start's wait.
+        let tx = self.events_tx.clone();
         self.read_off_thread(move || {
             let policy = govrun_govern::Policy::load(&ws).unwrap_or_default();
-            let out = extensions::run_mcp(
+            let say = |l: String| {
+                tx.send(PaneEvent::Info(l));
+            };
+            let out = extensions::run_mcp_live(
                 &arg,
                 hub.as_ref(),
                 &policy,
                 &ws,
                 &config,
                 govrun_tui::brand::PRODUCT,
+                &say,
             );
             // An approval the user gave here is an audit row.
             if let (slash::McpArg::Approve(name), Some(g)) = (&arg, gate)

@@ -144,6 +144,30 @@ impl Boxed {
         }
     }
 
+    /// [`Boxed::kill`], and the descendants that left its process group
+    /// (a browser a server started in a session of its own): collected
+    /// before the kill, sent TERM after it, KILL after a short grace on a
+    /// thread of its own. Only this child's own descendants, never by name.
+    pub fn kill_tree(&mut self) {
+        self.kill_tree_until(None);
+    }
+
+    /// [`Boxed::kill_tree`]; with `until`, the grace is waited out here
+    /// (up to `until`), so the KILL lands before the harness exits.
+    pub fn kill_tree_until(&mut self, until: Option<Instant>) {
+        #[cfg(unix)]
+        let strays = if self.done {
+            Vec::new()
+        } else {
+            tree::detached(self.child.id())
+        };
+        self.kill();
+        #[cfg(unix)]
+        tree::end(strays, until);
+        #[cfg(not(unix))]
+        let _ = until;
+    }
+
     /// Signals the child's whole process group (the leader not reaped).
     fn kill_group(&self) {
         #[cfg(unix)]
@@ -151,6 +175,160 @@ impl Boxed {
             // SAFETY: kill(2) on the group the unreaped child leads.
             unsafe {
                 libc::kill(-pgid, libc::SIGKILL);
+            }
+        }
+    }
+}
+
+/// A server's descendants outside its process group.
+#[cfg(unix)]
+mod tree {
+    use std::time::{Duration, Instant};
+
+    /// How long a stray has after TERM before KILL.
+    const GRACE: Duration = Duration::from_secs(2);
+
+    /// The children of `pid`.
+    #[cfg(target_os = "macos")]
+    fn children(pid: i32) -> Vec<i32> {
+        let mut buf = vec![0 as libc::pid_t; 1024];
+        let bytes = i32::try_from(buf.len() * std::mem::size_of::<libc::pid_t>()).unwrap_or(0);
+        // SAFETY: the buffer holds `bytes` bytes; the call writes at most
+        // that many and returns how many entries (or bytes) it filled.
+        let n = unsafe { libc::proc_listchildpids(pid, buf.as_mut_ptr().cast(), bytes) };
+        let n = usize::try_from(n).unwrap_or(0).min(buf.len());
+        buf.truncate(n);
+        buf.retain(|p| *p > 0);
+        buf
+    }
+
+    /// The children of `pid`: every process whose parent it is.
+    #[cfg(target_os = "linux")]
+    fn children(pid: i32) -> Vec<i32> {
+        let Ok(dir) = std::fs::read_dir("/proc") else {
+            return Vec::new();
+        };
+        dir.filter_map(|e| e.ok()?.file_name().to_str()?.parse::<i32>().ok())
+            .filter(|p| {
+                let stat = std::fs::read_to_string(format!("/proc/{p}/stat")).unwrap_or_default();
+                // `pid (name) state ppid …`; the name may hold spaces.
+                stat.rsplit_once(')')
+                    .and_then(|(_, rest)| rest.split_whitespace().nth(1)?.parse::<i32>().ok())
+                    == Some(pid)
+            })
+            .collect()
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    fn children(_pid: i32) -> Vec<i32> {
+        Vec::new()
+    }
+
+    /// A process to end, known by its id and its start time: an id taken
+    /// over by another process since is never signalled.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct Stray {
+        pub pid: i32,
+        pub start: u64,
+    }
+
+    /// When `pid` started (microseconds since the epoch on macOS, clock
+    /// ticks since boot on Linux); `None` when it cannot be read.
+    #[cfg(target_os = "macos")]
+    pub fn started(pid: i32) -> Option<u64> {
+        // SAFETY: a zeroed proc_bsdinfo is a valid out-parameter.
+        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+        let size = i32::try_from(std::mem::size_of::<libc::proc_bsdinfo>()).ok()?;
+        // SAFETY: proc_pidinfo writes at most `size` bytes into `info`.
+        let n = unsafe {
+            libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size)
+        };
+        (n == size).then(|| info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec)
+    }
+
+    /// When `pid` started: field 22 of `/proc/<pid>/stat`.
+    #[cfg(target_os = "linux")]
+    pub fn started(pid: i32) -> Option<u64> {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        // Fields after `(name)` start at field 3.
+        stat.rsplit_once(')')?
+            .1
+            .split_whitespace()
+            .nth(19)?
+            .parse()
+            .ok()
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    pub fn started(_pid: i32) -> Option<u64> {
+        None
+    }
+
+    /// Whether `s` may be signalled: still the process collected, and
+    /// never init, the harness or a process in the harness's group.
+    pub fn same(s: &Stray) -> bool {
+        let own = i32::try_from(std::process::id()).unwrap_or(0);
+        // SAFETY: getpgid(2) and getpgrp(2) only read group ids.
+        let (group, ours) = unsafe { (libc::getpgid(s.pid), libc::getpgrp()) };
+        s.pid > 1 && s.pid != own && group > 0 && group != ours && started(s.pid) == Some(s.start)
+    }
+
+    /// Every descendant of `root` not in its process group (the group's
+    /// own kill reaches the rest), with its start time.
+    pub fn detached(root: u32) -> Vec<Stray> {
+        let Ok(root) = i32::try_from(root) else {
+            return Vec::new();
+        };
+        let (mut out, mut next) = (Vec::new(), vec![root]);
+        while let Some(p) = next.pop() {
+            for c in children(p) {
+                if c != root && !out.contains(&c) && out.len() < 4096 {
+                    out.push(c);
+                    next.push(c);
+                }
+            }
+        }
+        // SAFETY: getpgid(2) only reads the process's group id.
+        out.retain(|p| unsafe { libc::getpgid(*p) } != root);
+        out.into_iter()
+            .filter_map(|pid| {
+                Some(Stray {
+                    pid,
+                    start: started(pid)?,
+                })
+            })
+            .collect()
+    }
+
+    fn signal(s: &Stray, sig: i32) {
+        if same(s) {
+            // SAFETY: kill(2) on a descendant whose start time was just
+            // checked again: still the process collected.
+            unsafe { libc::kill(s.pid, sig) };
+        }
+    }
+
+    /// TERM now, KILL to those still there after [`GRACE`]: on a thread
+    /// of its own, or here when `until` bounds the wait.
+    pub fn end(strays: Vec<Stray>, until: Option<Instant>) {
+        if strays.is_empty() {
+            return;
+        }
+        for s in &strays {
+            signal(s, libc::SIGTERM);
+        }
+        let finish = move |until: Instant| {
+            while Instant::now() < until && strays.iter().any(same) {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            for s in &strays {
+                signal(s, libc::SIGKILL);
+            }
+        };
+        match until {
+            Some(u) => finish(u.min(Instant::now() + GRACE)),
+            None => {
+                std::thread::spawn(move || finish(Instant::now() + GRACE));
             }
         }
     }
@@ -389,5 +567,34 @@ mod tests {
         assert_eq!(r.code, Some(2));
         assert_eq!(r.stdout, "{\"a\":1}");
         assert_eq!(r.stderr.trim(), "why");
+    }
+
+    #[test]
+    fn a_stray_is_signalled_only_while_it_is_the_same_process() {
+        use std::os::unix::process::CommandExt;
+        // Its own group, as a stray that left the server's would be.
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let pid = child.id() as i32;
+        let start = tree::started(pid).expect("a start time");
+        assert!(tree::same(&tree::Stray { pid, start }));
+        // Another process now holds the id: skipped.
+        assert!(!tree::same(&tree::Stray {
+            pid,
+            start: start + 1
+        }));
+        // Never init, the harness or its group.
+        let own = std::process::id() as i32;
+        for p in [1, own] {
+            if let Some(start) = tree::started(p) {
+                assert!(!tree::same(&tree::Stray { pid: p, start }));
+            }
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(!tree::same(&tree::Stray { pid, start }));
     }
 }

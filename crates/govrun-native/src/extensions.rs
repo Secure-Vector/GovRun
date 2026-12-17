@@ -616,6 +616,14 @@ fn ready_lines(name: &str, s: Option<govrun_mcp::ServerStatus>) -> Vec<String> {
         return vec![format!("mcp: no server `{name}`")];
     };
     let mut out = vec![format!("mcp {name} · {} · {}", s.place(), s.state)];
+    // What to type next, when it did not start.
+    if s.state.starts_with("failed:") {
+        out.push(if s.state.contains("changed since it was approved") {
+            format!("mcp {name}: run `govrun mcp approve {name}` in a terminal")
+        } else {
+            format!("mcp {name}: type /mcp enable {name} to try again")
+        });
+    }
     if !s.tools.is_empty() {
         out.push(format!(
             "tools: {}",
@@ -640,7 +648,22 @@ pub fn run_mcp(
     config: &Path,
     client: &str,
 ) -> Vec<String> {
+    run_mcp_live(arg, hub, policy, ws, config, client, &|_| {})
+}
+
+/// [`run_mcp`], with `say` given a line at once before a server starts
+/// (`mcp <name>: starting…`), so the wait is not silent.
+pub fn run_mcp_live(
+    arg: &crate::slash::McpArg,
+    hub: Option<&Arc<Hub>>,
+    policy: &Policy,
+    ws: &Path,
+    config: &Path,
+    client: &str,
+    say: &dyn Fn(String),
+) -> Vec<String> {
     use crate::slash::McpArg;
+    let starting = |name: &str| say(format!("mcp {name}: starting…"));
     let user_text = std::fs::read_to_string(config).unwrap_or_default();
     let user = UserExtensions::from_text(&user_text);
     let entry = |name: &str| {
@@ -669,6 +692,7 @@ pub fn run_mcp(
                         def: def.clone(),
                         origin: Origin::User,
                     });
+                    starting(name);
                     h.start(MCP_START_WAIT);
                     out.extend(ready_lines(name, status(name)));
                 }
@@ -731,6 +755,7 @@ pub fn run_mcp(
                     h.add(e);
                 }
                 h.set_enabled(name, true);
+                starting(name);
                 h.start(MCP_START_WAIT);
                 out.extend(ready_lines(name, status(name)));
             }
@@ -777,6 +802,7 @@ pub fn run_mcp(
                         def,
                         origin: Origin::User,
                     });
+                    starting(name);
                     h.start(MCP_START_WAIT);
                     out.extend(ready_lines(name, status(name)));
                 }
@@ -798,6 +824,7 @@ pub fn run_mcp(
             // whether the session's is on or off.
             e.def.enabled = true;
             let probe = Hub::new(vec![e], ws, client);
+            starting(name);
             probe.start(MCP_START_WAIT);
             let st = probe.status().into_iter().next();
             probe.stop();
@@ -1242,5 +1269,85 @@ mod tests {
             ..Extensions::default()
         };
         assert!(hooks_lines(&ext)[1].contains("not approved"));
+    }
+
+    #[test]
+    fn a_start_says_so_before_it_waits_and_a_failure_names_the_command() {
+        if !have_python() {
+            return;
+        }
+        let ws = tempfile::tempdir().unwrap();
+        let cfg = ws.path().join("config.toml");
+        let mut crash = fake_server();
+        *crash.last_mut().unwrap() = "crash".into();
+        let def = govrun_core::ext::McpDef {
+            command: crash,
+            ..Default::default()
+        };
+        std::fs::write(&cfg, add_mcp_text("", "pw", &def).unwrap()).unwrap();
+        let user = UserExtensions::from_text(&std::fs::read_to_string(&cfg).unwrap());
+        let policy = Policy::default();
+        let hub = hub_for(&user, &policy, ws.path(), "test");
+        let said = std::sync::Mutex::new(Vec::<String>::new());
+        let say = |l: String| said.lock().unwrap().push(l);
+        let out = run_mcp_live(
+            &crate::slash::McpArg::Enable("pw".into()),
+            Some(&hub),
+            &policy,
+            ws.path(),
+            &cfg,
+            "test",
+            &say,
+        );
+        assert_eq!(*said.lock().unwrap(), vec!["mcp pw: starting…".to_string()]);
+        assert!(out.iter().any(|l| l.contains("exit code 2")), "{out:?}");
+        assert!(
+            out.iter().any(|l| l.contains("cannot find chromium")),
+            "{out:?}"
+        );
+        assert!(
+            out.last()
+                .is_some_and(|l| l.contains("/mcp enable pw") && l.contains("pw")),
+            "{out:?}"
+        );
+    }
+
+    #[test]
+    fn add_test_and_approve_say_starting_first() {
+        if !have_python() {
+            return;
+        }
+        use crate::slash::McpArg;
+        let ws = tempfile::tempdir().unwrap();
+        let cfg = ws.path().join("config.toml");
+        let policy = Policy::default();
+        let hub = Hub::new(Vec::new(), ws.path(), "test");
+        let said = std::sync::Mutex::new(Vec::<String>::new());
+        let say = |l: String| said.lock().unwrap().push(l);
+        let line = format!("add notes {}", fake_server().join(" "));
+        let add = crate::slash::parse_mcp(&line).unwrap();
+        let run =
+            |arg: &McpArg| run_mcp_live(arg, Some(&hub), &policy, ws.path(), &cfg, "test", &say);
+        run(&add);
+        run(&McpArg::Test("notes".into()));
+        // One the agent proposed, then the user approves.
+        let def = govrun_core::ext::McpDef {
+            command: fake_server(),
+            ..Default::default()
+        };
+        let text = std::fs::read_to_string(&cfg).unwrap();
+        let text = add_mcp_text(&text, "more", &def).unwrap();
+        std::fs::write(&cfg, propose_mcp_text(&text, "more").unwrap()).unwrap();
+        let out = run(&McpArg::Approve("more".into()));
+        assert!(out[0].contains("approved"), "{out:?}");
+        assert_eq!(
+            *said.lock().unwrap(),
+            vec![
+                "mcp notes: starting…".to_string(),
+                "mcp notes: starting…".to_string(),
+                "mcp more: starting…".to_string(),
+            ]
+        );
+        hub.stop();
     }
 }

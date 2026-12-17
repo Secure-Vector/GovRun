@@ -6,7 +6,7 @@
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::ChildStdin;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -32,6 +32,10 @@ pub const START_TIMEOUT: Duration = Duration::from_secs(20);
 pub const PROTOCOL: &str = "2025-06-18";
 /// The most pages of `tools/list` followed.
 const MAX_PAGES: usize = 5;
+/// How often a waiting request looks at its stop flag.
+const TICK: Duration = Duration::from_millis(25);
+/// The longest stderr line kept for a failure message.
+const TAIL_MAX: usize = 120;
 
 /// One tool a server offers.
 #[derive(Debug, Clone, PartialEq)]
@@ -55,6 +59,13 @@ pub struct Client {
     read: Arc<AtomicU64>,
     next_id: u64,
     closed: Option<String>,
+    /// The last line the server wrote to stderr.
+    tail: Tail,
+    /// The exit code once the server ended by itself (`Some(None)`: by a
+    /// signal).
+    exit: Option<Option<i32>>,
+    /// Set while a call runs: once true, the request is cancelled.
+    stop: Option<Arc<AtomicBool>>,
 }
 
 impl Client {
@@ -66,9 +77,14 @@ impl Client {
         client_name: &str,
     ) -> Result<Client, String> {
         let spec = BoxSpec { argv, env, cwd };
-        let mut boxed = Boxed::spawn(&spec, false).map_err(|e| format!("cannot start: {e}"))?;
+        let mut boxed = Boxed::spawn(&spec, true).map_err(|e| format!("cannot start: {e}"))?;
         let stdin = boxed.child.stdin.take().ok_or("no stdin")?;
         let stdout = boxed.child.stdout.take().ok_or("no stdout")?;
+        let tail = Tail::default();
+        if let Some(err) = boxed.child.stderr.take() {
+            let tail = tail.clone();
+            std::thread::spawn(move || drain(err, &tail));
+        }
         let (tx, rx) = sync_channel(AHEAD);
         let read = Arc::new(AtomicU64::new(0));
         let counted = read.clone();
@@ -110,15 +126,71 @@ impl Client {
             read,
             next_id: 1,
             closed: None,
+            tail,
+            exit: None,
+            stop: None,
         };
         let params = json!({
             "protocolVersion": PROTOCOL,
             "capabilities": {},
             "clientInfo": { "name": client_name, "version": env!("CARGO_PKG_VERSION") },
         });
-        c.request("initialize", params, START_TIMEOUT)?;
-        c.notify("notifications/initialized", json!({}))?;
+        if c.request("initialize", params, START_TIMEOUT).is_err()
+            || c.notify("notifications/initialized", json!({})).is_err()
+        {
+            c.tail.wait(TAIL_WAIT);
+            return Err(c.reason());
+        }
         Ok(c)
+    }
+
+    /// The flag that cancels the running request once it is set.
+    pub fn set_stop(&mut self, stop: Option<Arc<AtomicBool>>) {
+        self.stop = stop;
+    }
+
+    /// False once the server closed or its process ended (then closed).
+    pub fn alive(&mut self) -> bool {
+        if self.closed.is_some() {
+            return false;
+        }
+        match self.boxed.wait_for(Duration::ZERO, None) {
+            Some(code) => {
+                self.exit = Some(code);
+                self.close("the server exited");
+                false
+            }
+            None => true,
+        }
+    }
+
+    /// Why the server stopped, in a few words: what the client saw and
+    /// the exit code, then the last line it wrote to stderr as
+    /// `· server stderr: …` (clipped, redacted; the server's text, so it
+    /// comes last and is fenced before the model sees it). Never waits.
+    pub fn reason(&self) -> String {
+        let mut out = self.closed.clone().unwrap_or_else(|| "stopped".into());
+        match self.exit {
+            Some(Some(code)) => out.push_str(&format!(" · exit code {code}")),
+            Some(None) => out.push_str(" · ended by a signal"),
+            None => {}
+        }
+        let tail = self.tail.line();
+        if !tail.is_empty() {
+            out.push_str(&format!("{STDERR_MARK}{tail}"));
+        }
+        out
+    }
+
+    /// The server's stderr tail, to wait on without holding the client.
+    pub fn tail(&self) -> Tail {
+        self.tail.clone()
+    }
+
+    /// Stops the server and its detached descendants, waiting at most
+    /// until `until` for the descendants' KILL (the harness's exit).
+    pub fn shutdown(mut self, until: Instant) {
+        self.boxed.kill_tree_until(Some(until));
     }
 
     /// The child's process id.
@@ -132,7 +204,17 @@ impl Client {
     }
 
     fn close(&mut self, why: &str) -> String {
-        self.boxed.kill();
+        if self.exit.is_none() {
+            // A server that ended by itself: its exit code, when it comes
+            // at once.
+            let grace = if why == "the server exited" || why == "the server closed its input" {
+                Duration::from_millis(300)
+            } else {
+                Duration::ZERO
+            };
+            self.exit = self.boxed.wait_for(grace, None);
+        }
+        self.boxed.kill_tree();
         self.closed = Some(why.to_string());
         why.to_string()
     }
@@ -177,9 +259,22 @@ impl Client {
         let until = Instant::now() + timeout;
         loop {
             let left = until.saturating_duration_since(Instant::now());
-            let msg = match self.rx.recv_timeout(left) {
+            let msg = match self.rx.recv_timeout(left.min(TICK)) {
                 Ok(Incoming::Msg(v)) => v,
                 Ok(Incoming::Bad(why)) => return Err(self.close(&why)),
+                Err(RecvTimeoutError::Timeout)
+                    if self
+                        .stop
+                        .as_ref()
+                        .is_some_and(|s| s.load(Ordering::Relaxed)) =>
+                {
+                    // The server is told and kept; a late answer to this
+                    // id is passed over by the next request.
+                    let note = json!({ "requestId": id, "reason": "cancelled by the user" });
+                    let _ = self.notify("notifications/cancelled", note);
+                    return Err("cancelled".into());
+                }
+                Err(RecvTimeoutError::Timeout) if Instant::now() < until => continue,
                 Err(RecvTimeoutError::Timeout) => return Err(self.close("timed out")),
                 Err(RecvTimeoutError::Disconnected) => return Err(self.close("the server exited")),
             };
@@ -323,6 +418,69 @@ pub fn call_tool(
     Ok((parts.join("\n"), is_error))
 }
 
+/// Where a failure's stderr tail starts: everything after it is the
+/// server's text.
+pub const STDERR_MARK: &str = " · server stderr: ";
+/// How long a failure waits for the last stderr line of a server that
+/// ended.
+pub const TAIL_WAIT: Duration = Duration::from_millis(300);
+
+/// The last stderr line of a server, and whether the stream ended.
+#[derive(Clone, Default)]
+pub struct Tail(Arc<Mutex<(String, bool)>>);
+
+impl Tail {
+    fn get(&self) -> std::sync::MutexGuard<'_, (String, bool)> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The last line (clipped, redacted).
+    pub fn line(&self) -> String {
+        self.get().0.clone()
+    }
+
+    /// Waits up to `d` for the stream to end (its last line read).
+    pub fn wait(&self, d: Duration) {
+        let until = Instant::now() + d;
+        while !self.get().1 && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+/// Reads stderr to its end, whatever it holds: a line past [`TAIL_MAX`]
+/// bytes is cut, never a reason to stop (a server blocked on a full
+/// stderr pipe would hang). Only the last line is kept.
+fn drain(mut err: impl std::io::Read, tail: &Tail) {
+    let cap = TAIL_MAX * 4;
+    let (mut line, mut buf) = (Vec::with_capacity(cap), [0u8; 8192]);
+    let keep = |line: &mut Vec<u8>| {
+        let text = String::from_utf8_lossy(line);
+        if !text.trim().is_empty() {
+            tail.get().0 = clip(&govrun_core::secrets::redact(&text).0, TAIL_MAX);
+        }
+        line.clear();
+    };
+    loop {
+        let n = match err.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            // A pipe that fails to read does not recover.
+            Err(_) => break,
+        };
+        for &b in &buf[..n] {
+            if b == b'\n' {
+                keep(&mut line);
+            } else if line.len() < cap {
+                line.push(b);
+            }
+        }
+    }
+    keep(&mut line);
+    tail.get().1 = true;
+}
+
 /// One line, without its newline; `None` at the end of the stream.
 fn read_line<R: BufRead>(r: &mut R) -> Result<Option<String>, String> {
     let mut buf: Vec<u8> = Vec::new();
@@ -370,6 +528,6 @@ pub fn clip(s: &str, n: usize) -> String {
 
 impl Drop for Client {
     fn drop(&mut self) {
-        self.boxed.kill();
+        self.boxed.kill_tree();
     }
 }

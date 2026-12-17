@@ -8,14 +8,21 @@ Modes:
             HTTP+SSE stream whose `endpoint` event names /messages
   redirect  every request answered 302 to another host
   offsite   legacy, but the endpoint event names another origin
+  expire    http, but the first tools/call ends the session (404) and
+            each initialize hands out a new session id
+
+FAKE_PORT names the port (default: any free one); FAKE_DELAY waits that
+many seconds after printing `up` before binding.
 
 Every request's headers are appended (one JSON line) to the file named
 by the second argument, when given.
 """
 
 import json
+import os
 import queue
 import sys
+import time
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -23,6 +30,8 @@ MODE = sys.argv[1] if len(sys.argv) > 1 else "http"
 LOG = sys.argv[2] if len(sys.argv) > 2 else None
 SESSION = "sess-1234"
 STREAM = queue.Queue()
+ALIVE = {SESSION}
+COUNT = {"init": 0, "calls": 0}
 
 TOOLS = [
     {
@@ -109,11 +118,21 @@ class H(BaseHTTPRequestHandler):
         if "id" not in msg:
             self.send(202)
             return
-        if msg.get("method") != "initialize" and self.headers.get("Mcp-Session-Id") != SESSION:
-            self.send(400, b'{"jsonrpc":"2.0","error":{"code":-32600,"message":"no session"}}')
+        if MODE == "expire" and msg.get("method") == "tools/call" and COUNT["calls"] == 0:
+            COUNT["calls"] += 1
+            ALIVE.clear()
+            self.send(404)
+            return
+        if msg.get("method") != "initialize" and self.headers.get("Mcp-Session-Id") not in ALIVE:
+            self.send(404 if MODE == "expire" else 400, b'{"jsonrpc":"2.0","error":{"code":-32600,"message":"no session"}}')
             return
         reply = json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": answer(msg)}).encode()
         extra = {"Mcp-Session-Id": SESSION} if msg.get("method") == "initialize" else {}
+        if MODE == "expire" and msg.get("method") == "initialize":
+            COUNT["init"] += 1
+            fresh = "sess-%d" % COUNT["init"]
+            ALIVE.add(fresh)
+            extra = {"Mcp-Session-Id": fresh}
         if MODE == "stream":
             note = json.dumps({"jsonrpc": "2.0", "method": "notifications/progress", "params": {}})
             data = ("event: message\ndata: %s\n\ndata: %s\n\n" % (note, reply.decode())).encode()
@@ -122,7 +141,10 @@ class H(BaseHTTPRequestHandler):
             self.send(200, reply, "application/json", extra)
 
 
-srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+if os.environ.get("FAKE_DELAY"):
+    print("up", flush=True)
+    time.sleep(float(os.environ["FAKE_DELAY"]))
+srv = ThreadingHTTPServer(("127.0.0.1", int(os.environ.get("FAKE_PORT", "0"))), H)
 srv.daemon_threads = True
 print(srv.server_address[1], flush=True)
 srv.serve_forever()
