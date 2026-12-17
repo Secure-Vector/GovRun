@@ -2243,6 +2243,10 @@ pub(crate) fn drawer_lines(
                     .filter(|r| r.verdict.as_deref() == Some("not run") && !r.asked)
                     .count();
                 let mut v = vec![s.recorded.to_string()];
+                // Of those, the calls to an external (MCP) server.
+                if s.recorded_external > 0 {
+                    v.push(format!("{} external", s.recorded_external));
+                }
                 if running > 0 {
                     v.push(format!("{running} running"));
                 }
@@ -2696,6 +2700,19 @@ pub fn ask_row(a: &govrun_agent::AskView) -> String {
         .strip_prefix(&format!("{tool} · "))
         .map(str::to_string)
         .unwrap_or(sub);
+    // An MCP call: its label, its name not repeated.
+    if let Some((label, sub)) = crate::pane::mcp_named(&a.tool, &sub) {
+        let parts: Vec<String> = [
+            Some(label),
+            Some(sub),
+            a.decision.as_ref().map(|d| crate::pane::shown(&d.text())),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|p| !p.is_empty())
+        .collect();
+        return parts.join(" · ");
+    }
     match &a.decision {
         // The decision model's reading, as the ask row shows it.
         Some(d) => format!("{tool} · {sub} · {}", crate::pane::shown(&d.text())),
@@ -2732,6 +2749,14 @@ pub fn resolved_line(s: &PaneState, r: &crate::pane::Resolved) -> String {
     } else {
         "blocked · you"
     };
+    // An MCP call: its label, its name not repeated.
+    if let Some((label, subject)) = crate::pane::mcp_named(&r.tool, &subject) {
+        return if subject.is_empty() {
+            format!("{label} · asked → {what}")
+        } else {
+            format!("{label} · {subject} · asked → {what}")
+        };
+    }
     format!("{tool} · {subject} · asked → {what}")
 }
 
@@ -10450,7 +10475,9 @@ mod tests {
         not_run.verdict = Some("not run".into());
         let mut running = r.clone();
         running.verdict = None;
-        for w in [40usize, 60, 76, 116] {
+        let server = "github-enterprise-server";
+        let tool = "create_pull_request_review_comment";
+        for w in [40usize, 60, 76, 116, 160] {
             for (row, word) in [
                 (&r, "blocked"),
                 (&not_run, "not run"),
@@ -10459,13 +10486,26 @@ mod tests {
                 let t = plain(&crate::pane::tool_line(row, true, false, w, Pal(false)));
                 assert!(t.width() <= w, "{w}: {t:?}");
                 assert!(t.contains(&format!(" · {word}")), "{w}: {t:?}");
+                // An external call reads `mcp <server> · <tool>`; its
+                // server gives way before its tool.
+                assert!(t.contains(" mcp ") && !t.contains("mcp__"), "{w}: {t:?}");
+                // Whole whenever the row holds `mcp … · <tool>`.
+                if w >= crate::pane::label_least(long).unwrap() {
+                    assert!(t.contains(tool), "{w}: {t:?}");
+                }
             }
         }
-        // Clipped to about a third of a narrow row; whole where it fits.
+        // The server clipped on a narrow row, the tool whole; whole where
+        // it fits.
         let t = plain(&crate::pane::tool_line(&r, true, false, 60, Pal(false)));
-        assert!(t.starts_with("✗ mcp__") && t.contains('…'), "{t:?}");
+        assert!(t.starts_with("✗ mcp ") && t.contains('…'), "{t:?}");
+        let t = plain(&crate::pane::tool_line(&r, true, false, 76, Pal(false)));
+        assert!(t.contains(&format!("… · {tool} · ")), "{t:?}");
         let wide = plain(&crate::pane::tool_line(&r, true, false, 160, Pal(false)));
-        assert!(wide.contains(long), "{wide:?}");
+        assert!(
+            wide.contains(&format!("✗ mcp {server} · {tool} · ")),
+            "{wide:?}"
+        );
         // No target: no empty separator.
         let mut bare = r.clone();
         bare.subject = String::new();

@@ -413,6 +413,24 @@ pub fn valid_name(name: &str) -> bool {
         && !name.contains("__")
 }
 
+/// Every model-facing MCP tool name starts with this: `mcp__<server>__<tool>`.
+pub const MCP_TOOL_PREFIX: &str = "mcp__";
+
+/// An MCP tool name's server and tool: `mcp__github__create_issue` is
+/// `(github, create_issue)`; any other name, or an empty part, is `None`.
+/// The name splits at the first `__` after the prefix: a server name
+/// never holds `__` ([`valid_name`]), a tool name may (`mcp__a__b__c` is
+/// `(a, b__c)`). Display only; the hub resolves a call by its servers.
+pub fn mcp_tool_parts(name: &str) -> Option<(&str, &str)> {
+    let (server, tool) = name.strip_prefix(MCP_TOOL_PREFIX)?.split_once("__")?;
+    (!server.is_empty() && !tool.is_empty()).then_some((server, tool))
+}
+
+/// How every screen spells an MCP call: `mcp <server> · <tool>`.
+pub fn mcp_label(server: &str, tool: &str) -> String {
+    format!("mcp {server} · {tool}")
+}
+
 /// A variable name a definition may list: `A-Z a-z 0-9 _`, not empty.
 pub fn valid_env_name(name: &str) -> bool {
     !name.is_empty()
@@ -1191,6 +1209,27 @@ approved = ["abc"]
         }
         let command = vec!["node".to_string(), "big/f0".to_string()];
         assert!(pinning(&command, ws.path()).partial);
+    }
+
+    #[test]
+    fn an_mcp_tool_name_splits_into_server_and_tool() {
+        assert_eq!(
+            mcp_tool_parts("mcp__github__create_issue"),
+            Some(("github", "create_issue"))
+        );
+        assert_eq!(mcp_tool_parts("bash"), None);
+        assert_eq!(mcp_tool_parts("mcp:github"), None);
+        // The first `__` after the prefix splits: a server name never
+        // holds `__`, a tool name may.
+        assert!(!valid_name("a__b"));
+        assert_eq!(mcp_tool_parts("mcp__a__b__c"), Some(("a", "b__c")));
+        for empty in ["mcp__", "mcp____x", "mcp__github__", "mcp__github"] {
+            assert_eq!(mcp_tool_parts(empty), None, "{empty}");
+        }
+        assert_eq!(
+            mcp_label("github", "create_issue"),
+            "mcp github · create_issue"
+        );
     }
 
     #[test]

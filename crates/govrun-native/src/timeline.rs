@@ -358,12 +358,15 @@ pub fn duration_text(d: Duration) -> String {
 
 /// A tool's name as the timeline shows it.
 pub fn display_name(tool: &str) -> String {
-    if let Some(rest) = tool
-        .strip_prefix("mcp__")
-        .or_else(|| tool.strip_prefix("mcp:"))
-    {
-        let server = rest.split("__").next().unwrap_or(rest);
-        return format!("mcp:{server}");
+    if let Some((server, name)) = govrun_core::ext::mcp_tool_parts(tool) {
+        return govrun_core::ext::mcp_label(server, name);
+    }
+    // A malformed MCP name (`mcp__`) shows as named.
+    if tool.starts_with(govrun_core::ext::MCP_TOOL_PREFIX) {
+        return govrun_tui::sanitize(tool);
+    }
+    if let Some(server) = tool.strip_prefix("mcp:").filter(|s| !s.is_empty()) {
+        return format!("mcp {server}");
     }
     match tool {
         "fetch" | "web_fetch" | "webfetch" => "WebFetch".to_string(),
@@ -1082,6 +1085,13 @@ mod tests {
     }
 
     #[test]
+    fn a_malformed_mcp_name_shows_as_named() {
+        assert_eq!(display_name("mcp__github__issues"), "mcp github · issues");
+        assert_eq!(display_name("mcp__"), "mcp__");
+        assert_eq!(display_name("mcp____x"), "mcp____x");
+    }
+
+    #[test]
     fn glyph_per_verdict_and_sub_rows() {
         let t0 = Instant::now();
         let mut s = PaneState::new(info());
@@ -1135,7 +1145,7 @@ mod tests {
             "{head:?}"
         );
         assert!(
-            t[0].contains("✓ Bash  ! Write  ✓ mcp:github  ✕ subagent  ? Bash"),
+            t[0].contains("✓ Bash  ! Write  ✓ mcp github · issues  ✕ subagent  ? Bash"),
             "{all}"
         );
         for sub in [

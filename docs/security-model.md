@@ -195,7 +195,7 @@ A decision model beside the LLM (see [Models](models.md#the-decision-slot)) can 
 
 ### `/permissions`
 
-`/permissions` lists every tool the session offers with its setting and where the setting comes from: this session, the project policy (with the rule number), or the default. `/permissions <tool> allow|ask|deny|reset` sets one, for a tool name or `mcp:<server>`; `/permissions bash:<Shape> allow|reset` sets or drops a shape `s` allowed. The settings last for the session and are never written to a file. A setting of `ask` or `deny` turns enforce on. An `allow` loosens only a call that nothing but the default decided. The safety floor stays above all of them. Each change is written to the audit.
+`/permissions` lists every tool the session offers with its setting and where the setting comes from: this session, the project policy (with the rule number), or the default. `/permissions <tool> allow|ask|deny|reset` sets one, for a tool name or `mcp:<server>` (a call itself shows as `mcp <server> · <tool>`); `/permissions bash:<Shape> allow|reset` sets or drops a shape `s` allowed. The settings last for the session and are never written to a file. A setting of `ask` or `deny` turns enforce on. An `allow` loosens only a call that nothing but the default decided. The safety floor stays above all of them. Each change is written to the audit.
 
 The commands that change what a session may do are typed on the first screen's own keyboard, not by the model.
 

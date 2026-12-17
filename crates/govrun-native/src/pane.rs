@@ -787,6 +787,9 @@ pub struct PaneState {
     /// `cost unknown`. `/clear` keeps it (the spend it qualifies stays).
     pub usage_missing: u32,
     pub recorded: u32,
+    /// Of [`Self::recorded`], the calls to an external (MCP) server: the
+    /// Tool Calls header's `· N external`.
+    pub recorded_external: u32,
     /// Tokens of finished turns, for the cache share.
     pub input_tokens: u64,
     /// Output tokens of finished turns (the agents strip's `main` row).
@@ -1159,6 +1162,7 @@ impl PaneState {
             repaired: 0,
             usage_missing: 0,
             recorded: 0,
+            recorded_external: 0,
             input_tokens: 0,
             output_tokens: 0,
             cache_read_tokens: 0,
@@ -1405,7 +1409,11 @@ impl PaneState {
             && (self.call_started.is_some() || live.ask || (live.step == Step::Perceive))
         {
             let mut live = live;
-            live.detail = fit(&live.detail, w.saturating_sub(5 + 26 + TIME_COLS));
+            live.detail = match &self.ask {
+                // An ask has no time: its reason keeps the columns.
+                Some(a) if live.ask => ask_detail(a, w.saturating_sub(5)),
+                _ => fit(&live.detail, w.saturating_sub(5 + 26 + TIME_COLS)),
+            };
             self.gap_under_question(&mut lines);
             lines.0.push(step_line(self, &live, Some(w), p));
             lines.1.push(None);
@@ -1414,13 +1422,9 @@ impl PaneState {
         {
             // The quiet transcript draws no tool rows, so a running tool
             // is this one live row (gone when the call settles).
-            let (subject, _) = tool_subject(r);
             let live = LiveStep {
                 step: Step::Act,
-                detail: fit(
-                    &format!("{} · {subject}", govrun_tui::sanitize(&r.tool)),
-                    w.saturating_sub(5 + 26 + TIME_COLS),
-                ),
+                detail: fit(&quiet_detail(r), w.saturating_sub(5 + 26 + TIME_COLS)),
                 elapsed: r.started.map(|t| self.now().saturating_duration_since(t)),
                 ask: false,
             };
@@ -1596,6 +1600,7 @@ impl PaneState {
         self.tool_calls = 0;
         self.repaired = 0;
         self.recorded = 0;
+        self.recorded_external = 0;
         self.input_tokens = 0;
         self.output_tokens = 0;
         self.cache_read_tokens = 0;
@@ -2035,10 +2040,7 @@ impl PaneState {
     /// An ask pending shows the ask instead.
     pub fn thinking_tail(&self) -> (String, Option<Duration>) {
         if let Some(a) = &self.ask {
-            return (
-                format!("ask · {}", govrun_tui::sanitize(&ask_subject(a))),
-                None,
-            );
+            return (ask_detail(a, usize::MAX), None);
         }
         if let Some(l) = &self.limit_wait {
             return (govrun_tui::sanitize(l), None);
@@ -2117,7 +2119,7 @@ impl PaneState {
         if let Some(a) = &self.ask {
             return Some(LiveStep {
                 step: Step::Act,
-                detail: format!("ask · {}", govrun_tui::sanitize(&ask_subject(a))),
+                detail: ask_detail(a, usize::MAX),
                 elapsed: None,
                 ask: true,
             });
@@ -2167,6 +2169,7 @@ impl PaneState {
             });
         if let Some(r) = running {
             let tool = govrun_tui::sanitize(&r.tool);
+            let label = tool_label(&r.tool);
             let (subject, _) = tool_subject(r);
             let by_you = self
                 .items
@@ -2181,8 +2184,10 @@ impl PaneState {
                 format!("running {subject} · by you")
             } else if matches!(base_tool(&tool), "write" | "edit" | "patch") {
                 format!("writing {subject}")
+            } else if subject.is_empty() && mcp_parts(&r.tool).is_some() {
+                format!("running {label}")
             } else {
-                format!("running {tool} · {subject}")
+                format!("running {label} · {subject}")
             };
             return live(Step::Act, detail, None);
         }
@@ -2358,7 +2363,7 @@ impl PaneState {
                 let at = self.stamp();
                 self.call_stamps.entry(v.call_id.clone()).or_insert(at);
                 // The tool name comes from the model: no control bytes.
-                self.state_word = format!("running {}", govrun_tui::sanitize(&v.tool));
+                self.state_word = format!("running {}", tool_label(&v.tool));
                 self.row_round.insert(self.items.len(), self.model_round);
                 if let Some(t) = v.shown.as_deref().filter(|t| !t.trim().is_empty()) {
                     self.shown_out.insert(v.call_id.clone(), t.to_string());
@@ -2401,6 +2406,9 @@ impl PaneState {
                     );
                 if verdict != "not run" || asked {
                     self.recorded += 1;
+                    if mcp_parts(&call.tool).is_some() {
+                        self.recorded_external += 1;
+                    }
                 }
                 // A call that needs a look opens TOOL CALLS in the drawer.
                 if matches!(verdict.as_str(), "blocked" | "error") || verdict.starts_with("would") {
@@ -6030,6 +6038,199 @@ fn base_tool(tool: &str) -> &str {
     tool.rsplit(" · ").next().unwrap_or(tool)
 }
 
+/// An external (MCP) call's server and tool, escaped for the screen,
+/// from a row's tool name (`mcp__github__create_issue`, a subagent's
+/// owner before it dropped); `None` for a built-in tool.
+pub(crate) fn mcp_parts(tool: &str) -> Option<(String, String)> {
+    let (server, name) = govrun_core::ext::mcp_tool_parts(base_tool(tool))?;
+    Some((shown(server), shown(name)))
+}
+
+/// The quiet transcript's live row for a running tool: `bash · ls`; an
+/// MCP call `mcp github · create_issue`, ` · <subject>` only when it has
+/// one.
+pub(crate) fn quiet_detail(r: &ToolRow) -> String {
+    let (subject, _) = tool_subject(r);
+    if subject.is_empty() && mcp_parts(&r.tool).is_some() {
+        tool_label(&r.tool)
+    } else {
+        format!("{} · {subject}", tool_label(&r.tool))
+    }
+}
+
+/// An MCP call's label and `text` (its subject or summary) without the
+/// call's own name (`explore-1 · mcp__github__x`, `mcp__github__x`,
+/// `github.x`), escaped; `None` for a built-in tool.
+pub(crate) fn mcp_named(tool: &str, text: &str) -> Option<(String, String)> {
+    let (server, name) = govrun_core::ext::mcp_tool_parts(base_tool(tool))?;
+    let mut t = shown(text);
+    for lead in [
+        shown(tool),
+        shown(base_tool(tool)),
+        shown(&format!("{server}.{name}")),
+    ] {
+        t = strip_mcp_lead(&t, &lead);
+    }
+    Some((tool_label(tool), t))
+}
+
+/// An ask named in `width` columns: `<tool> · <subject> · <reason>`
+/// (`tool` `None`: the subject alone names it), empty parts left out.
+/// An MCP call's server gives way first, then the subject, then the
+/// tool; the gate's reason is cut last.
+pub(crate) fn ask_text(tool: Option<&str>, subject: &str, reason: &str, width: usize) -> String {
+    let sep = " · ";
+    let join = |label: &str, subject: &str| {
+        [label, subject, reason]
+            .into_iter()
+            .filter(|p| !p.is_empty())
+            .collect::<Vec<_>>()
+            .join(sep)
+    };
+    let label = tool.map(tool_label).unwrap_or_default();
+    let whole = join(&label, subject);
+    if whole.width() <= width {
+        return whole;
+    }
+    let part = |t: &str| {
+        if t.is_empty() {
+            0
+        } else {
+            t.width() + sep.width()
+        }
+    };
+    let (sw, rw) = (part(subject), part(reason));
+    // The server.
+    if let Some(t) = tool
+        && let Some(least) = label_least(t)
+        && width.saturating_sub(sw + rw) >= least
+    {
+        return join(&fit_label(t, width - sw - rw), subject);
+    }
+    // The subject, the tool kept at its least.
+    let short = tool.map_or(String::new(), |t| {
+        fit_label(t, label_least(t).unwrap_or(label.width()))
+    });
+    if !subject.is_empty() {
+        let room = width.saturating_sub(part(&short) + rw);
+        if room >= 1 {
+            return join(&short, &fit(subject, room));
+        }
+    }
+    // The tool.
+    if let Some(t) = tool
+        && width > rw
+    {
+        return join(&fit_label(t, width - rw), "");
+    }
+    // The reason, last.
+    if reason.is_empty() {
+        fit(&label, width)
+    } else {
+        fit(reason, width)
+    }
+}
+
+/// The call on the compact ask row in `width` columns. The call comes
+/// first here: the reason shows only when everything fits, since the
+/// live line above the row already carries it.
+pub(crate) fn ask_row_text(tool: &str, subject: &str, reason: &str, width: usize) -> String {
+    let whole = ask_text(Some(tool), subject, reason, usize::MAX);
+    if whole.width() <= width {
+        whole
+    } else {
+        ask_text(Some(tool), subject, "", width)
+    }
+}
+
+/// The live line of a waiting ask in `width` columns: `ask · bash · rm
+/// -rf build · policy rule 2: deletes`, the gate's reason (when the ask
+/// carries one) cut last; a question is named by its text.
+pub(crate) fn ask_detail(a: &AskView, width: usize) -> String {
+    let lead = "ask · ";
+    let reason = a
+        .reason
+        .as_deref()
+        .filter(|r| !r.trim().is_empty() && !govrun_agent::question::is_question(a))
+        .map(shown)
+        .unwrap_or_default();
+    let room = width.saturating_sub(lead.width());
+    let text = match mcp_named(&a.tool, &ask_subject(a)) {
+        Some((_, subject)) => ask_text(Some(&a.tool), &subject, &reason, room),
+        None => ask_text(None, &govrun_tui::sanitize(&ask_subject(a)), &reason, room),
+    };
+    format!("{lead}{text}")
+}
+
+/// `text` without `lead` and the ` · ` after it (`github.create_issue ·
+/// 12 bytes` is `12 bytes`); `text` itself when it opens otherwise.
+pub(crate) fn strip_mcp_lead(text: &str, lead: &str) -> String {
+    match text.strip_prefix(lead) {
+        Some(rest) if rest.is_empty() || rest.trim() == "·" => String::new(),
+        Some(rest) => match rest.strip_prefix(" · ") {
+            Some(rest) => rest.trim().to_string(),
+            None => text.to_string(),
+        },
+        None => text.to_string(),
+    }
+}
+
+/// A subagent's owner before a tool name, with its separator
+/// (`explore-1 · `), escaped; empty for the main agent.
+fn owner_lead(tool: &str) -> String {
+    match tool.rsplit_once(" · ") {
+        Some((owner, _)) => format!("{} · ", govrun_tui::sanitize(owner)),
+        None => String::new(),
+    }
+}
+
+/// A tool's name as every screen shows it: an MCP call as `mcp <server>
+/// · <tool>` (a subagent's owner kept before it), a built-in tool as
+/// named; control and bidi characters replaced.
+pub(crate) fn tool_label(tool: &str) -> String {
+    match mcp_parts(tool) {
+        Some((server, name)) => format!(
+            "{}{}",
+            owner_lead(tool),
+            govrun_core::ext::mcp_label(&server, &name)
+        ),
+        None => govrun_tui::sanitize(tool),
+    }
+}
+
+/// [`tool_label`] cut to `width` columns. An MCP call's server gives way
+/// first (`mcp github-e… · create_issue`, then `mcp … · create_issue`),
+/// its tool only when nothing else is left.
+pub(crate) fn fit_label(tool: &str, width: usize) -> String {
+    let Some((server, name)) = mcp_parts(tool) else {
+        return fit(&tool_label(tool), width);
+    };
+    let lead = owner_lead(tool);
+    let whole = format!("{lead}{}", govrun_core::ext::mcp_label(&server, &name));
+    if whole.width() <= width {
+        return whole;
+    }
+    let dots = govrun_tui::glyph("…", "~");
+    // `mcp `, ` · ` and the tool: the columns the server leaves.
+    let fixed = lead.width() + "mcp ".width() + " · ".width();
+    if fixed + 1 + name.width() <= width {
+        let server = fit(&server, width - fixed - name.width());
+        return format!("{lead}{}", govrun_core::ext::mcp_label(&server, &name));
+    }
+    if fixed + 2 <= width {
+        let name = fit(&name, width - fixed - 1);
+        return format!("{lead}{}", govrun_core::ext::mcp_label(dots, &name));
+    }
+    fit(&whole, width)
+}
+
+/// [`fit_label`]'s least width for an MCP call: the server elided, the
+/// tool whole (`mcp … · create_issue`); `None` for a built-in tool.
+pub(crate) fn label_least(tool: &str) -> Option<usize> {
+    let (_, name) = mcp_parts(tool)?;
+    Some(owner_lead(tool).width() + "mcp … · ".width() + name.width())
+}
+
 /// The command in a bash outcome summary (`bash ls → exit 0, …`).
 fn bash_command(outcome: &str) -> Option<String> {
     let first = outcome.lines().next()?;
@@ -6094,6 +6295,12 @@ pub(crate) fn tool_subject(r: &ToolRow) -> (String, Option<String>) {
         .or_else(|| intent.strip_prefix(&format!("{} · ", base_tool(&tool))))
         .map(str::to_string)
         .unwrap_or(intent);
+    // An MCP call's intent opens with `<server>.<tool>`, which its label
+    // already says (`mcp github · create_issue`).
+    let intent = match govrun_core::ext::mcp_tool_parts(base_tool(&r.tool)) {
+        Some((server, name)) => strip_mcp_lead(&intent, &shown(&format!("{server}.{name}"))),
+        None => intent,
+    };
     // The intent can open with the tool's own name (`read main.rs`); the
     // row already says it (`read · main.rs`). A command keeps its words.
     let base = base_tool(&tool);
@@ -6118,6 +6325,13 @@ pub(crate) fn tool_subject(r: &ToolRow) -> (String, Option<String>) {
             .or_else(|| sub.strip_prefix(&format!("{} · ", base_tool(&tool))))
             .map(str::to_string)
             .unwrap_or(sub);
+        // An MCP call's subject opens with its model-facing name, which
+        // its label already says (`mcp__github__create_issue · `).
+        let sub = if mcp_parts(&r.tool).is_some() {
+            strip_mcp_lead(&sub, base_tool(&tool))
+        } else {
+            sub
+        };
         let shape =
             (!intent.is_empty() && intent != sub && !r.summary.trim_start().starts_with('{'))
                 .then_some(intent);
@@ -6587,7 +6801,20 @@ pub(crate) fn approval_line_keys(
             .map(str::to_string)
             .unwrap_or(summary),
     );
-    let tool = shown(&a.tool);
+    // An MCP call (a subagent's too): its label, and no repeat of its
+    // name or `server.tool`.
+    let (tool, summary) = match mcp_named(&a.tool, &summary) {
+        Some(named) => named,
+        None => (shown(&a.tool), summary),
+    };
+    let mcp = mcp_parts(&a.tool).is_some();
+    let named = |tool: &str, summary: &str| {
+        if mcp && summary.is_empty() {
+            tool.to_string()
+        } else {
+            format!("{tool} · {summary}")
+        }
+    };
     let keys = ask_keys(width, connected, keep);
     // The decision model's reading, when it was asked: `jev: risk low 0.94`.
     let note = a.decision.as_ref().map(|d| shown(&d.text()));
@@ -6597,29 +6824,39 @@ pub(crate) fn approval_line_keys(
         .then(|| govrun_tui::theme::decision_tag(p.0));
     if width < FULL_COLS {
         // Compact: the keys first, so a narrow tile never cuts them off.
+        // The reading's narrow form (`jev low 0.94`) and its tag.
+        let reading = a
+            .decision
+            .as_ref()
+            .map(|d| format!(" · {}", shown(&d.short_text())));
+        let tag = tag.map(|t| format!(" {t}"));
+        // Then the call, and the reason when there is room for both.
+        let room = usize::from(width).saturating_sub(
+            "? ".width()
+                + keys.width()
+                + reading.as_ref().map_or(0, |r| r.width())
+                + tag.as_ref().map_or(0, |t| t.width()),
+        );
+        let raw = if mcp { a.tool.clone() } else { tool.clone() };
         let mut v = vec![
             Span::styled("? ", p.bold(WARNING)),
             Span::styled(keys, p.fg(WARNING)),
-            Span::styled(format!("{tool} · {summary}"), p.fg(TEXT)),
+            Span::styled(ask_row_text(&raw, &summary, &reason, room), p.fg(TEXT)),
         ];
-        // The reading's narrow form (`jev low 0.94`).
-        if let Some(d) = &a.decision {
-            v.push(Span::styled(
-                format!(" · {}", shown(&d.short_text())),
-                p.fg(SECONDARY),
-            ));
+        if let Some(r) = reading {
+            v.push(Span::styled(r, p.fg(SECONDARY)));
         }
         if let Some(t) = tag {
-            v.push(Span::styled(
-                format!(" {t}"),
-                p.fg(govrun_tui::theme::AMBER),
-            ));
+            v.push(Span::styled(t, p.fg(govrun_tui::theme::AMBER)));
         }
         return Line::from(v);
     }
     let mut v = vec![
         Span::styled("? ", p.bold(WARNING)),
-        Span::styled(format!("{tool} · {summary} · {reason} · "), p.fg(TEXT)),
+        Span::styled(
+            format!("{} · {reason} · ", named(&tool, &summary)),
+            p.fg(TEXT),
+        ),
     ];
     if let Some(n) = note {
         v.push(Span::styled(n, p.fg(SECONDARY)));
@@ -7487,7 +7724,12 @@ fn fold_line(
         let Some(Item::Tool(r)) = s.items.get(n) else {
             continue;
         };
-        let name = r.tool.clone();
+        // An MCP call counts per server and tool, by its label.
+        let name = if mcp_parts(&r.tool).is_some() {
+            tool_label(&r.tool)
+        } else {
+            r.tool.clone()
+        };
         match counts.iter_mut().find(|(t, _)| *t == name) {
             Some(c) => c.1 += 1,
             None => counts.push((name, 1)),
@@ -7833,31 +8075,38 @@ pub(crate) fn tool_line_tag(
     };
     // The command for bash, else the intent (which can repeat the tool
     // name, `bash · read`); a fetch names its host, never credentials.
-    let tool = govrun_tui::sanitize(&r.tool);
+    let tool = tool_label(&r.tool);
     let (subject, _) = tool_subject(r);
-    let subject = if base_tool(&tool) == "fetch" {
+    let subject = if base_tool(&r.tool) == "fetch" {
         fetch_host(&subject)
     } else {
         subject
     };
     let sep = " · ";
     // The state word (`blocked`, `not run`, `running`) is never cut: a
-    // long tool name (an MCP server's) gives way first, to about a third
-    // of the row.
+    // long tool name gives way first. A built-in one is cut to about a
+    // third of the row; an MCP call's server goes first, then the
+    // target down to one column, and its tool only after both.
     let state = word.split(" · ").next().unwrap_or(&word).to_string();
-    let least = 2
-        + tool.width()
-        + if subject.is_empty() {
+    let mut want = subject.width().min(TARGET_MIN_COLS);
+    let others = |want: usize| {
+        2 + if subject.is_empty() {
             0
         } else {
-            sep.width() + subject.width().min(TARGET_MIN_COLS)
-        }
-        + sep.width()
-        + state.width();
-    let tool = if least > w {
-        fit(&tool, (w / 3).max(4))
-    } else {
+            sep.width() + want
+        } + sep.width()
+            + state.width()
+    };
+    let tool = if others(want) + tool.width() <= w {
         tool
+    } else if let Some(least) = label_least(&r.tool) {
+        let room = w.saturating_sub(others(want));
+        if least > room && !subject.is_empty() {
+            want = want.saturating_sub(least - room).max(1);
+        }
+        fit_label(&r.tool, w.saturating_sub(others(want)))
+    } else {
+        fit(&tool, (w / 3).max(4))
     };
     let head = format!("{lead} {tool}");
     let mut tail = word;
@@ -7882,7 +8131,6 @@ pub(crate) fn tool_line_tag(
             + tag_w
             + slot(time)
     };
-    let want = subject.width().min(TARGET_MIN_COLS);
     // The time gives way first, then a long verdict (a blocked call's
     // reason) before the target shrinks under its least.
     if time.is_some() && fixed(&tail, &time) + want > w {
@@ -8087,6 +8335,9 @@ pub(crate) fn change_counts(r: &ToolRow) -> Option<(usize, usize)> {
 
 /// The tool name a row shows: lower case, without a subagent's owner.
 pub(crate) fn row_tool(r: &ToolRow) -> String {
+    if let Some((server, name)) = mcp_parts(&r.tool) {
+        return govrun_core::ext::mcp_label(&server, &name);
+    }
     let t = govrun_tui::sanitize(base_tool(&r.tool)).to_lowercase();
     match t.as_str() {
         "fetch" => "web".to_string(),
@@ -8162,7 +8413,6 @@ pub(crate) fn live_row_line(
     } else {
         dot_glyph(dot, p.0)
     };
-    let name = fit(&row_tool(r), (w / 3).max(4));
     let base = base_tool(&r.tool);
     let target = row_target(r);
     let counts = change_counts(r)
@@ -8190,6 +8440,19 @@ pub(crate) fn live_row_line(
     .map(|t| format!(" {t}"))
     .collect();
     let word = format!("{word}{marks}");
+    // A built-in name is cut to a third of the row. An MCP call takes
+    // what the target's least and the state word leave, its server
+    // giving way before its tool.
+    let name = match mcp_parts(&r.tool) {
+        Some(_) => {
+            let state = word.split(" · ").next().unwrap_or(&word).width();
+            let want =
+                target.width().min(TARGET_MIN_COLS) + counts.as_ref().map_or(0, |c| c.width());
+            let room = w.saturating_sub(2 + 2 + want + 2 + state);
+            fit_label(base_tool(&r.tool), room.max((w / 3).max(4)))
+        }
+        None => fit(&row_tool(r), (w / 3).max(4)),
+    };
     let mut full = word.clone();
     if let Some(t) = &time {
         full.push(' ');
@@ -8757,7 +9020,10 @@ mod tests {
             let (ask_y, ask) = if w >= FULL_COLS {
                 row_with(&r, "? bash · rm -rf build · policy: ask")
             } else {
-                row_with(&r, "? y allow · n deny · bash · rm -rf build")
+                // The reason, cut last, follows the call.
+                let (y, l) = row_with(&r, "? y allow · n deny · bash · rm -rf");
+                assert!(l.contains(" · policy: ask"), "{l}");
+                (y, l)
             };
             if w >= 100 {
                 assert!(ask.contains("policy: ask · y allow · n deny"), "{ask}");
@@ -8790,6 +9056,7 @@ mod tests {
         assert!(!ctx.contains("compacts"), "{ctx}");
         row_with(&r, "● bash  ls");
         row_with(&r, "spend $0.12");
+        // The call stays whole; the reason joins it only when both fit.
         row_with(&r, "? y allow · n deny · bash · rm -rf build");
         assert!(!r.iter().any(|l| l.contains("widen the pane")));
     }
@@ -11054,6 +11321,379 @@ mod tests {
                     || l.starts_with("▾ Tool Calls (1 · 1 not run)")),
             "{d:#?}"
         );
+    }
+
+    fn tool_rows(s: &PaneState) -> Vec<usize> {
+        (0..s.items.len())
+            .filter(|&n| matches!(s.items.get(n), Some(Item::Tool(_))))
+            .collect()
+    }
+
+    fn spans_text(l: &Line<'_>) -> String {
+        l.spans.iter().map(|x| x.content.as_ref()).collect()
+    }
+
+    #[test]
+    fn an_mcp_call_reads_mcp_server_tool_on_every_screen() {
+        // Fancy glyphs whatever the shell's terminal.
+        govrun_tui::glyphs::force(Some(false));
+        let mcp = "mcp__github__create_issue";
+        let mut s = full(false);
+        // While it runs: the state word and the live step.
+        s.apply(PaneEvent::ToolStarted(view(
+            "m0",
+            mcp,
+            "github.create_issue",
+        )));
+        assert_eq!(s.state_word, "running mcp github · create_issue");
+        assert_eq!(
+            live(&s),
+            (Step::Act, "running mcp github · create_issue".into(), false)
+        );
+        s.apply(PaneEvent::ToolFinished {
+            call: view("m0", mcp, "github.create_issue"),
+            summary: "github.create_issue · 12 bytes".into(),
+            verdict: "allow".into(),
+        });
+        call(&mut s, "b", "bash", "bash · ls", "allow");
+        call(&mut s, "m1", mcp, "github.create_issue", "allow");
+        call(
+            &mut s,
+            "m2",
+            "mcp__github__delete_repo",
+            "github.delete_repo",
+            "allow",
+        );
+        // The governance row: the label, no repeated `server.tool`.
+        let idx = tool_rows(&s);
+        let Some(Item::Tool(r)) = s.items.get(idx[0]) else {
+            panic!("no row");
+        };
+        let t = spans_text(&tool_line(r, false, false, 120, Pal(false)));
+        assert!(t.contains(" mcp github · create_issue · recorded"), "{t:?}");
+        assert!(
+            !t.contains("mcp__") && !t.contains("github.create_issue"),
+            "{t:?}"
+        );
+        // The rows transcript.
+        let r = rows(&draw(&s, 120, 40));
+        assert!(
+            r.iter().any(|l| l.contains("mcp github · create_issue")),
+            "{r:#?}"
+        );
+        assert!(
+            !r.iter()
+                .any(|l| l.contains("mcp__") || l.contains("github.create_issue")),
+            "{r:#?}"
+        );
+        // A fold groups per server and tool.
+        let fold = spans_text(&fold_line(&s, &idx, false, false, 200, Pal(false)));
+        assert!(
+            fold.contains("mcp github · create_issue ×2")
+                && fold.contains("mcp github · delete_repo ×1")
+                && fold.contains("bash ×1"),
+            "{fold:?}"
+        );
+        // The header counts the external calls among the recorded ones.
+        let d: Vec<String> = crate::full::drawer_lines(&s, 70, 60, Pal(false))
+            .0
+            .iter()
+            .map(spans_text)
+            .collect();
+        assert!(
+            d.iter()
+                .any(|l| l.starts_with("▾ Tool Calls (4 · 3 external)")
+                    || l.starts_with("▸ Tool Calls (4 · 3 external)")),
+            "{d:#?}"
+        );
+    }
+
+    #[test]
+    fn an_mcp_label_keeps_the_tool_and_lets_the_server_give_way() {
+        govrun_tui::glyphs::force(Some(false));
+        assert_eq!(tool_label("bash"), "bash");
+        assert_eq!(
+            tool_label("mcp__github__create_issue"),
+            "mcp github · create_issue"
+        );
+        assert_eq!(
+            tool_label("explore-1 · mcp__github__create_issue"),
+            "explore-1 · mcp github · create_issue"
+        );
+        let long = "mcp__github-enterprise-server__create_issue";
+        assert_eq!(
+            fit_label(long, 80),
+            "mcp github-enterprise-server · create_issue"
+        );
+        assert_eq!(fit_label(long, 26), "mcp github… · create_issue");
+        assert_eq!(fit_label(long, 20), "mcp … · create_issue");
+        assert_eq!(fit_label(long, 14), "mcp … · creat…");
+        for w in 1..50 {
+            assert!(fit_label(long, w).width() <= w, "{w}");
+        }
+    }
+
+    #[test]
+    fn an_mcp_name_is_escaped_in_its_label() {
+        govrun_tui::glyphs::force(Some(false));
+        let evil = "mcp__ev\u{202e}il\u{200b}__q\u{1b}[2J";
+        let mut s = full(false);
+        call(&mut s, "x", evil, "", "allow");
+        let idx = tool_rows(&s);
+        let Some(Item::Tool(r)) = s.items.get(idx[0]) else {
+            panic!("no row");
+        };
+        for t in [
+            tool_label(evil),
+            spans_text(&tool_line(r, false, false, 120, Pal(false))),
+        ] {
+            assert!(
+                t.contains("mcp ev\u{FFFD}il[U+200B] · q\u{FFFD}[2J"),
+                "{t:?}"
+            );
+            assert!(
+                !t.contains('\u{202e}') && !t.contains('\u{200b}') && !t.contains('\u{1b}'),
+                "{t:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_mcp_ask_names_the_server_and_the_tool() {
+        let a = AskView {
+            ask_id: "a1".into(),
+            tool: "mcp__github__delete_repo".into(),
+            summary: "github.delete_repo".into(),
+            subject: "mcp__github__delete_repo · ".into(),
+            reason: Some("policy: ask".into()),
+            decision: None,
+        };
+        for w in [200u16, 60] {
+            let t = spans_text(&approval_line(&a, w, false, Pal(false)));
+            assert!(t.contains("mcp github · delete_repo"), "{w}: {t:?}");
+            assert!(
+                !t.contains("mcp__")
+                    && !t.contains("github.delete_repo")
+                    && !t.contains("·  ·")
+                    && !t.contains("· ·"),
+                "{w}: {t:?}"
+            );
+        }
+    }
+
+    fn mcp_ask(tool: &str, reason: Option<&str>) -> AskView {
+        let base = tool.rsplit(" · ").next().unwrap_or(tool);
+        let (server, name) = govrun_core::ext::mcp_tool_parts(base).unwrap();
+        AskView {
+            ask_id: "a1".into(),
+            tool: tool.into(),
+            summary: format!("{server}.{name}"),
+            subject: format!("{base} · "),
+            reason: reason.map(str::to_string),
+            decision: None,
+        }
+    }
+
+    #[test]
+    fn a_subagent_mcp_ask_reads_its_owner_and_label_everywhere() {
+        let tool = "explore-1 · mcp__github__delete_repo";
+        let a = mcp_ask(tool, Some("policy: ask"));
+        let clean = |t: &str| {
+            !t.contains("mcp__") && !t.contains("github.delete_repo") && !t.contains("· ·")
+        };
+        // The ask card, wide and compact.
+        for w in [200u16, 80] {
+            let t = spans_text(&approval_line(&a, w, false, Pal(false)));
+            assert!(
+                t.contains("explore-1 · mcp github · delete_repo · policy: ask"),
+                "{w}: {t:?}"
+            );
+            assert!(clean(&t), "{w}: {t:?}");
+        }
+        // The drawer's inbox row and its answered line.
+        assert_eq!(
+            crate::full::ask_row(&a),
+            "explore-1 · mcp github · delete_repo"
+        );
+        let s = full(false);
+        let r = Resolved {
+            tool: tool.into(),
+            summary: "mcp__github__delete_repo · ".into(),
+            call: None,
+            allowed: true,
+            scored: false,
+            rule: None,
+        };
+        assert_eq!(
+            crate::full::resolved_line(&s, &r),
+            "explore-1 · mcp github · delete_repo · asked → allowed by you"
+        );
+        // The live step while it waits.
+        let mut s = full(false);
+        s.apply(PaneEvent::Ask(a.clone()));
+        let (_, detail, _) = live(&s);
+        assert_eq!(
+            detail,
+            "ask · explore-1 · mcp github · delete_repo · policy: ask"
+        );
+        assert_eq!(s.thinking_tail().0, detail);
+    }
+
+    #[test]
+    fn a_subagent_mcp_row_does_not_repeat_its_model_facing_name() {
+        govrun_tui::glyphs::force(Some(false));
+        let mut s = full(false);
+        call(
+            &mut s,
+            "x",
+            "explore-1 · mcp__github__x",
+            "github.x",
+            "allow",
+        );
+        let n = tool_rows(&s)[0];
+        if let Some(Item::Tool(r)) = s.items.get_mut(n) {
+            r.subject = "mcp__github__x · ".into();
+        }
+        let Some(Item::Tool(r)) = s.items.get(n) else {
+            panic!("no row");
+        };
+        let t = spans_text(&tool_line(r, false, false, 120, Pal(false)));
+        assert!(
+            t.contains(" explore-1 · mcp github · x · recorded"),
+            "{t:?}"
+        );
+        assert!(!t.contains("mcp__github__x"), "{t:?}");
+    }
+
+    #[test]
+    fn the_ask_line_keeps_its_reason_and_the_row_keeps_its_call() {
+        govrun_tui::glyphs::force(Some(false));
+        let tool = "mcp__playwright-enterprise__browser_evaluate_script";
+        let a = mcp_ask(tool, Some("policy: ask"));
+        for w in [40usize, 60, 80] {
+            // The live ask line.
+            let mut s = full(false);
+            s.apply(PaneEvent::ToolStarted(view(
+                "c1",
+                tool,
+                "playwright-enterprise.browser_evaluate_script",
+            )));
+            s.apply(PaneEvent::Ask(a.clone()));
+            let r = rows(&draw(&s, w as u16, 30));
+            assert!(r.iter().all(|l| l.width() <= w), "{w}: {r:#?}");
+            assert!(
+                r.iter()
+                    .any(|l| l.contains("ask · mcp ") && l.contains("policy: ask")),
+                "{w}: {r:#?}"
+            );
+            assert!(!r.iter().any(|l| l.contains("mcp__")), "{w}: {r:#?}");
+            // The ask card's compact form: the keys, then the call. The
+            // reason is on the live line above, so the call wins the row.
+            let t = spans_text(&approval_line(&a, w as u16, false, Pal(false)));
+            assert!(t.width() <= w, "{w}: {t:?}");
+            assert!(
+                t.contains("y allow · n deny") && t.contains("browser_ev"),
+                "{w}: {t:?}"
+            );
+            if w >= 80 {
+                assert!(t.contains("browser_evaluate_script"), "{w}: {t:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_compact_ask_row_names_the_call_before_the_reason() {
+        // Room for all three: the reason shows.
+        assert_eq!(
+            ask_row_text("bash", "echo built", "shell asks", 40),
+            "bash · echo built · shell asks"
+        );
+        // Not enough room: the call stays whole, the reason goes (the
+        // live line above the row still carries it).
+        assert_eq!(
+            ask_row_text("bash", "echo built", "shell asks", 20),
+            "bash · echo built"
+        );
+        // Tighter still: the call is cut, never swapped for the reason.
+        let t = ask_row_text("bash", "echo built", "shell asks", 12);
+        assert!(t.starts_with("bash · echo"), "{t:?}");
+        assert!(!t.contains("shell"), "{t:?}");
+    }
+
+    #[test]
+    fn the_quiet_live_row_names_a_running_tool() {
+        govrun_tui::glyphs::force(Some(false));
+        let row = |tool: &str, summary: &str| ToolRow {
+            call_id: "c1".into(),
+            tool: tool.into(),
+            summary: summary.into(),
+            verdict: None,
+            outcome: String::new(),
+            expanded: false,
+            bytes: 0,
+            subject: String::new(),
+            asked: false,
+            scored: false,
+            waiting: false,
+            started: None,
+            took: None,
+            change: None,
+            image: false,
+        };
+        // A built-in tool reads as it always did, separator and all.
+        assert_eq!(quiet_detail(&row("bash", "")), "bash · ");
+        assert_eq!(quiet_detail(&row("bash", "bash · ls")), "bash · ls");
+        let mcp = "mcp__github__create_issue";
+        assert_eq!(
+            quiet_detail(&row(mcp, "github.create_issue")),
+            "mcp github · create_issue"
+        );
+        assert_eq!(
+            quiet_detail(&row(mcp, "github.create_issue · #42")),
+            "mcp github · create_issue · #42"
+        );
+        // On screen, in the quiet transcript.
+        let mut s = full(false);
+        s.transcript_rows = false;
+        s.apply(PaneEvent::ToolStarted(view(
+            "c1",
+            mcp,
+            "github.create_issue · #42",
+        )));
+        let r = rows(&draw(&s, 120, 30));
+        assert!(
+            r.iter()
+                .any(|l| l.contains("mcp github · create_issue · #42")),
+            "{r:#?}"
+        );
+    }
+
+    #[test]
+    fn a_long_mcp_tool_is_whole_on_a_wide_rows_transcript() {
+        govrun_tui::glyphs::force(Some(false));
+        let long = "mcp__github-enterprise-server__create_pull_request_review_comment";
+        let mut s = full(false);
+        call(
+            &mut s,
+            "a",
+            long,
+            "github-enterprise-server.create_pull_request_review_comment",
+            "allow",
+        );
+        call(
+            &mut s,
+            "b",
+            "bash",
+            "bash · cargo test --workspace --all-targets --locked --no-fail-fast",
+            "allow",
+        );
+        let r = rows(&draw(&s, 120, 40));
+        assert!(
+            r.iter()
+                .any(|l| l.contains("mcp ") && l.contains("create_pull_request_review_comment")),
+            "{r:#?}"
+        );
+        assert!(r.iter().all(|l| l.width() <= 120), "{r:#?}");
     }
 
     #[test]

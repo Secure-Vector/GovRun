@@ -223,7 +223,7 @@ headers_env = ["DOCS_TOKEN"]
 tools = ["search_*"]
 ```
 
-A remote server's host is pinned for that server alone: its address is resolved once when it starts, redirects are never followed, and TLS is always checked. Its calls go through the gate as tool `mcp` with the host on the audit's destination row. `/mcp add`, `/mcp remove`, `/mcp enable` and `/mcp disable` (see the commands reference) write this section for you.
+A remote server's host is pinned for that server alone: its address is resolved once when it starts, redirects are never followed, and TLS is always checked. Its calls go through the gate as tool `mcp` with the host on the audit's destination row, and show on screen as `mcp <server> · <tool>`. `/mcp add`, `/mcp remove`, `/mcp enable` and `/mcp disable` (see the commands reference) write this section for you.
 
 ### MCP servers the agent proposes
 

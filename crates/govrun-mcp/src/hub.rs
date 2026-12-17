@@ -26,7 +26,7 @@ use crate::client::{Client, RemoteTool, Rpc, clip};
 use crate::remote::Remote;
 
 /// Every MCP tool's name starts with this.
-pub const TOOL_PREFIX: &str = "mcp__";
+pub const TOOL_PREFIX: &str = govrun_core::ext::MCP_TOOL_PREFIX;
 /// The longest description offered to the model.
 pub const DESCRIPTION_MAX: usize = 500;
 /// A call's time limit.
