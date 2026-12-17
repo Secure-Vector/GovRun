@@ -71,8 +71,7 @@ pub const LAUNCHER_PHRASE: &str = "launcher";
 /// mascot banner. (The welcome carries [`WELCOME_LINE`] instead.)
 /// The first line of the README and the npm README, and the start of the
 /// npm description.
-pub const LEAD: &str =
-    "A coding agent harness with governance and observability built in, by SecureVector.";
+pub const LEAD: &str = "A coding agent with live governance, by SecureVector.";
 
 pub const TAGLINE: &str = "every tool call governed, live. Every decision in a local audit. Runs offline with a local model.";
 

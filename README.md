@@ -11,7 +11,7 @@
 
 # GovRun
 
-A coding agent harness with governance and observability built in, by SecureVector.
+A coding agent with live governance, by SecureVector.
 
 Every tool call governed, live. Every decision in a local audit. Runs offline with a local model.
 

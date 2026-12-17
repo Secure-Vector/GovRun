@@ -1,7 +1,7 @@
 {
   "name": "@securevector/govrun",
   "version": "0.1.1",
-  "description": "A coding agent harness with governance and observability built in, by SecureVector. Every tool call governed, live. Every decision in a local audit. Runs offline with a local model.",
+  "description": "A coding agent with live governance, by SecureVector. Every tool call governed, live. Every decision in a local audit. Runs offline with a local model.",
   "keywords": [
     "coding-harness",
     "coding-agent",
