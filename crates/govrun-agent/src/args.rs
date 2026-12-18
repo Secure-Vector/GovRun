@@ -258,7 +258,7 @@ mod tests {
         for said in [
             "bad glob: error parsing glob 'sk-live-X[': unclosed character class",
             "unknown action sk-live-Y · start, read, stop or list",
-            "not found: /home/sk-live-Z/a.rs",
+            "not found: /srv/sk-live-Z/a.rs",
         ] {
             assert_eq!(row(Some(&s), &ok, said), NOT_ACCEPTED, "{said}");
         }
