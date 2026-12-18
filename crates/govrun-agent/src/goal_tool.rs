@@ -26,10 +26,15 @@ pub const EVIDENCE_MAX: usize = 2_000;
 pub const FILES_MAX: usize = 50;
 
 /// What the model reads about the tool.
-pub const GOAL_DONE_SPEC: &str = "Say the session's goal is met. Call it only when the goal's own \
-words are met, with the evidence (what you ran and what it showed, what you changed) and the files \
-that show it. The harness checks your claim when the turn ends; writing that the work is done \
-without this call does not count. It writes nothing and runs nothing.";
+pub const GOAL_DONE_SPEC: &str = "Say the session's goal is met. Call it only when the condition the goal \
+states is true now, not when one step toward it is done: a goal that is still going (play until the \
+game ends, watch until something happens) is not met yet. Give the evidence: what you observed that \
+shows the condition holds, and the files that show it. Without a check the user confirms it; \
+writing that the work is done without this call does not count.";
+
+/// The refusal of a claim with no evidence.
+pub const EMPTY_EVIDENCE: &str =
+    "evidence is empty · keep working, then say what you observed that shows the goal holds now";
 
 /// The agent's claim, as `goal_done` recorded it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,6 +61,14 @@ pub struct GoalBoard {
     /// A queued task started with this turn: `no-progress` counts the
     /// turns of one task, never across tasks.
     pub fresh_task: bool,
+    /// A turn a schedule started is running: `schedule_done` is offered.
+    pub scheduled: bool,
+    /// `schedule_done`'s reason, until the harness reads it.
+    pub schedule_done: Option<String>,
+    /// `wait` calls in a row with no other call between them.
+    pub waits: u32,
+    /// `wait` calls since the goal was set (a goal cannot idle forever).
+    pub goal_waits: u32,
 }
 
 /// The shared board.
@@ -113,7 +126,7 @@ fn parse(call: &ToolCall) -> Result<Input, ToolError> {
     let input: Input = serde_json::from_value(call.input.clone())
         .map_err(|e| ToolError::BadInput(e.to_string()))?;
     if input.evidence.trim().is_empty() {
-        return Err(ToolError::BadInput("evidence is empty".into()));
+        return Err(ToolError::BadInput(EMPTY_EVIDENCE.into()));
     }
     Ok(input)
 }
@@ -230,5 +243,20 @@ mod tests {
             ..call.clone()
         };
         assert!(tool.intent(&empty, &fence).is_err());
+    }
+
+    #[test]
+    fn the_spec_says_true_now_not_one_step_and_an_empty_claim_keeps_it_working() {
+        for w in ["true now", "not when one step", "still going"] {
+            assert!(GOAL_DONE_SPEC.contains(w), "{w}: {GOAL_DONE_SPEC}");
+        }
+        assert!(GOAL_DONE_SPEC.len() < 500);
+        let call = ToolCall {
+            id: "g1".into(),
+            name: GOAL_DONE_TOOL.into(),
+            input: json!({"evidence": " "}),
+        };
+        let e = parse(&call).unwrap_err().to_string();
+        assert!(e.contains(EMPTY_EVIDENCE), "{e}");
     }
 }

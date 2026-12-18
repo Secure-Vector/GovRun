@@ -49,6 +49,17 @@ Type `govrun` in a repository and you get a coding agent that runs on the model 
 
 `/goal <text> --check "<command>"` keeps the session going past one turn. After each turn the harness runs the check command as the agent's own `bash` call, through the same gate, floor, policy and audit, with the same per-call timeout; an ask it raises waits for you. When it exits 0 the goal is met. When it does not, the harness sends the next turn itself (`goal: <text> · not met · check exited 1 · continue`, with the last 20 lines of the output as program output), shown muted in the transcript and recorded as `goal` in the audit. With no check, the agent gets a `goal_done` tool; the goal is met when it calls it and, if a decision model is picked, the turn-end checkpoint scores `done`; without a decision model the receipt says "met on the agent's word". Text that says the work is done never counts. The loop stops at the turn limit (20 by default), the spend limit or the session budget, when the same failure comes back three times with no file changed, on `/goal off`, or on Ctrl-C (the goal stays set). Nothing is approved on its own: every ask, the idle limit and the budget apply to these turns as to the ones you type.
 
+Two tools help with work that waits on something outside. `wait` pauses the turn for 1 to 60 seconds (no model call while it waits, Ctrl-C ends it, refused after 20 in a row with no other call and after 500 in one goal). `schedule_done` is offered only in a turn a schedule started; it stops that schedule (`scheduled #1 stopped by the agent · <reason>`) and nothing else. A tool call whose arguments do not fit shows `arguments not accepted: <what was wrong>` (never the values), is told the shape it takes, and is recorded in the audit as a refused call.
+
+### When a task is scheduled
+
+`/schedule-task every 5s <prompt>` sends your prompt as an ordinary user turn on a timer, for example to watch something and act on it. The transcript marks each run (`⏱ scheduled #1 · run 3`, `sched` in an ASCII terminal), the status row shows the next one (`⏱ #1 in 4s`), and the audit has a `schedule` flag before each run naming the schedule and the run.
+
+- **Idle only.** A run starts only when no turn, ask or check is going. A repeat that comes due while the session is busy is skipped, not queued, so runs never overlap.
+- **Same governance.** Every call is gated like a typed one. With auto-approve on, ordinary work runs without asking; what the gate asks about still asks, and the schedule waits.
+- **Stops on its own.** After 200 runs (or `--times K`), at the session budget, after 3 failed turns in a row, or on Ctrl-C. `/schedule-task resume <id>` starts it again.
+- **This session only.** Nothing is installed in the system scheduler. Schedules end with the session, `/clear`, `/cd` and `/resume`; `/rewind` keeps them. They run only while the machine is awake.
+
 ### When a decision model reads an ask
 
 With a decision model beside the LLM (`/decide model <id>`), a call that a policy rule or the app asks about goes to it first. It rates the call's risk and whether a careful engineer would want to approve it by hand, and the ask row shows its reading: `? bash · cargo build · shell asks · jev: risk low 0.94 · y once · n no`. You answer as before. Picking the model opens the delegation card; `/decide delegate` opens it again:

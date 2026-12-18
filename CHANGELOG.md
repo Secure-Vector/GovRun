@@ -2,6 +2,15 @@
 
 ## 0.1.1
 
+### Scheduled tasks and goals
+
+- `/schedule-task every 5s <prompt>` runs a prompt again and again in the open session; `at 14:30` and `in 10m` run it once. `list`, `stop <id>` and `resume <id>` manage them. Every tool call of a scheduled turn passes the gate as a typed one does. A repeating schedule stops by itself after 200 runs (`--times N` changes it), at the session budget, or after three failed turns; Ctrl-C pauses it. It runs only while the session is open and the machine is awake.
+- A goal with no `--check` no longer ends on the agent's claim: GovRun asks you `goal met?` and only your yes ends it. Auto-approve never answers it. Unattended runs are unchanged.
+- The agent can `wait` up to 60 seconds inside a turn and look again, so a goal that depends on something outside (the other side's move, a build elsewhere) keeps going. A scheduled task can end its own schedule when it is finished.
+- A tool call with arguments that do not fit says what was wrong (`arguments not accepted: missing field "evidence"`) in place of `BadInput`, never showing the values, and the model is told how to correct it.
+- A command that takes free text shows its form in the option list (`/goal <what to achieve> --check "<command>"`), not only `off`.
+- The agent looks for a way with the programs installed here before it says something cannot be done.
+
 ### The agent
 
 - The agent keeps working until the request is done: it plans multi-step work, checks before it says something works, and stops to ask only for a decision that is yours. A refusal is never worked around.

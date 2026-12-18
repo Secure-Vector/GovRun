@@ -256,6 +256,12 @@ impl Agent {
         user_input: &str,
         cancel: CancellationToken,
     ) -> Result<TurnReport, AgentError> {
+        // `wait`'s count of waits in a row starts over with each turn.
+        if let Some(b) = &self.goal_board
+            && let Ok(mut b) = b.lock()
+        {
+            b.waits = 0;
+        }
         let scope = crate::scope::TurnScope {
             task_id: self.gate.task_id(),
             model: self.cfg.model.clone(),
@@ -1977,6 +1983,23 @@ impl Agent {
                 if let Some(ri) = self.toolbox.refused_intent(call, &e) {
                     return self.check_refused(call, ri, e, cancel).await;
                 }
+                // Arguments the tool did not accept: what was wrong in
+                // plain words and the shape it takes (never a value), for
+                // the model and the row; the audit records the refusal.
+                if let ToolError::BadInput(said) = &e {
+                    let spec = self.spec_of(&call.name);
+                    let row = crate::args::row(spec.as_ref(), &call.input, said);
+                    let (tool, how) = (call.name.clone(), row);
+                    self.audit(move |g| g.tool_call_repair(&tool, &how, false))
+                        .await;
+                    self.observer.tool_started(&view(call, None));
+                    return Slot::Settled {
+                        text: format!("error: {}", crate::args::model_text(spec.as_ref(), said)),
+                        verdict: "error",
+                        intent: None,
+                        error: Some(error_kind(&e)),
+                    };
+                }
                 self.observer.tool_started(&view(call, None));
                 return Slot::Settled {
                     text: format!("error: {e}"),
@@ -1987,6 +2010,13 @@ impl Agent {
             }
         };
         self.observer.tool_started(&view(call, Some(&intent)));
+        // `wait` counts the waits in a row: any other call ends the row.
+        if call.name != crate::wait_tool::WAIT_TOOL
+            && let Some(b) = &self.goal_board
+            && let Ok(mut b) = b.lock()
+        {
+            b.waits = 0;
+        }
         // The behaviour rules on the call: the strictest ask, block or
         // stop goes to the gate; the notes are given after it.
         let (hit, noted) = self.behaviour_before(call, &intent);
@@ -2751,11 +2781,13 @@ impl Agent {
                     // wait (a stop already sent carries on in the background).
                     // An MCP call too: dropping it cancels the request.
                     let mcp = call.name.starts_with(govrun_core::ext::MCP_TOOL_PREFIX);
-                    if !mcp && !matches!(call.name.as_str(), "bash" | "job" | "test") {
+                    if !mcp && !matches!(call.name.as_str(), "bash" | "job" | "test" | "wait") {
                         return Some(guarded.await);
                     }
                     let why = if mcp {
                         "interrupted: the MCP call was cancelled"
+                    } else if call.name == crate::wait_tool::WAIT_TOOL {
+                        "interrupted: the wait was stopped"
                     } else {
                         "interrupted: the command was stopped"
                     };
@@ -2810,6 +2842,28 @@ impl Agent {
                     None,
                 )
             }
+            (Slot::Run { intent, .. }, Some(Err(ToolError::BadInput(said)))) => {
+                // Arguments the run refused: the tool's own words and the
+                // shape for the model; value-free words on the row and in
+                // the audit.
+                let spec = self.spec_of(&call.name);
+                let row = crate::args::row(spec.as_ref(), &call.input, &said);
+                let text = format!("error: {}", crate::args::model_text(spec.as_ref(), &said));
+                let summary = format!("error: {row}");
+                let failed = error_outcome(&summary);
+                bytes = failed.bytes as u64;
+                self.gate_after(call, &intent, &failed, None, Some(row))
+                    .await;
+                (
+                    text,
+                    summary,
+                    "error",
+                    Some(intent),
+                    false,
+                    None,
+                    Some("BadInput"),
+                )
+            }
             (Slot::Run { intent, .. }, Some(Err(e))) => {
                 let text = format!("error: {e}");
                 // A server's stderr in an MCP error is its text: data.
@@ -2860,6 +2914,9 @@ impl Agent {
                         let (clean, _) = govrun_tools::secrets::redact(first);
                         format!("error: Fence: {}", facts::cap(&clean, 120))
                     }
+                    // Arguments not accepted: the plain reason, not the
+                    // variant's name.
+                    Some("BadInput") => format!("error: {}", self.bad_input_row(call, &text)),
                     Some(kind) => format!("error: {kind}"),
                     None => text.clone(),
                 };
@@ -3685,6 +3742,23 @@ impl Agent {
 
     /// The rules on a call before the gate: the strictest ask, block or
     /// stop as the gate's hit; the rest are noted.
+    /// The spec of the tool `name`, when it has one.
+    fn spec_of(&self, name: &str) -> Option<govrun_provider::ToolSpec> {
+        self.toolbox.specs().into_iter().find(|s| s.name == name)
+    }
+
+    /// The row's value-free line for a call whose arguments were not
+    /// accepted.
+    fn bad_input_row(&self, call: &ToolCall, text: &str) -> String {
+        if let Some(said) = crate::args::said_in(text) {
+            return crate::args::row(self.spec_of(&call.name).as_ref(), &call.input, said);
+        }
+        match corrective_reason(text) {
+            Some(why) => format!("{}: {why}", crate::args::NOT_ACCEPTED),
+            None => crate::args::NOT_ACCEPTED.to_string(),
+        }
+    }
+
     fn behaviour_before(
         &self,
         call: &ToolCall,
@@ -4175,6 +4249,15 @@ fn git_write_why(p: &std::path::Path) -> &'static str {
     } else {
         "the edit tools never write inside .git · git commands still work"
     }
+}
+
+/// The reason in a repair's corrective text (`the <tool> call was not
+/// run: <why>. Call <tool> again …`): built from argument names only.
+fn corrective_reason(text: &str) -> Option<String> {
+    let t = text.strip_prefix("error: ").unwrap_or(text);
+    let (_, rest) = t.split_once(" call was not run: ")?;
+    let why = rest.split(". Call ").next().unwrap_or(rest);
+    Some(facts::cap(why, 160))
 }
 
 fn error_kind(e: &ToolError) -> &'static str {

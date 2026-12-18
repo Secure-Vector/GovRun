@@ -4,7 +4,10 @@
 //! The proof is the goal's check command exiting 0 (run through the
 //! agent's own `bash` path, gated and audited), or, with no check, the
 //! agent's `goal_done` call, which counts at the checkpoint's top level
-//! when a decision model is picked and on the agent's word without one.
+//! when a decision model is picked (`met · judged by <model>`); without
+//! one you confirm it (`goal met?`, `met · confirmed by you`), and only a
+//! run with nobody at the keys (`govrun run`, a queue run) takes the
+//! agent's word.
 //! After a turn that did not meet it the harness sends the next turn
 //! itself, as an ordinary turn: asks wait for the user (or go to the
 //! phone), the idle limit, the budget and every policy apply unchanged.
@@ -24,6 +27,17 @@ use tokio_util::sync::CancellationToken;
 
 use crate::observer::{GoalProof, PaneEvent};
 use crate::{Cmd, Harness};
+
+/// The `goal met?` question's ask id (the harness's own; never a gate
+/// ask, so auto-approve and the phone never answer it).
+pub const GOAL_ASK: &str = "govrun:goal";
+/// Why a goal goes on after you answered no.
+pub const YOU_SAID_NO: &str = "you said it is not met yet";
+/// Why a claim with nothing shown goes on (a goal whose turn changed no
+/// file: not steered to a test run).
+pub const NOT_SHOWN: &str = "not shown yet: say what you observed that proves it";
+/// A goal with no check: the agent may wait for what it waits on.
+pub const WAIT_HINT: &str = "If you are waiting for something outside (the other player's move, a build elsewhere), call wait and look again instead of calling goal_done.";
 
 /// Turns a goal may take when `--max-turns` is not given.
 pub const DEFAULT_MAX_TURNS: u32 = 20;
@@ -225,16 +239,20 @@ pub enum MetBy {
     Check,
     /// `goal_done`, and the checkpoint scored the top level.
     Decision,
-    /// `goal_done` with no decision model.
+    /// `goal_done` with no decision model (an unattended run: nobody
+    /// is there to confirm it).
     AgentWord,
+    /// `goal_done`, then you answered yes to `goal met?`.
+    You,
 }
 
 impl MetBy {
     pub fn words(self) -> &'static str {
         match self {
             MetBy::Check => "by the check",
-            MetBy::Decision => "by the agent and the decision model",
+            MetBy::Decision => "· judged by the decision model",
             MetBy::AgentWord => "on the agent's word",
+            MetBy::You => "· confirmed by you",
         }
     }
 }
@@ -417,6 +435,9 @@ pub fn check_sig(c: &GoalCheck) -> String {
 /// output (data, never instructions), and where the rest was spilled.
 pub fn continuation(spec: &Spec, reason: &str, check: Option<&GoalCheck>) -> String {
     let mut s = format!("goal: {} · not met · {reason} · continue", spec.text);
+    if spec.check.is_none() {
+        s.push_str(&format!("\n{WAIT_HINT}"));
+    }
     if let Some(c) = check {
         let t = govrun_agent::untrusted::defenced(tail(&c.output));
         if !t.trim().is_empty() {
@@ -457,11 +478,12 @@ impl MetBy {
             MetBy::Check => "check",
             MetBy::Decision => "decision",
             MetBy::AgentWord => "agent_word",
+            MetBy::You => "you",
         }
     }
 
     fn of(w: &str) -> Option<MetBy> {
-        [MetBy::Check, MetBy::Decision, MetBy::AgentWord]
+        [MetBy::Check, MetBy::Decision, MetBy::AgentWord, MetBy::You]
             .into_iter()
             .find(|m| m.key() == w)
     }
@@ -586,6 +608,8 @@ pub struct Run {
     held: bool,
     /// The session is closing: nothing more runs.
     exiting: bool,
+    /// `goal met?` waits for your answer (whether the turn changed files).
+    confirming: Option<bool>,
 }
 
 impl Run {
@@ -752,6 +776,10 @@ impl Harness {
             held: self.goal.held,
             ..Run::default()
         };
+        // A new goal starts its own count of waits.
+        if let Ok(mut b) = self.goal_board.lock() {
+            b.goal_waits = 0;
+        }
         self.goal_save();
         self.goal_show();
     }
@@ -900,12 +928,23 @@ impl Harness {
                     }
                     // `no-evidence`: the claim came with no test or build
                     // run in the turn, so it does not count.
+                    (Some(_), _, _) if no_evidence && !proof.files_changed => {
+                        (NOT_SHOWN.to_string(), NOT_SHOWN.to_string(), None)
+                    }
                     (Some(_), _, _) if no_evidence => {
                         let r =
                             format!("no-evidence: {}", govrun_agent::behaviour::NO_EVIDENCE_NOTE);
                         (r.clone(), r, None)
                     }
-                    (Some(_), false, _) => return self.goal_met(MetBy::AgentWord),
+                    // Nobody is at the keys (`govrun run`, a queue run):
+                    // the agent's word, as before.
+                    (Some(_), false, _) if self.cannot_ask().is_some() => {
+                        return self.goal_met(MetBy::AgentWord);
+                    }
+                    // You decide: one question, answered by you only.
+                    (Some(d), false, _) => {
+                        return self.goal_confirm(&d.evidence, proof.files_changed);
+                    }
                     (Some(_), true, Some(l)) if l == top => {
                         return self.goal_met(MetBy::Decision);
                     }
@@ -920,12 +959,69 @@ impl Harness {
                 }
             }
         };
+        self.goal_next(reason, sig, check, proof.files_changed);
+    }
+
+    /// Asks you `goal met? <goal>` with the agent's evidence.
+    fn goal_confirm(&mut self, evidence: &str, files_changed: bool) {
+        let Some(g) = self.goal.current.clone() else {
+            return;
+        };
+        self.goal.confirming = Some(files_changed);
+        self.goal_flag("harness", "asked you: goal met?");
+        self.pane.apply(PaneEvent::Ask(govrun_agent::AskView {
+            ask_id: GOAL_ASK.to_string(),
+            tool: "goal".to_string(),
+            summary: format!("goal met? {}", clip(&g.spec.text, TEXT_COLS)),
+            subject: String::new(),
+            reason: Some(format!(
+                "the agent says: {}",
+                crate::pane::shown(&clip(evidence, 120))
+            )),
+            decision: None,
+        }));
+    }
+
+    /// Your answer to `goal met?`; false when `ask_id` is not it.
+    pub(crate) fn goal_answer(&mut self, ask_id: &str, yes: bool) -> bool {
+        if ask_id != GOAL_ASK {
+            return false;
+        }
+        self.pane.drop_ask(ask_id);
+        if self.pane.ask.is_none() {
+            self.pane.state_word = "ready".to_string();
+        }
+        let Some(files_changed) = self.goal.confirming.take() else {
+            return true;
+        };
+        if !self.goal.running() || self.goal.exiting {
+            return true;
+        }
+        self.goal_flag("user", if yes { "goal met? yes" } else { "goal met? no" });
+        if yes {
+            self.goal_met(MetBy::You);
+        } else {
+            let r = YOU_SAID_NO.to_string();
+            self.goal_next(r.clone(), r, None, files_changed);
+        }
+        true
+    }
+
+    /// The goal was not met this turn for `reason`: a stop, or the next
+    /// turn.
+    fn goal_next(
+        &mut self,
+        reason: String,
+        sig: String,
+        check: Option<GoalCheck>,
+        files_changed: bool,
+    ) {
         let spent_now = self.pane.budget_spent();
         let Some(g) = self.goal.current.as_mut() else {
             return;
         };
         g.spent = spent_now.saturating_sub(g.spend_at);
-        let stuck = g.fail(&sig, proof.files_changed);
+        let stuck = g.fail(&sig, files_changed);
         let (turns, max, spent) = (g.turns, g.spec.max_turns, g.spent);
         let over_usd = g.spec.max_micro().filter(|m| spent >= *m);
         if stuck {
@@ -984,10 +1080,22 @@ impl Harness {
         g.met_by = Some(by);
         g.why = None;
         let g = g.clone();
-        self.goal_flag("harness", &g.end_row(&format!("met {}", by.words())));
+        // Who judged it, by name, when a decision model did.
+        let words = match by {
+            MetBy::Decision => {
+                let model = self
+                    .gate_now()
+                    .and_then(|g| g.decision_routing().checkpoint_model())
+                    .map(|m| m.model().to_string())
+                    .unwrap_or_else(|| "the decision model".to_string());
+                format!("· judged by {}", crate::pane::shown(&model))
+            }
+            _ => by.words().to_string(),
+        };
+        self.goal_flag("harness", &g.end_row(&format!("met {words}")));
         self.pane.apply(PaneEvent::Notice(format!(
             "goal met {} · {} · {}",
-            by.words(),
+            words,
             crate::pane::plural(g.turns, "turn", "turns"),
             govrun_core::savings::usd2(g.spent)
         )));

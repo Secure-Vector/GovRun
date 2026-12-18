@@ -1257,6 +1257,12 @@ pub fn build(input: BuildInput) -> Result<Built, String> {
             .with_source(Arc::new(govrun_agent::goal_tool::GoalSource(
                 input.goal.clone(),
             )))
+            .with_source(Arc::new(govrun_agent::wait_tool::WaitSource::new(
+                input.goal.clone(),
+            )))
+            .with_source(Arc::new(govrun_agent::wait_tool::ScheduleDoneSource(
+                input.goal.clone(),
+            )))
             .with_source(Arc::new(govrun_agent::remember_tool::RememberSource(
                 remember.clone(),
             )))

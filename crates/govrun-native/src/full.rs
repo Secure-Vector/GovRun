@@ -710,6 +710,16 @@ pub(crate) fn footer_left_parts(
         v.push(Span::styled(FACT_SEP, p.fg(MUTED)));
         v.push(Span::styled(n, p.fg(SECONDARY)));
     }
+    // The next scheduled task (`/schedule-task`), only while one exists.
+    if let Some(t) = &s.schedule_tag {
+        v.push(Span::styled(FACT_SEP, p.fg(MUTED)));
+        let tone = if t.contains("paused") {
+            WARNING
+        } else {
+            SECONDARY
+        };
+        v.push(Span::styled(t.clone(), p.fg(tone)));
+    }
     // A list overlay holds the keys; say an ask is waiting behind it.
     let asks = s.asks_open();
     if s.list.is_some() && asks > 0 {
@@ -4775,6 +4785,34 @@ mod tests {
             status_line_text(&s, 70),
             format!("{live}2 checked · 1 blocked · audit write failed: 2 rows missing")
         );
+    }
+
+    #[test]
+    fn a_schedule_shows_on_the_status_line_only_while_one_exists() {
+        govrun_tui::glyphs::force(Some(false));
+        let live = " ._.  ";
+        let mut s = turned(true);
+        let none = status_line_text(&s, 116);
+        assert!(!none.contains("⏱"), "{none}");
+        s.schedule_tag = Some("⏱ #1 in 4s".into());
+        assert_eq!(
+            status_line_text(&s, 116),
+            format!(
+                "{live}2 checked · 1 blocked · ⏱ #1 in 4s · context [#####.....] 41% of 200k · $0.12"
+            )
+        );
+        // Narrow: the spend and the context go first, the schedule stays.
+        assert_eq!(
+            status_line_text(&s, 50),
+            format!("{live}2 checked · 1 blocked · ⏱ #1 in 4s")
+        );
+        // Never past the width, at any width the footer takes.
+        for w in [40, 60, 80, 120] {
+            for l in footer_lines(&s, w, Pal(false)) {
+                let t: String = l.spans.iter().map(|x| x.content.as_ref()).collect();
+                assert!(t.width() <= w, "{w}: {t}");
+            }
+        }
     }
 
     #[test]

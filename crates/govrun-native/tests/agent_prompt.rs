@@ -183,3 +183,15 @@ fn the_prompt_fits_its_token_cap() {
     let n = Heuristic.count(AGENT_PROMPT);
     assert!(n <= TOKEN_CAP, "{n} tokens, cap {TOKEN_CAP}");
 }
+
+#[test]
+fn before_saying_it_cannot_be_done_it_looks_on_this_machine() {
+    // "Can you make audio?": the shell runs whatever is installed here.
+    has_all(&[
+        "before you say something cannot be done",
+        "the shell runs any program installed here",
+        "say what is missing and how to get it",
+    ]);
+    // Installing stays the user's call.
+    has_all(&["installing is the user's decision"]);
+}

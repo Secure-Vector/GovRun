@@ -1044,6 +1044,9 @@ pub struct PaneState {
     /// The goal in the drawer's Context & Cost section: `goal: <text> ·
     /// <state>`.
     pub goal_line: Option<String>,
+    /// The next scheduled task on the status row (`⏱ #1 in 4s`), or what
+    /// holds it, while a `/schedule-task` exists.
+    pub schedule_tag: Option<String>,
     /// The `/learn` proposals.
     pub learn: Vec<LearnRow>,
     /// The effort word when a level was set at start (`--effort` or
@@ -1089,6 +1092,8 @@ pub struct PaneState {
     /// An ask closed an overlay to show itself: its answer keys are held
     /// until this instant ([`ASK_GUARD`]).
     pub ask_guard: Option<Instant>,
+    /// A turn a schedule started is running: its asks are guarded.
+    pub sched_turn: bool,
     /// The sensor command running after an edit, and when it started.
     pub sensor: Option<(String, Instant)>,
     /// Where the last full-screen frame put things.
@@ -1308,6 +1313,7 @@ impl PaneState {
             plan_line: None,
             goal_tag: None,
             goal_line: None,
+            schedule_tag: None,
             learn: Vec::new(),
             start_effort: String::new(),
             opening_note: None,
@@ -1324,6 +1330,7 @@ impl PaneState {
             compacting: false,
             rate_limit: None,
             ask_guard: None,
+            sched_turn: false,
             sensor: None,
             screens: 1,
             hits: RefCell::new(Hits::default()),
@@ -1854,14 +1861,21 @@ impl PaneState {
         if self.keys_open || self.picker.is_some() {
             self.ask_guard = Some(self.now() + ASK_GUARD);
         }
+        // No key answers it by accident: `goal met?` and an ask a
+        // scheduled turn raised while nobody may be watching. An ask that
+        // follows the user's own line takes its answer at once (a draft in
+        // the input already keeps Enter and the letters from answering).
+        if a.ask_id == crate::goal::GOAL_ASK || self.sched_turn {
+            self.ask_guard = Some(self.now() + ASK_GUARD);
+        }
         self.keys_open = false;
         self.overlay_seed = None;
         self.picker = None;
         self.open_sec(Sec::Inbox);
         if self.ask.is_none() {
+            self.ask_at = default_at(&a);
             self.ask = Some(a);
             self.ask_tag = Some(tag);
-            self.ask_at = 0;
             self.state_word = "waiting for you".to_string();
         } else {
             self.asks_waiting.push_back((tag, a));
@@ -1893,9 +1907,9 @@ impl PaneState {
         if self.ask.is_none()
             && let Some((t, a)) = self.asks_waiting.pop_front()
         {
+            self.ask_at = default_at(&a);
             self.ask = Some(a);
             self.ask_tag = Some(t);
-            self.ask_at = 0;
             self.state_word = "waiting for you".to_string();
         }
         if n > 0 {
@@ -5795,6 +5809,12 @@ impl PaneState {
         let Some((v, at)) = self.cmd_pick() else {
             return;
         };
+        // A form row (`<what to achieve>`) inserts nothing: the cursor
+        // stays after the space for the text.
+        if v.rows[at.unwrap_or(0)].is_hint() {
+            self.cmd_set(v.head);
+            return;
+        }
         let (mut text, more) = Self::cmd_text(&v, at.unwrap_or(0));
         if v.kind == crate::cmdlist::Kind::Commands || more {
             text.push(' ');
@@ -5808,6 +5828,10 @@ impl PaneState {
         let Some((v, Some(at))) = self.cmd_pick() else {
             return self.enter();
         };
+        if v.rows[at].is_hint() {
+            self.cmd_set(v.head);
+            return PaneAction::None;
+        }
         let (text, mut more) = Self::cmd_text(&v, at);
         // The word typed out in full (`/decide delegate`, `/mode
         // enforce`) runs as typed unless it still needs an argument.
@@ -8574,6 +8598,12 @@ pub(crate) fn row_tool(r: &ToolRow) -> String {
     }
 }
 
+/// The row an ask opens on: `goal met?` on no (yes takes a move or `y`),
+/// every other ask on yes.
+fn default_at(a: &AskView) -> usize {
+    usize::from(a.ask_id == crate::goal::GOAL_ASK)
+}
+
 /// What a row names: the command (first line), the path, the pattern or
 /// the host; not yet cut to fit.
 pub(crate) fn row_target(r: &ToolRow) -> String {
@@ -9602,6 +9632,37 @@ mod tests {
         assert_eq!(
             w.on_key(key(KeyCode::Enter)),
             PaneAction::Slash("/transcript quiet".into())
+        );
+    }
+
+    #[test]
+    fn the_free_text_row_never_puts_its_placeholder_in_the_input() {
+        let mut s = sug_pane();
+        type_text(&mut s, "/goal ");
+        assert_eq!(sug_items(&s), vec!["<what to achieve>", "off"]);
+        // Tab on the form row: nothing inserted, the cursor after the space.
+        s.on_key(key(KeyCode::Tab));
+        assert_eq!(s.input, "/goal ");
+        // Picked with ↓ and Enter: the same, nothing runs.
+        s.on_key(key(KeyCode::Down));
+        assert_eq!(s.on_key(key(KeyCode::Enter)), PaneAction::None);
+        assert_eq!(s.input, "/goal ");
+        assert!(!s.input.contains('<'));
+        // `off` is still the next row and runs.
+        s.on_key(key(KeyCode::Down));
+        s.on_key(key(KeyCode::Down));
+        assert_eq!(
+            s.on_key(key(KeyCode::Enter)),
+            PaneAction::Slash("/goal off".into())
+        );
+        // Typed text then Enter sends the command as typed.
+        let mut t = sug_pane();
+        type_text(&mut t, "/budget ");
+        t.on_key(key(KeyCode::Tab));
+        type_text(&mut t, "5");
+        assert_eq!(
+            t.on_key(key(KeyCode::Enter)),
+            PaneAction::Slash("/budget 5".into())
         );
     }
 
@@ -13788,6 +13849,96 @@ mod tests {
             reason: None,
             decision: None,
         }
+    }
+
+    fn goal_ask() -> AskView {
+        AskView {
+            ask_id: crate::goal::GOAL_ASK.into(),
+            tool: "goal".into(),
+            summary: "goal met? play until the game ends".into(),
+            subject: String::new(),
+            reason: Some("the agent says: it started".into()),
+            decision: None,
+        }
+    }
+
+    #[test]
+    fn goal_met_is_never_answered_yes_by_a_stray_key() {
+        let mut s = PaneState::new(info(false, true));
+        let t0 = Instant::now();
+        s.now_override = Some(t0);
+        s.apply(PaneEvent::Ask(goal_ask()));
+        // At once: the guard holds every answering key.
+        assert_eq!(s.on_key(key(KeyCode::Enter)), PaneAction::None);
+        // After it: Enter on the default is no, never yes.
+        s.now_override = Some(t0 + ASK_GUARD * 2);
+        assert_eq!(
+            s.on_key(key(KeyCode::Enter)),
+            PaneAction::Answer {
+                ask_id: crate::goal::GOAL_ASK.into(),
+                allow: false,
+            }
+        );
+        // Yes takes moving to it, or `y`.
+        let mut s = PaneState::new(info(false, true));
+        s.now_override = Some(t0);
+        s.apply(PaneEvent::Ask(goal_ask()));
+        s.now_override = Some(t0 + ASK_GUARD * 2);
+        s.on_key(key(KeyCode::Up));
+        assert_eq!(
+            s.on_key(key(KeyCode::Enter)),
+            PaneAction::Answer {
+                ask_id: crate::goal::GOAL_ASK.into(),
+                allow: true,
+            }
+        );
+    }
+
+    #[test]
+    fn an_ask_in_a_scheduled_turn_is_guarded_and_one_after_your_own_line_is_not() {
+        let t0 = Instant::now();
+        let mut s = PaneState::new(info(false, true));
+        s.now_override = Some(t0);
+        s.sched_turn = true;
+        s.begin_turn("look at the board");
+        s.apply(PaneEvent::ToolStarted(view("c1", "bash", "rm -rf build")));
+        s.apply(PaneEvent::Ask(bash_ask("a1")));
+        assert_eq!(s.on_key(key(KeyCode::Char('y'))), PaneAction::None);
+        // An ask that answers the user's own line, a moment after they
+        // typed it, takes its answer at once: only the asks nobody saw
+        // coming are guarded.
+        let mut s = PaneState::new(info(false, true));
+        s.now_override = Some(t0);
+        s.begin_turn("go");
+        s.on_key(key(KeyCode::Char('h')));
+        s.on_key(key(KeyCode::Backspace));
+        s.now_override = Some(t0 + Duration::from_millis(100));
+        s.apply(PaneEvent::ToolStarted(view("c1", "bash", "rm -rf build")));
+        s.apply(PaneEvent::Ask(bash_ask("a1")));
+        s.now_override = Some(t0 + Duration::from_millis(200));
+        assert_eq!(
+            s.on_key(key(KeyCode::Char('y'))),
+            PaneAction::Answer {
+                ask_id: "a1".into(),
+                allow: true,
+            }
+        );
+        // A quiet moment before it: no guard.
+        let mut s = PaneState::new(info(false, true));
+        s.now_override = Some(t0);
+        s.begin_turn("go");
+        s.on_key(key(KeyCode::Char('h')));
+        s.on_key(key(KeyCode::Backspace));
+        s.now_override = Some(t0 + Duration::from_secs(5));
+        s.apply(PaneEvent::ToolStarted(view("c1", "bash", "rm -rf build")));
+        s.apply(PaneEvent::Ask(bash_ask("a1")));
+        assert_eq!(
+            s.on_key(key(KeyCode::Char('n'))),
+            PaneAction::Answer {
+                ask_id: "a1".into(),
+                allow: false,
+            }
+        );
     }
 
     #[test]

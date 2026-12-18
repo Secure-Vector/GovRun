@@ -70,6 +70,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "keep taking turns until a goal is met: /goal <text> --check \"<command>\", /goal, /goal off",
     ),
     (
+        "/schedule-task",
+        "send a prompt on a timer while this session is open: /schedule-task every 5m <prompt>, list, stop <id>",
+    ),
+    (
         "/rate",
         "rate the last finished task for the learning record: /rate 1 bad, 2 ok, 3 good",
     ),
@@ -247,7 +251,17 @@ pub const PALETTE_GROUPS: &[(&str, &[&str])] = &[
     ),
     (
         "Leave",
-        &["/help", "/history", "/notify", "/voice", "/rewind", "/quit"],
+        &[
+            "/help",
+            "/history",
+            "/notify",
+            "/voice",
+            "/rewind",
+            // Here, not under Manage: `/help`'s compact list keeps to ten
+            // rows at 80 columns.
+            "/schedule-task",
+            "/quit",
+        ],
     ),
 ];
 
@@ -449,6 +463,9 @@ pub enum Slash {
     /// `/goal`, `/goal off`: the words after `/goal` (see
     /// [`crate::goal::parse`]).
     Goal(Option<String>),
+    /// `/schedule-task …`: the words after it (see
+    /// [`crate::schedule::parse`]).
+    Schedule(Option<String>),
     Memory,
     /// `/memory forget <id>`: retracts one fact, as `x` on the list does.
     MemoryForget(String),
@@ -850,6 +867,7 @@ pub fn parse(input: &str) -> Result<Slash, String> {
         "/receipt" => Slash::Receipt,
         "/queue" => Slash::Queue(arg.map(str::to_string)),
         "/goal" => Slash::Goal(arg.map(str::to_string)),
+        "/schedule-task" => Slash::Schedule(arg.map(str::to_string)),
         "/rate" => Slash::Rate(arg.map(str::to_string)),
         "/budget" => Slash::Budget(match arg {
             None => None,
@@ -1145,6 +1163,11 @@ pub const ARGS: &[(&str, &[ArgWord])] = &[
     (
         "/decide",
         &[
+            (
+                "<question>",
+                "| <options>",
+                "ask the decision model one question",
+            ),
             ("model", "", "pick the decision model"),
             ("test", "", "ask it one fixed question"),
             ("off", "", "no decision model"),
@@ -1169,7 +1192,13 @@ pub const ARGS: &[(&str, &[ArgWord])] = &[
         ],
     ),
     ("/app", &[("retry", "", "try the app connection again")]),
-    ("/budget", &[("off", "", "no spend limit this session")]),
+    (
+        "/budget",
+        &[
+            ("<usd>", "for example 5", "a spend limit for this session"),
+            ("off", "", "no spend limit this session"),
+        ],
+    ),
     (
         "/limit",
         &[("idle", "<N>m|off", "stop after N minutes with no activity")],
@@ -1177,13 +1206,47 @@ pub const ARGS: &[(&str, &[ArgWord])] = &[
     (
         "/queue",
         &[
+            ("<task>", "[--goal <text>]", "add a task to the queue"),
             ("start", "", "run the queued tasks"),
             ("stop", "", "stop after the task running now"),
             ("drop", "<n>", "drop the n-th task"),
             ("clear", "", "drop every task"),
         ],
     ),
-    ("/goal", &[("off", "", "stop working toward the goal")]),
+    (
+        "/goal",
+        &[
+            (
+                "<what to achieve>",
+                "--check \"<command>\"",
+                "keep working until the check passes",
+            ),
+            ("off", "", "stop working toward the goal"),
+        ],
+    ),
+    (
+        "/schedule-task",
+        &[
+            (
+                "every",
+                "<N>s|m|h <prompt>",
+                "send a prompt again and again",
+            ),
+            (
+                "in",
+                "<N>s|m|h <prompt>",
+                "send a prompt once, after a delay",
+            ),
+            (
+                "at",
+                "<HH:MM> <prompt>",
+                "send a prompt once, at a local time",
+            ),
+            ("list", "", "the schedules and their next run"),
+            ("stop", "<id>|all", "stop one schedule, or all"),
+            ("resume", "<id>", "start a paused schedule again"),
+        ],
+    ),
     (
         "/rate",
         &[("1", "", "bad"), ("2", "", "ok"), ("3", "", "good")],
@@ -1196,6 +1259,7 @@ pub const ARGS: &[(&str, &[ArgWord])] = &[
     (
         "/compact auto",
         &[
+            ("<N>%", "for example 60%", "fold when the context passes N%"),
             ("on", "", "fold on its own"),
             ("off", "", "fold only when asked"),
         ],
@@ -1247,7 +1311,13 @@ pub const ARGS: &[(&str, &[ArgWord])] = &[
             ("stop", "<id>", "stop a running command"),
         ],
     ),
-    ("/copy", &[("all", "", "the whole conversation")]),
+    (
+        "/copy",
+        &[
+            ("<n>", "1 is the last", "the n-th most recent answer"),
+            ("all", "", "the whole conversation"),
+        ],
+    ),
     ("/history", &[("clear", "", "forget what you typed before")]),
     (
         "/notify",
@@ -1289,6 +1359,7 @@ pub const ARGS: &[(&str, &[ArgWord])] = &[
     (
         "/help",
         &[
+            ("<command>", "for example goal", "one command's help"),
             ("all", "", "every command, one line each"),
             ("auto", "", "what auto-approve never answers"),
         ],
@@ -1331,6 +1402,10 @@ pub const HINTS: &[(&str, &str)] = &[
     ("/limit", "[idle <N>m|idle off]"),
     ("/queue", "[<task>|start|stop|drop <n>|clear]"),
     ("/goal", "[<text> --check \"<cmd>\"|off]"),
+    (
+        "/schedule-task",
+        "[every|in|at <when> <prompt>|list|stop <id>]",
+    ),
     ("/rate", "[1|2|3]"),
     ("/memory", "[forget <id>]"),
     ("/compact", "[auto on|off|<N>%]"),

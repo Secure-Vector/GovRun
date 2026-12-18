@@ -45,6 +45,7 @@ pub mod receipt;
 pub mod remember;
 pub mod remote;
 pub mod rewind;
+pub mod schedule;
 pub mod screens;
 pub mod session;
 pub mod setup;
@@ -625,6 +626,8 @@ pub struct Harness {
     pub queue: queue::Queue,
     /// The session's goal (`/goal`) and its loop.
     pub goal: goal::Run,
+    /// The session's schedules (`/schedule-task`).
+    pub schedule: schedule::Book,
     /// The learning record's side of the session.
     pub learning: learning::Live,
     /// The board `goal_done` writes; shared with every agent build.
@@ -1305,6 +1308,7 @@ pub fn prepare(setup: Setup) -> Result<Harness, String> {
         first_task: None,
         queue: queue::Queue::default(),
         goal: goal::Run::default(),
+        schedule: schedule::Book::default(),
         learning: learning::Live::default(),
         goal_board,
         clipboard: None,
@@ -3372,6 +3376,7 @@ impl Harness {
         any |= self.poll_key_run();
         any |= self.poll_attach();
         any |= self.follow_app();
+        any |= self.schedule_poll();
         // A lost audit row shows on the status line for the session.
         let missing = self.audit.health().missing();
         if missing != self.pane.audit_missing {
@@ -3469,9 +3474,12 @@ impl Harness {
         // `/clear`: the old session's receipt is written here, from its
         // audit file, before the pane forgets it; the harness then follows
         // the new task.
+        // `/clear`, `/cd`: the schedules dropped with the old session.
+        let mut dropped = 0;
         if let PaneEvent::Cleared(c) = &mut e {
             // The old session's asks can no longer be answered.
             self.remote.close_all();
+            dropped = self.schedule_drop("/clear");
             c.receipt_error = self.save_cleared_receipt(c.old_task, &c.old_session);
             self.task_id = c.new_task;
             self.first_task = None;
@@ -3487,6 +3495,7 @@ impl Harness {
         }
         // `/cd`: the same, and the harness follows the new folder.
         if let PaneEvent::Moved(m) = &mut e {
+            dropped = self.schedule_drop("/cd");
             self.cd_moved(m);
         }
         // What raised a gate ask: `s` and `p` are offered from it, and
@@ -3508,6 +3517,12 @@ impl Harness {
         let turn_done = match &e {
             PaneEvent::TurnDone { stop, .. } => Some(stop.clone()),
             PaneEvent::RunDone { .. } => Some(String::new()),
+            _ => None,
+        };
+        // A scheduled turn's end (a failed turn ends in `Fatal`).
+        let sched_end = match &e {
+            PaneEvent::TurnDone { stop, .. } => Some(Some(stop.clone())),
+            PaneEvent::Fatal(_) if self.pane.running => Some(None),
             _ => None,
         };
         // The app's Live grid hears each finished turn.
@@ -3543,9 +3558,14 @@ impl Harness {
             _ => {}
         }
         self.pane.apply_at(e, at);
+        if let Some(stop) = sched_end {
+            self.schedule_turn_ended(stop.as_deref());
+        }
         if resumed {
+            dropped += self.schedule_drop("/resume");
             self.goal_load();
         }
+        self.schedule_dropped_line(dropped);
         match sent_remote {
             remote::Offer::Sent => self
                 .pane
@@ -4100,6 +4120,7 @@ impl Harness {
             || self.undo_answer(ask_id, allow)
             || self.add_dir_answer(ask_id, allow)
             || self.cd_answer(ask_id, allow)
+            || self.goal_answer(ask_id, allow)
             || self.attach_answer(ask_id, allow)
         {
             return;
@@ -4127,7 +4148,7 @@ impl Harness {
     /// Why the model's `ask_user` cannot be answered in this run, when it
     /// cannot: a queue run has no one at the keys. Auto-approve answers
     /// rule asks only; a question to the person is still shown and waits.
-    fn cannot_ask(&self) -> Option<&'static str> {
+    pub(crate) fn cannot_ask(&self) -> Option<&'static str> {
         (self.unattended || self.queue.current.is_some())
             .then_some(govrun_tools::tools::ask_user::NO_ONE)
     }
@@ -4871,6 +4892,7 @@ impl Harness {
             Ok(slash::Slash::App(retry)) => self.app_cmd(retry),
             Ok(slash::Slash::Queue(arg)) => self.queue_cmd(arg.as_deref()),
             Ok(slash::Slash::Goal(arg)) => self.goal_cmd(arg.as_deref()),
+            Ok(slash::Slash::Schedule(arg)) => self.schedule_cmd(arg.as_deref()),
             Ok(slash::Slash::Limit(d, set)) => self.limit_cmd(d, set),
             Ok(slash::Slash::AddDir(path)) => self.add_dir_ask(&path),
             Ok(slash::Slash::Cd(arg)) => self.cd_cmd(arg),
@@ -7173,6 +7195,7 @@ impl Harness {
         limit: Duration,
     ) -> (Vec<Event>, Vec<String>, Option<receipt::Receipt>) {
         self.goal_at_exit();
+        self.schedule_at_exit();
         self.learning_re_edited();
         // Every job ends before the receipt is read: none outlives GovRun.
         stop_jobs(&self.jobs, self.gate_now().as_deref(), "session end");

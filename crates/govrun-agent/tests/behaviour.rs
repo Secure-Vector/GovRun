@@ -729,3 +729,14 @@ async fn injection_phrases_in_untrusted_content_are_noted_never_in_user_text() {
     assert!(injection_phrase("the system prompts are fine; systemprompt").is_none());
     assert_eq!(Rule::InjectionText.default_response(), Response::Note);
 }
+
+#[tokio::test]
+async fn the_count_of_waits_in_a_row_starts_over_with_each_turn() {
+    let rig = Rig::new(vec![Ok(text("Looked."))]);
+    let mut agent = rig.agent(Setup::default());
+    let slot = board(false);
+    slot.lock().unwrap().waits = govrun_agent::wait_tool::WAITS_IN_A_ROW;
+    agent.set_goal_board(slot.clone());
+    agent.run_turn("look again", go()).await.unwrap();
+    assert_eq!(slot.lock().unwrap().waits, 0);
+}

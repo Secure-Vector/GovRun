@@ -8,6 +8,7 @@
 //! file, top to bottom.
 
 pub mod approach;
+pub mod args;
 pub mod behaviour;
 pub mod cache;
 pub mod compact;
@@ -35,6 +36,7 @@ pub mod strategy;
 pub mod turn;
 pub mod untrusted;
 pub mod user_run;
+pub mod wait_tool;
 
 use std::collections::HashMap;
 use std::io;

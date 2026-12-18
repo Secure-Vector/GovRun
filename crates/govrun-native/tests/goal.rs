@@ -388,7 +388,7 @@ fn a_failing_check_sends_the_next_turn_with_the_exit_code_and_tail() {
 }
 
 #[test]
-fn goal_done_without_a_decision_model_counts_on_the_agents_word() {
+fn goal_done_without_a_check_asks_you_and_only_your_yes_ends_it() {
     let r = rig("");
     let mut h = harness(
         &r,
@@ -407,9 +407,27 @@ fn goal_done_without_a_decision_model_counts_on_the_agents_word() {
     );
     // Offered while the goal runs with no check.
     assert!(r.tools.lock().unwrap()[0].iter().any(|t| t == "goal_done"));
+    // The claim alone does not end it: you are asked, and nothing answers
+    // for you (auto-approve is on by default).
+    let ask = h.pane.ask.clone().expect("goal met? is asked");
+    assert_eq!(ask.summary, "goal met? tidy the README");
+    assert_eq!(
+        ask.reason.as_deref(),
+        Some("the agent says: README rewritten")
+    );
+    let calls = r.seen.lock().unwrap().len();
+    h.settle(Duration::from_millis(300));
+    assert_eq!(state(&h), Some(State::Running));
+    assert_eq!(
+        r.seen.lock().unwrap().len(),
+        calls,
+        "no turn while it waits"
+    );
+    h.answer(&ask.ask_id, true);
+    h.settle(WAIT);
     assert_eq!(state(&h), Some(State::Met));
     assert!(
-        has(&h, "goal met on the agent's word · 2 turns"),
+        has(&h, "goal met · confirmed by you · 2 turns"),
         "{:#?}",
         lines(&h)
     );
@@ -417,12 +435,79 @@ fn goal_done_without_a_decision_model_counts_on_the_agents_word() {
     assert!(
         goal_flags(&events)
             .iter()
-            .any(|f| f.contains("end · met on the agent's word"))
+            .any(|f| f.contains("end · met · confirmed by you")),
+        "{:#?}",
+        goal_flags(&events)
     );
     assert!(
-        receipt
-            .iter()
-            .any(|l| l.contains("met on the agent's word"))
+        receipt.iter().any(|l| l.contains("met · confirmed by you")),
+        "{receipt:#?}"
+    );
+}
+
+#[test]
+fn your_no_sends_the_goal_on_and_an_ongoing_goal_never_ends_on_a_claim() {
+    // The owner's case: the agent claims too early while the game goes on.
+    let r = rig("");
+    let mut h = harness(
+        &r,
+        vec![
+            tool(
+                "g1",
+                "goal_done",
+                json!({"evidence": "I asked you for your first move"}),
+            ),
+            text("Your move."),
+        ],
+        false,
+    );
+    slash(&mut h, "/goal play chess with me till checkmate");
+    let ask = h.pane.ask.clone().expect("goal met? is asked");
+    assert_eq!(ask.summary, "goal met? play chess with me till checkmate");
+    h.answer(&ask.ask_id, false);
+    h.settle(WAIT);
+    assert_ne!(state(&h), Some(State::Met));
+    let seen = r.seen.lock().unwrap().clone();
+    let next = seen
+        .iter()
+        .find(|m| m.contains("not met · you said it is not met yet · continue"))
+        .unwrap_or_else(|| panic!("{seen:#?}"));
+    // A goal with no check: never steered to the test suite; told it may
+    // wait for what it waits on.
+    assert!(!next.contains("not met · no-evidence"), "{next}");
+    assert!(next.contains("call wait and look again"), "{next}");
+}
+
+#[test]
+fn a_claim_with_nothing_shown_gets_a_neutral_reason_and_the_audit_keeps_the_note() {
+    let r = rig("");
+    let mut h = harness(
+        &r,
+        vec![
+            text("Done, it is verified."),
+            tool("g1", "goal_done", json!({"evidence": "it works"})),
+            text("ok"),
+        ],
+        false,
+    );
+    slash(&mut h, "/goal say hello in the chat");
+    let seen = r.seen.lock().unwrap().clone();
+    let cont: Vec<&String> = seen.iter().filter(|m| m.contains("· not met ·")).collect();
+    assert!(
+        cont.iter()
+            .any(|m| m.contains("not shown yet: say what you observed that proves it")),
+        "{seen:#?}"
+    );
+    assert!(
+        cont.iter().all(|m| !m.contains("not met · no-evidence")),
+        "{seen:#?}"
+    );
+    let (events, _) = finish(h);
+    // The behaviour rule's note is in the audit, unchanged.
+    assert!(
+        events.iter().any(|e| matches!(&e.kind, EventKind::Flag { rule, what, .. }
+            if rule == "behaviour:no-evidence" && what.contains("with no test or build run this turn"))),
+        "no-evidence still noted"
     );
 }
 
@@ -449,9 +534,19 @@ fn goal_done_with_a_decision_model_needs_the_top_checkpoint_level() {
     );
     assert_eq!(state(&h), Some(State::Met), "{:#?}", lines(&h));
     assert!(
-        has(&h, "goal met by the agent and the decision model · 2 turns"),
+        has(&h, "goal met · judged by jev-latest · 2 turns"),
         "{:#?}",
         lines(&h)
+    );
+    // The decision model judged it: no `goal met?` for you.
+    assert!(h.pane.ask.is_none());
+    let (events, _) = finish(h);
+    assert!(
+        goal_flags(&events)
+            .iter()
+            .any(|f| f.contains("end · met · judged by jev-latest")),
+        "{:#?}",
+        goal_flags(&events)
     );
 }
 
@@ -717,4 +812,301 @@ fn a_queued_task_carries_its_goal_and_waits_for_it() {
     // The task with no goal clears the one before it.
     assert!(h.goal.current.is_none());
     let _ = finish(h);
+}
+
+/// The owner's case end to end: a goal with no check that goes on while
+/// the other side moves. The agent looks, waits, looks again, claims
+/// too early, you say no with the game still on, the outside state
+/// reaches the end, it claims again, you say yes.
+#[test]
+fn a_goal_without_a_check_waits_for_the_other_side_and_ends_only_on_your_yes() {
+    let r = rig("");
+    let board = r.ws.join("board.txt");
+    std::fs::write(&board, "move 1 white\n").unwrap();
+    let mut h = harness(
+        &r,
+        vec![
+            bash("b1", "cat board.txt"),
+            tool("w1", "wait", json!({"seconds": 1})),
+            bash("b2", "cat board.txt"),
+            tool(
+                "g1",
+                "goal_done",
+                json!({"evidence": "the game is under way"}),
+            ),
+            text("Your move."),
+            // Turn 2, after your no.
+            bash("b3", "cat board.txt"),
+            tool(
+                "g2",
+                "goal_done",
+                json!({"evidence": "board.txt says checkmate"}),
+            ),
+            text("Game over."),
+        ],
+        false,
+    );
+    // The other player moves while the agent waits.
+    let mover = {
+        let board = board.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            std::fs::write(board, "move 2 black\n").unwrap();
+        })
+    };
+    slash(&mut h, "/goal play until the game ends");
+    mover.join().unwrap();
+    let ask = h.pane.ask.clone().expect("goal met? after the early claim");
+    assert_eq!(ask.summary, "goal met? play until the game ends");
+    let seen = r.seen.lock().unwrap().clone();
+    assert!(
+        seen.iter().any(|m| m.contains("move 2 black")),
+        "the second look saw the move: {seen:#?}"
+    );
+    // The game goes on: no. Then the end condition happens outside.
+    std::fs::write(&board, "checkmate\n").unwrap();
+    h.answer(&ask.ask_id, false);
+    h.settle(WAIT);
+    let ask = h
+        .pane
+        .ask
+        .clone()
+        .expect("goal met? after the second claim");
+    h.answer(&ask.ask_id, true);
+    h.settle(WAIT);
+    assert_eq!(state(&h), Some(State::Met), "{:#?}", lines(&h));
+    assert!(
+        has(&h, "goal met · confirmed by you · 2 turns"),
+        "{:#?}",
+        lines(&h)
+    );
+    let turns = h.goal.current.as_ref().unwrap().turns;
+    assert!(turns <= govrun_native::goal::DEFAULT_MAX_TURNS);
+    let seen = r.seen.lock().unwrap().clone();
+    assert!(
+        seen.iter()
+            .any(|m| m.contains("not met · you said it is not met yet · continue")),
+        "{seen:#?}"
+    );
+    let (events, _) = finish(h);
+    // No turn ran the project's tests; every command was a look at the
+    // board.
+    let commands: Vec<String> = events
+        .iter()
+        .filter_map(|e| match &e.kind {
+            EventKind::ToolCall {
+                command: Some(c), ..
+            } => Some(c.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(commands.len(), 3, "{commands:#?}");
+    assert!(
+        commands.iter().all(|c| c == "cat board.txt"),
+        "{commands:#?}"
+    );
+    // Nothing was asked of the gate, so nothing was answered for you.
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e.kind, EventKind::Ask { .. }))
+    );
+    // The audit holds each step, in order.
+    let flags = goal_flags(&events);
+    let order = [
+        "user · session · goal · set · play until the game ends",
+        "harness · session · goal · asked you: goal met?",
+        "user · session · goal · goal met? no",
+        "harness · session · goal · continue · turn 2 of 20 · you said it is not met yet",
+        "harness · session · goal · asked you: goal met?",
+        "user · session · goal · goal met? yes",
+        "end · met · confirmed by you",
+    ];
+    let mut at = 0;
+    for want in order {
+        let i = flags[at..]
+            .iter()
+            .position(|f| f.contains(want))
+            .unwrap_or_else(|| panic!("{want} after {at} in {flags:#?}"));
+        at += i + 1;
+    }
+}
+
+#[test]
+fn wait_never_satisfies_a_check_and_a_checked_goal_never_asks_you() {
+    let r = rig("");
+    let mut h = harness(
+        &r,
+        vec![
+            tool("w1", "wait", json!({"seconds": 1})),
+            text("Waited."),
+            text("Still waiting."),
+        ],
+        false,
+    );
+    slash(
+        &mut h,
+        "/goal make done.txt --check \"test -e done.txt\" --max-turns 2",
+    );
+    assert!(
+        h.pane.ask.is_none(),
+        "a goal with a check never asks goal met?"
+    );
+    assert_eq!(state(&h), Some(State::Stopped), "{:#?}", lines(&h));
+    assert!(
+        has(&h, "goal stopped · max-turns 2 · 2 turns"),
+        "{:#?}",
+        lines(&h)
+    );
+    // `goal_done` is not even offered with a check.
+    assert!(
+        r.tools
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|t| !t.iter().any(|n| n == "goal_done"))
+    );
+}
+
+#[test]
+fn arguments_not_accepted_are_plain_on_the_row_for_the_model_and_in_the_audit() {
+    let r = rig("");
+    let mut h = harness(
+        &r,
+        vec![
+            tool(
+                "g1",
+                "goal_done",
+                json!({"reason": "sk-live-SECRETVALUE1234"}),
+            ),
+            tool("g2", "goal_done", json!({"evidence": "   "})),
+            text("ok"),
+        ],
+        false,
+    );
+    slash(&mut h, "/goal finish the game --max-turns 1");
+    let rows: Vec<String> = h
+        .pane
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Tool(t) if t.tool == "goal_done" => Some(t.outcome.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rows.len(), 2, "{rows:#?}");
+    for r in &rows {
+        assert!(r.starts_with("error: arguments not accepted"), "{r}");
+        assert!(!r.contains("BadInput") && !r.contains("SECRET"), "{r}");
+    }
+    assert!(rows[1].contains("evidence is empty"), "{rows:#?}");
+    let seen = r.seen.lock().unwrap().clone();
+    assert!(seen.iter().all(|m| !m.contains("SECRETVALUE")), "{seen:#?}");
+    assert!(seen.iter().any(|m| m.contains("evidence")), "{seen:#?}");
+    let (events, _) = finish(h);
+    let refused: Vec<(String, String)> = events
+        .iter()
+        .filter_map(|e| match &e.kind {
+            EventKind::ToolCallRepair {
+                tool,
+                how,
+                repaired: false,
+            } => Some((tool.clone(), how.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(refused.len(), 2, "both are in the audit: {refused:#?}");
+    assert!(
+        refused
+            .iter()
+            .all(|(t, h)| t == "goal_done" && !h.contains("SECRET"))
+    );
+    assert!(
+        refused[1]
+            .1
+            .starts_with("arguments not accepted: evidence is empty"),
+        "{refused:#?}"
+    );
+}
+
+#[test]
+fn a_queued_goal_with_no_check_ends_on_the_agents_word_and_never_hangs_on_a_question() {
+    let r = rig("");
+    let mut h = harness(
+        &r,
+        vec![text("Tidied."), goal_done("g1"), text("Recorded.")],
+        false,
+    );
+    slash(&mut h, "/queue tidy --goal tidy the README");
+    slash(&mut h, "/queue start");
+    // Nobody is at the keys in a queue run: no `goal met?`.
+    assert!(h.pane.ask.is_none(), "{:?}", h.pane.ask);
+    assert_eq!(h.queue.tasks[0].state, govrun_native::queue::State::Done);
+    assert!(has(&h, "goal met on the agent's word"), "{:#?}", lines(&h));
+    let (events, _) = finish(h);
+    assert!(
+        goal_flags(&events)
+            .iter()
+            .any(|f| f.contains("end · met on the agent's word"))
+    );
+}
+
+#[test]
+fn a_refused_argument_value_never_reaches_the_row_or_the_audit_but_the_hint_reaches_the_model() {
+    let r = rig("");
+    let mut h = harness(
+        &r,
+        vec![
+            tool("c1", "glob", json!({"pattern": "sk-live-X["})),
+            tool("c2", "job", json!({"action": "sk-live-Y"})),
+            tool("c3", "remember", json!({"kind": "bogus-kind", "text": "x"})),
+            text("ok"),
+        ],
+        false,
+    );
+    h.act(PaneAction::Submit("look".into()));
+    h.settle(WAIT);
+    let rows: Vec<String> = h
+        .pane
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            // The error line under the row (a glob's own pattern is its
+            // subject, as for every glob, and is not the error).
+            Item::Tool(t) => Some(format!("{} {}", t.tool, t.outcome)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rows.len(), 3, "{rows:#?}");
+    for row in &rows {
+        assert!(
+            !row.contains("sk-live-X") && !row.contains("sk-live-Y"),
+            "{row}"
+        );
+        assert!(row.contains("arguments not accepted"), "{row}");
+    }
+    // The model gets the tool's own guidance.
+    let seen = r.seen.lock().unwrap().clone();
+    assert!(
+        seen.iter()
+            .any(|m| m.contains("use decision, location, gotcha, command or preference")),
+        "{seen:#?}"
+    );
+    assert!(
+        seen.iter().any(|m| m.contains("start, read, stop or list")),
+        "{seen:#?}"
+    );
+    let (events, _) = finish(h);
+    // The audit's error words: the call rows' errors and the refusals.
+    for e in &events {
+        let words = match &e.kind {
+            EventKind::ToolCall { error: Some(w), .. } => w.clone(),
+            EventKind::ToolCallRepair { how, .. } => how.clone(),
+            _ => continue,
+        };
+        assert!(
+            !words.contains("sk-live-X") && !words.contains("sk-live-Y"),
+            "{words}"
+        );
+    }
 }
