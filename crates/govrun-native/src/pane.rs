@@ -552,6 +552,66 @@ pub struct EgressRow {
     pub port: u16,
     pub named: bool,
     pub count: u32,
+    /// On this machine (`localhost`, `127.0.0.0/8`, `::1`): listed apart.
+    pub local: bool,
+}
+
+/// The local destinations (`localhost`, `127.0.0.0/8`, `::1`) the URLs in
+/// `text` name, as `(host, port)`: a call's subject (`browser_navigate`'s
+/// URL). The audit leaves loopback out of its named rows, so the pane
+/// lists these itself, for display only; nothing is decided by them.
+pub(crate) fn local_dests(text: &str) -> Vec<(String, u16)> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(i) = rest.find("://") {
+        let scheme: String = rest[..i]
+            .chars()
+            .rev()
+            .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect::<String>()
+            .to_ascii_lowercase();
+        let after = &rest[i + 3..];
+        let end = after
+            .find(|c: char| {
+                matches!(c, '/' | '\\' | '?' | '#' | '"' | '\'' | '<' | '>') || c.is_whitespace()
+            })
+            .unwrap_or(after.len());
+        let authority = &after[..end];
+        let hostport = authority.rsplit('@').next().unwrap_or("");
+        let (host, port) = if let Some(v6) = hostport.strip_prefix('[') {
+            match v6.split_once(']') {
+                Some((h, p)) => (format!("[{h}]"), p.strip_prefix(':')),
+                None => (String::new(), None),
+            }
+        } else {
+            match hostport.rsplit_once(':') {
+                Some((h, p)) => (h.to_string(), Some(p)),
+                None => (hostport.to_string(), None),
+            }
+        };
+        let default = match scheme.as_str() {
+            "https" | "wss" => 443,
+            _ => 80,
+        };
+        let port = match port {
+            Some(p) => p.parse::<u16>().ok(),
+            None => Some(default),
+        };
+        if let Some(port) = port
+            && !host.is_empty()
+            && govrun_core::config::is_local_host(&host)
+        {
+            let pair = (host.to_ascii_lowercase(), port);
+            if !out.contains(&pair) {
+                out.push(pair);
+            }
+        }
+        rest = &after[end..];
+    }
+    out
 }
 
 /// Most destinations the pane keeps; the oldest seen drop past it.
@@ -1789,6 +1849,29 @@ impl PaneState {
     }
 
     /// A call's stamp, else empty.
+    /// One more call reached `host:port` (`named`: only named in it):
+    /// its row moves last with its count; a local one is marked so.
+    pub(crate) fn egress_seen(&mut self, host: &str, port: u16, named: bool) {
+        let host = govrun_tui::sanitize(host);
+        let local = govrun_core::config::is_local_host(&host);
+        let count = match self.egress.iter().position(|r| {
+            r.host == host && r.port == port && (r.named == named || (local && r.local))
+        }) {
+            Some(i) => self.egress.remove(i).count.saturating_add(1),
+            None => 1,
+        };
+        if self.egress.len() >= EGRESS_KEPT {
+            self.egress.remove(0);
+        }
+        self.egress.push(EgressRow {
+            host,
+            port,
+            named,
+            count,
+            local,
+        });
+    }
+
     pub fn call_stamp(&self, call_id: &str) -> &str {
         self.call_stamps.get(call_id).map_or("", String::as_str)
     }
@@ -2528,6 +2611,13 @@ impl PaneState {
                 {
                     self.shell_ran = true;
                 }
+                // A local page a call named (`browser_navigate` to
+                // `http://127.0.0.1:8766/`): listed as local, display only.
+                if !matches!(verdict.as_str(), "not run" | "blocked") {
+                    for (host, port) in local_dests(&call.subject) {
+                        self.egress_seen(&host, port, true);
+                    }
+                }
                 if verdict != "not run" || asked {
                     self.recorded += 1;
                     if mcp_parts(&call.tool).is_some() {
@@ -2641,24 +2731,7 @@ impl PaneState {
             }
             PaneEvent::Context(l) => self.context_line = l,
             PaneEvent::Egress { host, port, named } => {
-                let host = govrun_tui::sanitize(&host);
-                let count = match self
-                    .egress
-                    .iter()
-                    .position(|r| r.host == host && r.port == port && r.named == named)
-                {
-                    Some(i) => self.egress.remove(i).count.saturating_add(1),
-                    None => 1,
-                };
-                if self.egress.len() >= EGRESS_KEPT {
-                    self.egress.remove(0);
-                }
-                self.egress.push(EgressRow {
-                    host,
-                    port,
-                    named,
-                    count,
-                });
+                self.egress_seen(&host, port, named);
             }
             PaneEvent::Ask(a) => self.push_ask(a),
             // An automatic compaction's note becomes its card (`auto ·`).
@@ -8299,6 +8372,75 @@ pub(crate) fn tool_line_tag(
     p: Pal,
     wait: Option<WaitCtx>,
 ) -> Line<'static> {
+    tool_line_lead(r, tag, enforced, selected, w, p, wait, None)
+}
+
+/// The leading `_` segment every tool of one MCP server shares among
+/// `tools` (`browser_` for `browser_click` and `browser_snapshot`), by
+/// the server as [`mcp_parts`] shows it: known only once two different
+/// tools of the server were seen, and only when each keeps a rest.
+pub(crate) fn mcp_shared_leads<'a>(
+    tools: impl Iterator<Item = &'a str>,
+) -> std::collections::HashMap<String, String> {
+    let mut by: std::collections::HashMap<String, Vec<String>> = Default::default();
+    for t in tools {
+        if let Some((server, name)) = mcp_parts(t) {
+            let names = by.entry(server).or_default();
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+    }
+    by.into_iter()
+        .filter_map(|(server, names)| {
+            if names.len() < 2 {
+                return None;
+            }
+            let (head, _) = names[0].split_once('_')?;
+            let lead = format!("{head}_");
+            names
+                .iter()
+                .all(|n| n.len() > lead.len() && n.starts_with(&lead))
+                .then_some((server, lead))
+        })
+        .collect()
+}
+
+/// An MCP call's label when even `mcp … · <tool>` does not fit: `mcp ·
+/// <tool>`, the server gone and the tool's `lead` (shared with the
+/// server's other tools) dropped: `mcp · click`.
+fn compact_label(tool: &str, lead: Option<&str>) -> Option<String> {
+    let (_, name) = mcp_parts(tool)?;
+    let name = lead
+        .and_then(|l| name.strip_prefix(l))
+        .filter(|n| !n.is_empty())
+        .map_or(name.clone(), str::to_string);
+    Some(format!("{}mcp · {name}", owner_lead(tool)))
+}
+
+/// A settled call's state word in its short form, for a row too narrow
+/// for the long one: `allowed` is `ok`, `recorded` is `rec`.
+fn short_state(state: &str) -> &str {
+    match state {
+        "allowed" => "ok",
+        "recorded" => "rec",
+        other => other,
+    }
+}
+
+/// [`tool_line_tag`], an MCP call's tool named without `lead` (see
+/// [`mcp_shared_leads`]) when the row is too narrow for `mcp … · <tool>`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn tool_line_lead(
+    r: &ToolRow,
+    tag: Option<&str>,
+    enforced: bool,
+    selected: bool,
+    w: usize,
+    p: Pal,
+    wait: Option<WaitCtx>,
+    lead: Option<&str>,
+) -> Line<'static> {
     let (glyph, word, style) = match r.verdict.as_deref() {
         None if r.waiting => (GLYPH_WAITING, "waiting for you".to_string(), p.fg(WARNING)),
         None => (GLYPH_WAITING, "running".to_string(), p.fg(MUTED)),
@@ -8317,10 +8459,11 @@ pub(crate) fn tool_line_tag(
             (GLYPH_RAN, word, style)
         }
     };
-    let word = match tag {
+    let mut word = match tag {
         Some(t) if r.verdict.is_some() && !word.ends_with(t) => format!("{word} · {t}"),
         _ => word,
     };
+    let mcp_lead = lead;
     let lead = if selected {
         govrun_tui::glyph(GLYPH_SELECTED, ">")
     } else {
@@ -8340,9 +8483,9 @@ pub(crate) fn tool_line_tag(
     // long tool name gives way first. A built-in one is cut to about a
     // third of the row; an MCP call's server goes first, then the
     // target down to one column, and its tool only after both.
-    let state = word.split(" · ").next().unwrap_or(&word).to_string();
+    let mut state = word.split(" · ").next().unwrap_or(&word).to_string();
     let mut want = subject.width().min(TARGET_MIN_COLS);
-    let others = |want: usize| {
+    let others = |want: usize, state: &str| {
         2 + if subject.is_empty() {
             0
         } else {
@@ -8350,14 +8493,33 @@ pub(crate) fn tool_line_tag(
         } + sep.width()
             + state.width()
     };
-    let tool = if others(want) + tool.width() <= w {
+    let tool = if others(want, &state) + tool.width() <= w {
         tool
     } else if let Some(least) = label_least(&r.tool) {
-        let room = w.saturating_sub(others(want));
+        let room = w.saturating_sub(others(want, &state));
         if least > room && !subject.is_empty() {
             want = want.saturating_sub(least - room).max(1);
         }
-        fit_label(&r.tool, w.saturating_sub(others(want)))
+        let room = w.saturating_sub(others(want, &state));
+        match compact_label(&r.tool, mcp_lead).filter(|_| least > room) {
+            // A row waiting for your answer names its server: the tool's
+            // name gives way at its end instead.
+            Some(_) if r.waiting => fit(&tool_label(&r.tool), room),
+            // Even `mcp … · <tool>` does not fit: the server goes, then
+            // the tool's shared lead, then the state word shortens; the
+            // tool is cut at its end only after all of them.
+            Some(compact) => {
+                if r.verdict.is_some() {
+                    let short = short_state(&state).to_string();
+                    if short != state {
+                        word = format!("{short}{}", &word[state.len()..]);
+                        state = short;
+                    }
+                }
+                fit(&compact, w.saturating_sub(others(want, &state)))
+            }
+            None => fit_label(&r.tool, w.saturating_sub(others(want, &state))),
+        }
     } else {
         fit(&tool, (w / 3).max(4))
     };
@@ -8627,7 +8789,7 @@ pub(crate) fn result_text(s: &PaneState, r: &ToolRow) -> Option<String> {
             .lines()
             .map(str::trim)
             .find(|l| !l.is_empty())
-            .map(|l| l.strip_prefix("error: ").unwrap_or(l).to_string())?,
+            .map(|l| govrun_agent::turn::plain_error(l.strip_prefix("error: ").unwrap_or(l)))?,
         Some("blocked") | Some("not run") => return None,
         Some(v) if v.starts_with("would") => return None,
         // The call's result; for an edit or write, what the diff could not
@@ -12978,6 +13140,57 @@ mod tests {
 
     fn line_text(l: &Line) -> String {
         l.spans.iter().map(|x| x.content.as_ref()).collect()
+    }
+
+    #[test]
+    fn a_narrow_row_waiting_for_your_answer_keeps_its_server() {
+        govrun_tui::glyphs::force(Some(false));
+        let mut r = row("mcp__playwright__browser_click", None);
+        r.waiting = true;
+        let t = line_text(&tool_line_lead(
+            &r,
+            None,
+            true,
+            false,
+            40,
+            Pal(false),
+            None,
+            Some("browser_"),
+        ));
+        assert!(t.contains("mcp playwright"), "{t:?}");
+        assert!(t.width() <= 40, "{t:?}");
+    }
+
+    #[test]
+    fn a_local_destination_is_read_as_a_browser_reads_the_url() {
+        assert!(local_dests("http://evil.com\\@127.0.0.1:8766/").is_empty());
+        assert_eq!(
+            local_dests("http://me@127.0.0.1:8766/x"),
+            [("127.0.0.1".to_string(), 8766)]
+        );
+        assert!(local_dests("http://127.0.0.1.evil.com/").is_empty());
+    }
+
+    #[test]
+    fn an_errored_rows_line_never_shows_error_type_prefixes() {
+        let s = fresh();
+        let mut r = row("mcp__playwright__browser_wait_for", Some("error"));
+        // As older sessions logged it.
+        r.outcome = "error: Io: io: interrupted: the MCP call was cancelled".into();
+        assert_eq!(
+            result_text(&s, &r).as_deref(),
+            Some("stopped by you · the MCP call was cancelled")
+        );
+        r.outcome = "error: Io: io: permission denied".into();
+        assert_eq!(result_text(&s, &r).as_deref(), Some("permission denied"));
+        r.outcome = "error: stopped by you · the MCP call was cancelled".into();
+        assert_eq!(
+            result_text(&s, &r).as_deref(),
+            Some("stopped by you · the MCP call was cancelled")
+        );
+        // Other errors read as before.
+        r.outcome = "error: Timeout: timed out".into();
+        assert_eq!(result_text(&s, &r).as_deref(), Some("Timeout: timed out"));
     }
 
     #[test]

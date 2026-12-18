@@ -4,6 +4,9 @@
 
 ### Scheduled tasks and goals
 
+- Waiting and looking again is never called stuck: a wait, or the same look after time spent waiting, does not count as a repeated call. A real loop (the same call three times with no wait between) still stops.
+- When a local MCP server answers with a link to a file it has just written in the workspace, GovRun includes that file's text in the same answer (at most 24 KB, with every check a read gets), which saves a model round trip. `[mcp] inline_files = false` turns it off.
+- In a narrow governance section an MCP call keeps the part that tells it apart (`mcp · click · ok`), local addresses are listed under Egress as `local`, and a stopped MCP call reads `stopped by you · the MCP call was cancelled`.
 - `/schedule-task every 5s <prompt>` runs a prompt again and again in the open session; `at 14:30` and `in 10m` run it once. `list`, `stop <id>` and `resume <id>` manage them. Every tool call of a scheduled turn passes the gate as a typed one does. A repeating schedule stops by itself after 200 runs (`--times N` changes it), at the session budget, or after three failed turns; Ctrl-C pauses it. It runs only while the session is open and the machine is awake.
 - A goal with no `--check` no longer ends on the agent's claim: GovRun asks you `goal met?` and only your yes ends it. Auto-approve never answers it. Unattended runs are unchanged.
 - The agent can `wait` up to 60 seconds inside a turn and look again, so a goal that depends on something outside (the other side's move, a build elsewhere) keeps going. A scheduled task can end its own schedule when it is finished.

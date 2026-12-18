@@ -90,6 +90,12 @@ pub fn user_config_text_from(user_config: Option<&Path>) -> String {
     }
 }
 
+/// `[mcp] inline_files` in the user config `user_config` names (else the
+/// user's own): on unless set false.
+pub fn mcp_inline_files(user_config: Option<&Path>) -> bool {
+    govrun_core::ext::UserExtensions::from_text(&user_config_text_from(user_config)).inline_files()
+}
+
 /// [`load_policy`] with the user config read from `user_config` when set.
 pub fn load_policy_with(
     workspace: &Path,
@@ -1322,6 +1328,8 @@ pub fn build(input: BuildInput) -> Result<Built, String> {
     cfg.instructions_cwd = std::env::current_dir().ok();
     cfg.limit_wait = input.limit_wait;
     cfg.auto_compact = user_ctx.auto_compact.unwrap_or(true);
+    // `[mcp] inline_files = false`: MCP results keep their file links bare.
+    cfg.mcp_inline_files = mcp_inline_files(input.user_config.as_deref());
     // A bad value is reported where `[limits]` is read for the waits.
     cfg.call_deadline = govrun_core::limits::effective_call_deadline(
         govrun_core::config::user_call_deadline().ok().flatten(),
@@ -1645,6 +1653,16 @@ pub fn native_enforced(cli_enforce: bool, workspace: &Path) -> bool {
 
 #[cfg(test)]
 mod resolve_tests {
+    #[test]
+    fn the_mcp_inline_files_switch_reaches_the_agent_config() {
+        let d = tempfile::tempdir().unwrap();
+        let off = d.path().join("off.toml");
+        std::fs::write(&off, "[mcp]\ninline_files = false\n").unwrap();
+        assert!(!super::mcp_inline_files(Some(&off)));
+        let none = d.path().join("none.toml");
+        assert!(super::mcp_inline_files(Some(&none)));
+    }
+
     use super::*;
     use std::io::{Read, Write};
 

@@ -1110,3 +1110,46 @@ fn a_refused_argument_value_never_reaches_the_row_or_the_audit_but_the_hint_reac
         );
     }
 }
+
+#[test]
+fn a_goal_turn_that_ended_while_waiting_is_not_a_failure_and_never_stuck() {
+    // The chess case: each turn waits and looks, the other player has not
+    // moved, and the turn ends. That is not the same failure three times.
+    let r = rig("");
+    let mut script = Vec::new();
+    for i in 0..3 {
+        script.push(tool(&format!("w{i}"), "wait", json!({"seconds": 1})));
+        script.push(text("White has not moved yet."));
+    }
+    let mut h = harness(&r, script, false);
+    slash(&mut h, "/goal play chess as Black --max-turns 4");
+    h.settle(WAIT);
+    assert!(
+        has(&h, "goal stopped · max-turns 4 · 4 turns"),
+        "{:#?}",
+        lines(&h)
+    );
+    assert!(!has(&h, "stuck"), "{:#?}", lines(&h));
+    assert!(
+        has(&h, "goal 1/4 · still waiting · continue"),
+        "{:#?}",
+        lines(&h)
+    );
+    let seen = r.seen.lock().unwrap().clone();
+    let next = &seen[2];
+    assert!(
+        next.contains(
+            "goal: play chess as Black · still waiting · that is fine: keep waiting and looking · continue"
+        ),
+        "{next}"
+    );
+    assert!(!next.contains("not met"), "{next}");
+    assert!(next.contains("call wait and look again"), "{next}");
+    assert!(next.contains("one cheap look per wait"), "{next}");
+    // A turn that did not wait reads as before.
+    assert!(
+        seen.iter()
+            .all(|m| !m.contains("goal_done not called") || !m.contains("still waiting")),
+        "{seen:#?}"
+    );
+}

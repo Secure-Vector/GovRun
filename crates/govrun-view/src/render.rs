@@ -1413,7 +1413,9 @@ pub fn watch_row(ev: &Event) -> Option<WatchRow> {
             source,
         } => row(
             "egress",
-            if source.is_named() {
+            if govrun_core::config::is_local_host(host) {
+                format!("{host}:{port} (local)")
+            } else if source.is_named() {
                 format!("{host}:{port} (named)")
             } else {
                 format!("{host}:{port}")
@@ -7175,6 +7177,24 @@ mod tests {
             "example.com:443 (named)"
         );
         assert_eq!(dest(govrun_core::DestSource::Connected), "example.com:443");
+    }
+
+    #[test]
+    fn a_local_destination_reads_as_local() {
+        for (host, source) in [
+            ("127.0.0.1", govrun_core::DestSource::Named),
+            ("localhost", govrun_core::DestSource::Connected),
+            ("::1", govrun_core::DestSource::Named),
+        ] {
+            let row = watch_row(&ev(EventKind::NetworkDestination {
+                host: host.into(),
+                port: 8766,
+                initiator: "mcp".into(),
+                source,
+            }))
+            .unwrap();
+            assert_eq!(row.subject, format!("{host}:8766 (local)"));
+        }
     }
 
     #[test]

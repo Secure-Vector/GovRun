@@ -840,6 +840,8 @@ pub struct UserExtensions {
     /// `[extensions] disabled`: repository servers turned off here.
     pub disabled: Vec<String>,
     pub problems: Vec<String>,
+    /// `[mcp] inline_files` as set; see [`UserExtensions::inline_files`].
+    pub mcp_inline_files: Option<bool>,
 }
 
 impl UserExtensions {
@@ -866,7 +868,19 @@ impl UserExtensions {
             }
         }
         if let Some(v) = table.get("mcp") {
-            match v.clone().try_into::<BTreeMap<String, McpDef>>() {
+            // `inline_files` is a switch beside the servers, not one.
+            let mut v = v.clone();
+            if let Some(t) = v.as_table_mut()
+                && let Some(set) = t.remove("inline_files")
+            {
+                match set.as_bool() {
+                    Some(on) => out.mcp_inline_files = Some(on),
+                    None => out
+                        .problems
+                        .push("[mcp] inline_files: takes true or false".to_string()),
+                }
+            }
+            match v.try_into::<BTreeMap<String, McpDef>>() {
                 Ok(map) => {
                     for (name, def) in map {
                         if !valid_name(&name) {
@@ -903,6 +917,12 @@ impl UserExtensions {
             .and_then(|p| std::fs::read_to_string(p).ok())
             .map(|t| UserExtensions::from_text(&t))
             .unwrap_or_default()
+    }
+
+    /// `[mcp] inline_files`: whether an MCP result's links to files it
+    /// just wrote carry their text (on unless set false).
+    pub fn inline_files(&self) -> bool {
+        self.mcp_inline_files.unwrap_or(true)
     }
 
     pub fn is_approved(&self, hash: &str) -> bool {
@@ -985,6 +1005,26 @@ approved = ["abc"]
         assert_eq!(u.mcp["files"].env, vec!["FILES_KEY".to_string()]);
         assert!(u.is_approved("abc"));
         assert_eq!(u.problems.len(), 1, "{:?}", u.problems);
+    }
+
+    #[test]
+    fn mcp_inline_files_is_a_switch_beside_the_servers() {
+        let u = UserExtensions::from_text(
+            "[mcp]\ninline_files = false\n[mcp.files]\ncommand = [\"srv\"]\n",
+        );
+        assert!(!u.inline_files());
+        assert!(u.mcp.contains_key("files"), "{:?}", u.problems);
+        assert!(u.problems.is_empty(), "{:?}", u.problems);
+        assert!(UserExtensions::from_text("").inline_files());
+        assert!(UserExtensions::from_text("[mcp]\ninline_files = true\n").inline_files());
+        // A value that is not true or false: one clear problem, the
+        // servers kept, the default kept.
+        let u = UserExtensions::from_text(
+            "[mcp]\ninline_files = \"no\"\n[mcp.files]\ncommand = [\"srv\"]\n",
+        );
+        assert!(u.mcp.contains_key("files"), "{:?}", u.problems);
+        assert_eq!(u.problems, ["[mcp] inline_files: takes true or false"]);
+        assert!(u.inline_files());
     }
 
     #[test]

@@ -360,8 +360,11 @@ pub fn render_summary_with(
                 files.extend(changed.iter().map(|f| f.path.clone()));
             }
             EventKind::NetworkDestination { host, source, .. } => {
-                // A destination only named in a call reads as named.
-                let host = if source.is_named() {
+                // A destination only named in a call reads as named; one
+                // on this machine as local.
+                let host = if govrun_core::config::is_local_host(host) {
+                    format!("{} (local)", sanitize(host))
+                } else if source.is_named() {
                     format!("{} (named)", sanitize(host))
                 } else {
                     sanitize(host)
@@ -609,6 +612,23 @@ mod tests {
             at: chrono::Utc::now(),
             kind,
         }
+    }
+
+    #[test]
+    fn a_local_destination_reads_as_local_in_the_report() {
+        let out = render_summary(
+            &[ev(EventKind::NetworkDestination {
+                host: "localhost".into(),
+                port: 3000,
+                initiator: "mcp".into(),
+                source: govrun_core::DestSource::Named,
+            })],
+            EngineId::Native,
+            "full",
+            "active",
+            false,
+        );
+        assert!(out.contains("network: localhost (local)"), "{out}");
     }
 
     #[test]

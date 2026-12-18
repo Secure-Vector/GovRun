@@ -141,6 +141,7 @@ pub const VALUE_FREE: &[&str] = &[
     crate::goal_tool::EMPTY_EVIDENCE,
     crate::wait_tool::TOO_MANY,
     crate::wait_tool::GOAL_WAITS_SPENT,
+    crate::wait_tool::MCP_WAITS_SPENT,
     crate::wait_tool::SECONDS_RANGE,
     crate::wait_tool::REASON_EMPTY,
     "question is empty",

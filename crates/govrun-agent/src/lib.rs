@@ -18,6 +18,7 @@ pub mod goal_tool;
 pub mod harness;
 pub mod images;
 pub mod incoming;
+pub mod mcp_files;
 pub mod memory;
 pub mod note_tool;
 pub mod notes;
@@ -77,6 +78,9 @@ pub struct AgentConfig {
     pub model: String,
     pub window_override: Option<u32>,
     pub max_tool_calls_per_turn: u32,
+    /// `[mcp] inline_files`: an MCP result's links to files it just wrote
+    /// in the workspace carry the files' text (on by default).
+    pub mcp_inline_files: bool,
     /// 0 = unlimited (interactive).
     pub max_turns: u32,
     /// Budget stop, for the whole session, in micro-dollars.
@@ -144,6 +148,7 @@ impl AgentConfig {
             model: model.into(),
             window_override: None,
             max_tool_calls_per_turn: 40,
+            mcp_inline_files: true,
             max_turns: 0,
             max_cost_micro_usd: None,
             parallel_reads: 4,
@@ -502,7 +507,15 @@ pub struct Agent {
     /// The session's goal board, when the harness has one: whether a goal
     /// or queue run is going, and what the last turn's rules found.
     pub(crate) goal_board: Option<goal_tool::GoalSlot>,
+    /// The clock the stuck detector reads (a test sets its own).
+    pub(crate) clock: Clock,
+    /// The root dot-folders each MCP server's results named (where an
+    /// inlined file may come from when no creation time is kept).
+    pub(crate) mcp_dirs: HashMap<String, Vec<String>>,
 }
+
+/// A clock: the time now.
+pub type Clock = Arc<dyn Fn() -> std::time::Instant + Send + Sync>;
 
 /// Reads one spend in micro-dollars.
 pub type SpendFn = Arc<dyn Fn() -> u64 + Send + Sync>;
@@ -797,6 +810,8 @@ impl Agent {
             images: images::ImageState::default(),
             behaviour: Mutex::new(behaviour::State::default()),
             goal_board: None,
+            clock: Arc::new(std::time::Instant::now),
+            mcp_dirs: HashMap::new(),
         };
         // A subagent's `read` keeps the toolbox default: an image file
         // reads as the text-only line, whatever its model takes.

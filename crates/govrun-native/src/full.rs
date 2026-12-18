@@ -2356,12 +2356,20 @@ pub(crate) fn drawer_lines(
                         p.fg(MUTED),
                     ));
                 }
+                // The lead each MCP server's tools share (`browser_`): a
+                // narrow row drops it, so `click` and `take_screenshot`
+                // tell the rows apart.
+                let leads = crate::pane::mcp_shared_leads(tools.iter().map(|r| r.tool.as_str()));
                 for r in &tools[skip..] {
                     let wait = s.running.then(|| crate::pane::WaitCtx::of(s, p));
                     let at = s.call_stamp(&r.call_id);
                     let w = row_w.saturating_sub(stamp_cols(at, width));
                     let tag = s.rule_tags.get(&r.call_id).copied();
-                    let mut l = crate::pane::tool_line_tag(r, tag, enforced, false, w, p, wait);
+                    let lead = crate::pane::mcp_parts(&r.tool)
+                        .and_then(|(server, _)| leads.get(&server))
+                        .map(String::as_str);
+                    let mut l =
+                        crate::pane::tool_line_lead(r, tag, enforced, false, w, p, wait, lead);
                     l.spans.insert(0, Span::raw("  "));
                     rows.push(stamped(l, at, width, p));
                     for c in checks_after.get(&r.call_id).into_iter().flatten() {
@@ -2692,20 +2700,35 @@ const EGRESS_ROWS: usize = 6;
 
 /// The Egress header's facts: `3 hosts`, or `none yet`.
 fn egress_facts(egress: &[crate::pane::EgressRow]) -> String {
-    let mut hosts: Vec<&str> = egress.iter().map(|r| r.host.as_str()).collect();
-    hosts.sort_unstable();
-    hosts.dedup();
-    if hosts.is_empty() {
-        "none yet".to_string()
-    } else {
-        crate::pane::plural(hosts.len() as u32, "host", "hosts")
+    let count = |local: bool| {
+        let mut hosts: Vec<&str> = egress
+            .iter()
+            .filter(|r| r.local == local)
+            .map(|r| r.host.as_str())
+            .collect();
+        hosts.sort_unstable();
+        hosts.dedup();
+        hosts.len() as u32
+    };
+    let (hosts, local) = (count(false), count(true));
+    let local_word = format!("{local} local");
+    match (hosts, local) {
+        (0, 0) => "none yet".to_string(),
+        (_, 0) => crate::pane::plural(hosts, "host", "hosts"),
+        (0, _) => local_word,
+        _ => format!(
+            "{} · {local_word}",
+            crate::pane::plural(hosts, "host", "hosts")
+        ),
     }
 }
 
 /// One Egress row: `example.com:443 · named · 2 calls`.
 fn egress_row(r: &crate::pane::EgressRow) -> String {
     let mut v = vec![format!("{}:{}", r.host, r.port)];
-    if r.named {
+    if r.local {
+        v.push("local".to_string());
+    } else if r.named {
         v.push("named".to_string());
     }
     if r.count > 1 {
@@ -7167,6 +7190,79 @@ mod tests {
     }
 
     #[test]
+    fn local_destinations_are_listed_and_counted_apart() {
+        govrun_tui::glyphs::force(Some(false));
+        let mut s = quiet_turn();
+        s.toggle_sec(Sec::Egress);
+        // A browser driven at a local page: the call that names it.
+        let nav = |s: &mut PaneState, id: &str, url: &str| {
+            let mut v = view(
+                id,
+                "mcp__playwright__browser_navigate",
+                "playwright.browser_navigate",
+            );
+            v.subject = url.into();
+            s.apply(PaneEvent::ToolStarted(v.clone()));
+            s.apply(PaneEvent::ToolFinished {
+                call: v,
+                summary: "ok".into(),
+                verdict: "allow".into(),
+            });
+        };
+        for i in 0..12 {
+            nav(&mut s, &format!("n{i}"), "http://127.0.0.1:8766/");
+        }
+        let t = drawer_text(&s);
+        let at = t
+            .iter()
+            .position(|l| l == "▾ Egress (1 local)")
+            .unwrap_or_else(|| panic!("{t:#?}"));
+        assert_eq!(t[at + 1], "  127.0.0.1:8766 · local · 12 calls");
+        // A remote host the audit recorded, and localhost and ::1 named.
+        s.apply(PaneEvent::Egress {
+            host: "example.com".into(),
+            port: 443,
+            named: true,
+        });
+        nav(&mut s, "l1", "http://localhost:3000/board");
+        nav(&mut s, "l2", "http://[::1]:9000/");
+        // A remote URL is the audit's to record, never the pane's guess.
+        nav(&mut s, "r1", "https://docs.rs/");
+        let t = drawer_text(&s);
+        assert!(
+            t.iter().any(|l| l == "▾ Egress (1 host · 3 local)"),
+            "{t:#?}"
+        );
+        assert!(t.iter().any(|l| l == "  localhost:3000 · local"), "{t:#?}");
+        assert!(t.iter().any(|l| l == "  [::1]:9000 · local"), "{t:#?}");
+        assert!(!t.iter().any(|l| l.contains("docs.rs")), "{t:#?}");
+        // A loopback row the audit sent reads local too.
+        let mut s = quiet_turn();
+        s.toggle_sec(Sec::Egress);
+        s.apply(PaneEvent::Egress {
+            host: "127.0.0.1".into(),
+            port: 8080,
+            named: false,
+        });
+        let t = drawer_text(&s);
+        assert!(t.iter().any(|l| l == "▾ Egress (1 local)"), "{t:#?}");
+        assert!(t.iter().any(|l| l == "  127.0.0.1:8080 · local"), "{t:#?}");
+        // A blocked call reached nothing.
+        let mut s = quiet_turn();
+        s.toggle_sec(Sec::Egress);
+        let mut v = view("b1", "mcp__playwright__browser_navigate", "x");
+        v.subject = "http://127.0.0.1:8766/".into();
+        s.apply(PaneEvent::ToolStarted(v.clone()));
+        s.apply(PaneEvent::ToolFinished {
+            call: v,
+            summary: "blocked by policy rule 1".into(),
+            verdict: "blocked".into(),
+        });
+        let t = drawer_text(&s);
+        assert!(t.iter().any(|l| l == "▾ Egress (none yet)"), "{t:#?}");
+    }
+
+    #[test]
     fn the_drawer_opens_tool_calls_only_and_headers_carry_the_facts() {
         // Fancy glyphs whatever the shell's terminal.
         govrun_tui::glyphs::force(Some(false));
@@ -10633,6 +10729,108 @@ mod tests {
         let narrow = text(28);
         assert!(narrow.iter().all(|l| !l.contains("14:0")), "{narrow:#?}");
         assert!(narrow.iter().any(|l| l.contains("bash")), "{narrow:#?}");
+    }
+
+    /// A session with four Playwright calls and one built-in call, each
+    /// allowed at 11:09, the Tool Calls section open.
+    fn browser_calls() -> PaneState {
+        let mut s = PaneState::new(info(true));
+        s.begin_turn("play chess");
+        for (id, tool) in [
+            ("b0", "bash"),
+            ("p1", "mcp__playwright__browser_snapshot"),
+            ("p2", "mcp__playwright__browser_click"),
+            ("p3", "mcp__playwright__browser_take_screenshot"),
+            ("p4", "mcp__playwright__browser_wait_for"),
+        ] {
+            let summary = if tool == "bash" { "ls" } else { "" };
+            s.apply(PaneEvent::ToolStarted(view(id, tool, summary)));
+            s.apply(PaneEvent::ToolFinished {
+                call: view(id, tool, summary),
+                summary: "ok".into(),
+                verdict: "allow".into(),
+            });
+            s.call_stamps.insert(id.to_string(), "11:09".to_string());
+        }
+        if !s.sec_open(Sec::Tools) {
+            s.toggle_sec(Sec::Tools);
+        }
+        s
+    }
+
+    fn drawer_calls(s: &PaneState, width: usize) -> Vec<String> {
+        let (lines, _) = drawer_lines(s, width, 60, Pal(false));
+        let rows: Vec<String> = lines
+            .iter()
+            .map(plain)
+            .filter(|l| l.contains(" mcp ") || l.contains("● bash"))
+            .collect();
+        for l in &rows {
+            assert!(l.width() <= width, "{width}: {l:?}");
+        }
+        rows
+    }
+
+    #[test]
+    fn mcp_rows_in_a_narrow_drawer_keep_what_tells_them_apart() {
+        govrun_tui::glyphs::force(Some(false));
+        let s = browser_calls();
+        let at38 = drawer_calls(&s, 38);
+        let want = [
+            "  ● bash · ls · allowed",
+            "  ● mcp · snapshot · ok",
+            "  ● mcp · click · ok",
+            "  ● mcp · take_screenshot · ok",
+            "  ● mcp · wait_for · ok",
+        ];
+        assert_eq!(at38.len(), want.len(), "{at38:#?}");
+        for (row, w) in at38.iter().zip(want) {
+            assert!(row.starts_with(&format!("{w}  ")), "{row:?} != {w:?}");
+            assert!(row.ends_with("11:09"), "{row:?}");
+        }
+        // At 30 the names are cut at their end, last; every row differs.
+        let at30 = drawer_calls(&s, 30);
+        assert_eq!(at30.len(), 5, "{at30:#?}");
+        assert!(at30[0].starts_with("  ● bash · ls · allowed"), "{at30:#?}");
+        let heads: Vec<String> = at30[1..]
+            .iter()
+            .map(|l| {
+                l.split("  11:09")
+                    .next()
+                    .unwrap_or("")
+                    .trim_end()
+                    .to_string()
+            })
+            .collect();
+        for h in &heads {
+            assert!(
+                h.starts_with("  ● mcp · ") && h.ends_with(" · ok"),
+                "{heads:#?}"
+            );
+        }
+        assert!(heads[1].contains("click"), "{heads:#?}");
+        let mut uniq = heads.clone();
+        uniq.sort();
+        uniq.dedup();
+        assert_eq!(uniq.len(), 4, "{heads:#?}");
+        // Wide enough, the server comes back and the word is whole.
+        let at60 = drawer_calls(&s, 60);
+        assert!(
+            at60.iter()
+                .any(|l| l.contains("· browser_take_screenshot · allowed")),
+            "{at60:#?}"
+        );
+        let at100 = drawer_calls(&s, 100);
+        assert!(
+            at100
+                .iter()
+                .any(|l| l.contains("● mcp playwright · browser_take_screenshot · allowed")),
+            "{at100:#?}"
+        );
+        assert!(
+            at100.iter().any(|l| l.contains("● bash · ls · allowed")),
+            "{at100:#?}"
+        );
     }
 
     #[test]

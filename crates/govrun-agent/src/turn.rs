@@ -99,6 +99,11 @@ fn jitter(max: std::time::Duration) -> std::time::Duration {
     std::time::Duration::from_millis(nanos % cap)
 }
 
+/// Identical calls with this much tool time between them (other calls
+/// running from one's result to the next one's start) do not count as
+/// repeats.
+pub const STUCK_WINDOW: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// State of one turn.
 struct Turn {
     number: u32,
@@ -107,8 +112,20 @@ struct Turn {
     cost: Cost,
     tool_calls: u32,
     compactions: u32,
-    /// Stuck detector: (tool, canonical input) seen this many times.
-    seen: HashMap<String, u8>,
+    /// Stuck detector: (tool, canonical input) seen this many times close
+    /// together, and the tool time ([`Turn::tool_time`]) at its last result.
+    seen: HashMap<String, (u8, std::time::Duration)>,
+    /// Wall time spent inside tool calls this turn (the detector's clock):
+    /// never the model's time or a person's answer to an ask.
+    tool_time: std::time::Duration,
+    /// [`Turn::tool_time`] when the calls now running started.
+    tool_base: std::time::Duration,
+    /// When the calls now running started, by the wall clock: a linked
+    /// file an MCP result may carry was written after it.
+    ran_wall: Option<std::time::SystemTime>,
+    /// The files inlined into an MCP call's result, by call id, for its
+    /// audit row.
+    inlined: HashMap<String, Vec<std::path::PathBuf>>,
     repeat_noted: bool,
     failed_edits: u8,
     edits_noted: bool,
@@ -261,6 +278,7 @@ impl Agent {
             && let Ok(mut b) = b.lock()
         {
             b.waits = 0;
+            b.waited = false;
         }
         let scope = crate::scope::TurnScope {
             task_id: self.gate.task_id(),
@@ -1766,7 +1784,11 @@ impl Agent {
             }
 
             // 5b  RUN: allowed calls; reads concurrently, results in call order.
+            t.tool_base = t.tool_time;
+            t.ran_wall = Some(std::time::SystemTime::now());
+            let ran_at = (self.clock)();
             let outcomes = self.run(&chunk[..checked], &slots, presets, cancel).await;
+            t.tool_time += (self.clock)().saturating_duration_since(ran_at);
 
             // 5c  FINISH: gate.after, ledger, pane, log; then the stop rules.
             let mut stop = None;
@@ -1817,6 +1839,47 @@ impl Agent {
                         out.text = crate::untrusted::fenced_fetch(&out.text);
                         out.bytes = out.text.len();
                     } else if crate::untrusted::mcp_sourced(&call.name) {
+                        // Files the result links that the server just wrote:
+                        // their text joins it, inside the same fence.
+                        // Only a local (stdio) server's: a remote one's
+                        // links name files on another machine.
+                        let local =
+                            matches!(&slot, Slot::Run { intent, .. } if intent.network.is_none());
+                        if self.cfg.mcp_inline_files
+                            && local
+                            && let Some(started) = t.ran_wall
+                        {
+                            let server = govrun_core::ext::mcp_tool_parts(&call.name)
+                                .map_or(String::new(), |(s, _)| s.to_string());
+                            let known = self.mcp_dirs.get(&server).cloned().unwrap_or_default();
+                            let (text, ws, gate) = (
+                                out.text.clone(),
+                                self.toolbox.fence().workspace().to_path_buf(),
+                                self.gate.clone(),
+                            );
+                            let found = tokio::task::spawn_blocking(move || {
+                                crate::mcp_files::inline(&text, &ws, started, &known, |p| {
+                                    gate.quiet_read_ok(p)
+                                })
+                            })
+                            .await
+                            .ok()
+                            .flatten();
+                            // The folders this result names, for its later ones.
+                            let dirs = self.mcp_dirs.entry(server).or_default();
+                            for d in crate::mcp_files::links(&out.text)
+                                .iter()
+                                .filter_map(|l| crate::mcp_files::dot_dir(l))
+                            {
+                                if !dirs.contains(&d) && dirs.len() < 32 {
+                                    dirs.push(d);
+                                }
+                            }
+                            if let Some(i) = found {
+                                out.text.push_str(&i.text);
+                                t.inlined.insert(call.id.clone(), i.paths);
+                            }
+                        }
                         out.text = crate::untrusted::fenced_mcp(&out.text);
                         out.bytes = out.text.len();
                     }
@@ -2771,6 +2834,9 @@ impl Agent {
                 if let Some(out) = preset {
                     return Box::pin(async move { Some(Ok(out)) });
                 }
+                if let Some(refused) = self.mcp_wait_spent(call) {
+                    return Box::pin(async move { Some(Err(refused)) });
+                }
                 Box::pin(async move {
                     let live = move |l: &str| observer.tool_live(&call.id, &masked(l));
                     let guarded =
@@ -2806,6 +2872,27 @@ impl Agent {
             .await
     }
 
+    /// A waiting-named MCP tool (`browser_wait_for`) counts against the
+    /// goal's waits as the built-in `wait` does: past
+    /// [`crate::wait_tool::WAITS_PER_GOAL`] in a goal run it is refused
+    /// unrun, so polling through an MCP server cannot idle forever.
+    fn mcp_wait_spent(&self, call: &ToolCall) -> Option<ToolError> {
+        if !call.name.starts_with(govrun_core::ext::MCP_TOOL_PREFIX)
+            || !crate::wait_tool::is_waiting(&call.name)
+        {
+            return None;
+        }
+        let board = self.goal_board.as_ref()?;
+        let mut b = board.lock().ok()?;
+        if b.run && b.goal_waits >= crate::wait_tool::WAITS_PER_GOAL {
+            return Some(ToolError::BadInput(
+                crate::wait_tool::MCP_WAITS_SPENT.into(),
+            ));
+        }
+        b.goal_waits = b.goal_waits.saturating_add(1);
+        None
+    }
+
     /// 5c for one call: gate.after, the result into L4 (capped or spilled),
     /// the pane, the session log, the fact record.
     async fn finish(
@@ -2821,7 +2908,16 @@ impl Agent {
             (Slot::Run { intent, verdict }, Some(Ok(out))) => {
                 bytes = out.bytes as u64;
                 let exit = exit_code(&out.summary);
-                let flags = self.gate_after(call, &intent, &out, exit, None).await;
+                // An MCP call's row lists the files inlined into its result.
+                let audited = match t.inlined.remove(&call.id) {
+                    Some(files) => {
+                        let mut i = intent.clone();
+                        i.paths.extend(files);
+                        i
+                    }
+                    None => intent.clone(),
+                };
+                let flags = self.gate_after(call, &audited, &out, exit, None).await;
                 for f in flags {
                     self.observer
                         .note(NoteKind::Flag, &masked(&format!("{}: {}", f.rule, f.what)));
@@ -3026,13 +3122,41 @@ impl Agent {
         }
         let settings = self.gate.behaviour().clone();
 
-        let key = format!("{}:{}", call.name, canonical(&call.input));
-        let seen = t.seen.entry(key).or_insert(0);
-        *seen = seen.saturating_add(1);
+        // A wait (the built-in one, or a waiting-named tool such as an MCP
+        // `browser_wait_for`) is never a repeat: time passed, so the same
+        // look after it is new information, and every count starts over.
+        // Only a wait that ran resets them (a refused one took no time).
+        let waited = crate::wait_tool::is_waiting(&call.name)
+            && t.records
+                .last()
+                .is_some_and(|r| r.ok && r.tool == call.name);
+        if waited {
+            t.seen.clear();
+            if let Some(b) = &self.goal_board
+                && let Ok(mut b) = b.lock()
+            {
+                b.waited = true;
+            }
+        }
         let repeat = self.cfg.stuck_repeat;
         let rule = settings.response(bh::Rule::StuckRepeat);
-        if repeat > 0 && *seen >= repeat && rule != bh::Response::Off {
-            let n = *seen;
+        let seen = if crate::wait_tool::is_waiting(&call.name) {
+            0
+        } else {
+            let key = format!("{}:{}", call.name, canonical(&call.input));
+            let entry = t.seen.entry(key).or_insert((0, t.tool_time));
+            // Identical calls with long tool work between them (other
+            // calls ran for a while) are polling, not a loop: the count
+            // starts over. The model's time and an ask's never count.
+            if entry.0 > 0 && t.tool_base.saturating_sub(entry.1) >= STUCK_WINDOW {
+                entry.0 = 0;
+            }
+            entry.0 = entry.0.saturating_add(1);
+            entry.1 = t.tool_time;
+            entry.0
+        };
+        if repeat > 0 && seen >= repeat && rule != bh::Response::Off {
+            let n = seen;
             if t.repeat_noted {
                 if rule > bh::Response::Note {
                     self.behaviour_trigger(
@@ -3720,6 +3844,12 @@ impl Agent {
         self.goal_board = Some(board);
     }
 
+    /// The clock the stuck detector reads: whether identical calls came
+    /// close together (tests pass their own).
+    pub fn set_clock(&mut self, clock: crate::Clock) {
+        self.clock = clock;
+    }
+
     /// Triggers today per rule, by id, for `/behaviour`.
     pub fn behaviour_counts(&self) -> Vec<(&'static str, u32)> {
         let st = self.behaviour_state();
@@ -3988,6 +4118,10 @@ impl Turn {
             tool_calls: 0,
             compactions: 0,
             seen: HashMap::new(),
+            tool_time: std::time::Duration::ZERO,
+            tool_base: std::time::Duration::ZERO,
+            ran_wall: None,
+            inlined: HashMap::new(),
             repeat_noted: false,
             failed_edits: 0,
             edits_noted: false,
@@ -4293,7 +4427,25 @@ pub(crate) fn error_summary(e: &ToolError) -> String {
         .unwrap_or("");
     let (clean, _) = govrun_tools::secrets::redact(first);
     let clause = facts::cap(&clean, 120);
+    // An io error is its message: no `Io: io:` type words on the row.
+    if matches!(e, ToolError::Io(_)) {
+        return format!("error: {}", plain_error(&format!("{kind}: {clause}")));
+    }
     format!("error: {kind}: {clause}")
+}
+
+/// An io error's line as people read it: the `Io: io:` type words gone,
+/// and a call cut short by Ctrl-C (`interrupted: …`) said plainly:
+/// `stopped by you · the MCP call was cancelled`. Other lines unchanged.
+pub fn plain_error(line: &str) -> String {
+    let rest = line.strip_prefix("Io: ").unwrap_or(line);
+    let Some(rest) = rest.strip_prefix("io: ") else {
+        return line.to_string();
+    };
+    match rest.strip_prefix("interrupted: ") {
+        Some(why) => format!("stopped by you · {why}"),
+        None => rest.to_string(),
+    }
 }
 
 /// The audit row's error marker for a failed call: the first line of the
@@ -4433,6 +4585,22 @@ mod tests {
         );
         assert_eq!(exit_code("bash sleep → exit timeout, timed_out"), None);
         assert_eq!(exit_code("read a.txt"), None);
+    }
+
+    #[test]
+    fn an_io_error_reads_as_its_message_with_no_type_prefixes() {
+        use govrun_tools::ToolError;
+        let io = |m: &str| ToolError::Io(std::io::Error::other(m.to_string()));
+        assert_eq!(
+            super::error_summary(&io("interrupted: the MCP call was cancelled")),
+            "error: stopped by you · the MCP call was cancelled"
+        );
+        assert_eq!(
+            super::error_summary(&io("permission denied")),
+            "error: permission denied"
+        );
+        let s = super::error_summary(&io("interrupted: the wait was stopped"));
+        assert!(!s.contains("Io:") && !s.contains("io:"), "{s}");
     }
 
     #[test]

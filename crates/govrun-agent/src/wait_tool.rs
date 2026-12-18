@@ -37,6 +37,62 @@ pub const WAITS_PER_GOAL: u32 = 500;
 pub const GOAL_WAITS_SPENT: &str =
     "refused: this goal has waited 500 times · end the turn; the goal stops at its turn limit";
 
+/// The refusal of a waiting-named tool (an MCP `browser_wait_for`) once
+/// the goal took [`WAITS_PER_GOAL`] waits.
+pub const MCP_WAITS_SPENT: &str = "refused: this goal has waited 500 times · end the turn; the user can repeat a prompt on a timer with /schedule-task";
+
+/// The words that name a waiting tool, as whole tokens of its name.
+const WAIT_WORDS: &[&str] = &["wait", "sleep", "delay", "pause"];
+
+/// Whether the tool `name` waits: the built-in `wait`, or a tool whose
+/// own name (an MCP tool's part after its server) ends in a waiting word
+/// as a whole token, a preposition or unit allowed after it
+/// (`browser_wait_for`, `sleep_ms`, `waitFor`; not `awaiting`, not
+/// `wait_and_delete`).
+pub fn is_waiting(name: &str) -> bool {
+    let own = name
+        .strip_prefix(govrun_core::ext::MCP_TOOL_PREFIX)
+        .map(|rest| rest.split_once("__").map_or(rest, |(_, tool)| tool))
+        .unwrap_or(name);
+    // Tokens: split at anything not a letter or digit, and before an
+    // upper-case letter that follows a lower-case one (`waitFor`).
+    let mut tokens: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut prev_lower = false;
+    for c in own.chars() {
+        if !c.is_alphanumeric() {
+            tokens.push(std::mem::take(&mut cur));
+            prev_lower = false;
+            continue;
+        }
+        if c.is_uppercase() && prev_lower {
+            tokens.push(std::mem::take(&mut cur));
+        }
+        prev_lower = c.is_lowercase();
+        cur.extend(c.to_lowercase());
+    }
+    tokens.push(cur);
+    tokens.retain(|t| !t.is_empty());
+    // The waiting word ends the name, but for a preposition or a unit
+    // after it (`browser_wait_for`, `wait_until`, `sleep_ms`); a word
+    // after it is something else done (`wait_and_delete`).
+    while tokens.len() > 1
+        && tokens
+            .last()
+            .is_some_and(|t| TRAILING.contains(&t.as_str()))
+    {
+        tokens.pop();
+    }
+    tokens
+        .last()
+        .is_some_and(|t| WAIT_WORDS.contains(&t.as_str()))
+}
+
+/// Words that may follow a waiting word in its tool's name.
+const TRAILING: &[&str] = &[
+    "for", "until", "ms", "s", "sec", "secs", "seconds", "millis",
+];
+
 /// The refusal after [`WAITS_IN_A_ROW`] waits in a row.
 pub const TOO_MANY: &str = "refused: 20 waits in a row with no other call · end the turn; the user can repeat a prompt on a timer with /schedule-task";
 
@@ -326,6 +382,37 @@ mod tests {
         // Another call between them (the turn loop resets the count).
         board.lock().unwrap().waits = 0;
         assert!(run(&tool, &c).await.is_ok());
+    }
+
+    #[test]
+    fn a_waiting_tool_is_named_by_a_whole_waiting_word() {
+        for name in [
+            "wait",
+            "mcp__playwright__browser_wait_for",
+            "mcp__x__sleep",
+            "mcp__x__waitFor",
+            "mcp__x__add-delay",
+            "mcp__media__pause",
+            "Sleep",
+            "mcp__x__sleep_ms",
+            "mcp__x__wait_until",
+        ] {
+            assert!(super::is_waiting(name), "{name}");
+        }
+        for name in [
+            "read",
+            "bash",
+            "mcp__playwright__browser_snapshot",
+            "mcp__x__awaiting_review",
+            "mcp__x__waiter",
+            "mcp__wait__click",
+            "mcp__sleepy__get",
+            "mcp__x__wait_and_delete",
+            "mcp__x__delay_then_run",
+            "mcp__x__pause_then_run",
+        ] {
+            assert!(!super::is_waiting(name), "{name}");
+        }
     }
 
     #[tokio::test]

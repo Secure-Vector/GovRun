@@ -336,11 +336,20 @@ pub trait GateHooks: Send + Sync {
     fn take_runs(&self) -> Vec<hooks::HookRun> {
         Vec::new()
     }
+    /// Whether a hook may answer before a call. Unknown hooks say yes, so
+    /// a quiet check ([`Gate::quiet_read_ok`]) never goes around them.
+    fn has_before(&self) -> bool {
+        true
+    }
 }
 
 /// Hooks that do nothing.
 pub struct NoHooks;
-impl GateHooks for NoHooks {}
+impl GateHooks for NoHooks {
+    fn has_before(&self) -> bool {
+        false
+    }
+}
 
 /// Where the gate writes its audit rows.
 pub trait AuditSink: Send + Sync {
@@ -1712,6 +1721,43 @@ impl Gate {
     /// `Value::Null` checks what the intent alone carries).
     pub fn floor_check(&self, intent: &Intent, input: &Value) -> Option<Hit> {
         self.floor_check_with(intent, input, &self.floor_write_roots_now())
+    }
+
+    /// Whether the harness may read `path` for the model with no question
+    /// (an MCP result's link to a file it wrote): the safety floor finds
+    /// nothing a `read` of it would meet (a credential file, a key place),
+    /// and neither the session's setting for `read` nor the first policy
+    /// rule matching such a read denies or asks. Nothing is recorded.
+    pub fn quiet_read_ok(&self, path: &Path) -> bool {
+        let intent = Intent {
+            kind: ToolKind::Read,
+            paths: vec![path.to_path_buf()],
+            writes: false,
+            network: None,
+            shape: None,
+            summary: format!("read {}", path.display()),
+        };
+        let input = serde_json::json!({ "path": path.display().to_string() });
+        // A before-hook or the app may refuse a read; neither is asked
+        // quietly, so either one present means no.
+        if self.hooks.has_before() || self.app.is_some() {
+            return false;
+        }
+        if self.floor_check(&intent, &input).is_some() {
+            return false;
+        }
+        if self
+            .session
+            .get(&permission_key(&intent))
+            .is_some_and(|v| v != VerdictKind::Allow)
+        {
+            return false;
+        }
+        let rel = self.rel_paths(&intent);
+        self.rules()
+            .iter()
+            .find(|r| r.when.matches(&intent, &rel))
+            .is_none_or(|r| r.verdict == VerdictKind::Allow)
     }
 
     /// Why a write to `path`, outside the workspace, is never allowed (the

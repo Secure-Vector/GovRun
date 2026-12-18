@@ -68,7 +68,11 @@ pub struct GoalBoard {
     /// `wait` calls in a row with no other call between them.
     pub waits: u32,
     /// `wait` calls since the goal was set (a goal cannot idle forever).
+    /// Waiting-named MCP tools (`browser_wait_for`) count here too.
     pub goal_waits: u32,
+    /// A waiting call (`wait`, or a waiting-named tool) ran this turn: a
+    /// goal turn that ended while waiting is not a failed one.
+    pub waited: bool,
 }
 
 /// The shared board.
