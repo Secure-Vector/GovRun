@@ -382,7 +382,8 @@ pub struct ImagesConfig {
     /// False turns off attachments and image reads.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
-    /// The most images sent in one turn.
+    /// The most images held in the conversation at once: a new one makes
+    /// the oldest give way to a one-line placeholder.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub per_turn: Option<u32>,
     /// The most images sent in one session.

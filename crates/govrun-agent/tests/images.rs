@@ -55,6 +55,7 @@ fn image(name: &str, bytes: usize) -> EntryImage {
         data: Arc::new(vec![0u8; bytes]),
         tokens: 100,
         dropped: false,
+        room: false,
     }
 }
 
@@ -221,4 +222,51 @@ async fn a_text_only_model_is_told_images_are_not_readable() {
     let req = &p.requests()[0];
     assert!(read_description(req).contains("Image files are not readable on this model."));
     assert!(!system_joined(req).contains("You can see images"));
+}
+
+#[tokio::test]
+async fn a_long_turn_keeps_the_newest_images_and_drops_the_oldest() {
+    // Seven screenshots in one turn under a cap of five held: each new
+    // one is sent, and the oldest give way to a one-line placeholder.
+    let mut script: Vec<_> = (0..7)
+        .map(|i| {
+            Ok(tools(
+                "",
+                &[(
+                    leak(&format!("c{i}")),
+                    "read",
+                    json!({ "path": format!("s{i}.png") }),
+                )],
+            ))
+        })
+        .collect();
+    script.push(Ok(text("done")));
+    let rig = Rig::new(script);
+    for i in 0..7 {
+        std::fs::write(rig.ws.join(format!("s{i}.png")), PNG).unwrap();
+    }
+    let mut agent = rig.agent(Setup::default());
+    assert_eq!(agent.image_config().per_turn, 5);
+    agent.run_turn("watch the board", go()).await.unwrap();
+    let reqs = rig.provider.requests();
+    let last = reqs.last().unwrap();
+    assert_eq!(images_in(last), 5);
+    let texts = texts_in(last);
+    for i in 0..2 {
+        let want = format!("[image dropped to make room: s{i}.png]");
+        assert!(texts.iter().any(|t| t == &want), "{want}: {texts:?}");
+    }
+    assert!(
+        !texts.iter().any(|t| t.contains("image not sent")),
+        "{texts:?}"
+    );
+    let bytes: usize = blocks_of(last)
+        .into_iter()
+        .filter_map(|b| match b {
+            Block::Image(i) => Some(i.data.len()),
+            _ => None,
+        })
+        .sum();
+    assert!(bytes <= 5 * PNG.len(), "{bytes}");
+    assert_eq!(agent.images_sent(), 7);
 }

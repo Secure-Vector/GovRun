@@ -13,6 +13,11 @@
 - A tool call with arguments that do not fit says what was wrong (`arguments not accepted: missing field "evidence"`) in place of `BadInput`, never showing the values, and the model is told how to correct it.
 - A command that takes free text shows its form in the option list (`/goal <what to achieve> --check "<command>"`), not only `off`.
 - The agent looks for a way with the programs installed here before it says something cannot be done.
+- A repeated call is stuck only when its result is also the same and nothing changed in between: a screenshot after each click (a new picture each time) or a second look at a page after a move is not a repeat. An alternating loop with unchanging results still stops.
+- `[images] per_turn` is now the most images held at once: in a long turn a new image replaces the oldest with `[image dropped to make room: <name>]` instead of being refused.
+- MCP file inlining now works in a normal session (an app link with no app running no longer turned it off), and a `- <label>: <path>` line (Playwright's console log) is inlined too.
+- The governance row for `goal_done` reads `goal_done · claimed`; a browser's calls on a local page count on its Egress row.
+- The agent uses an exact check (a test, a script, a local tool) instead of working things out in its head, checks a step that cannot be undone first, and keeps the working state of long work in a note or file.
 
 ### The agent
 

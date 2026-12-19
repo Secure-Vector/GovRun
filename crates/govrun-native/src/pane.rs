@@ -937,6 +937,9 @@ pub struct PaneState {
     /// The session's destinations as the audit records them, the one
     /// seen last at the end (the drawer's Egress list).
     pub egress: Vec<EgressRow>,
+    /// The local page each MCP server's calls last named (`playwright` →
+    /// `127.0.0.1:8766`): its later calls that name none count on that row.
+    pub(crate) mcp_pages: std::collections::HashMap<String, (String, u16)>,
     /// A shell command ran this session: the Egress section says what it
     /// cannot see.
     pub shell_ran: bool,
@@ -1308,6 +1311,7 @@ impl PaneState {
             decision: None,
             decisions: Vec::new(),
             egress: Vec::new(),
+            mcp_pages: std::collections::HashMap::new(),
             shell_ran: false,
             model_round: 0,
             row_round: std::collections::HashMap::new(),
@@ -2613,8 +2617,28 @@ impl PaneState {
                 }
                 // A local page a call named (`browser_navigate` to
                 // `http://127.0.0.1:8766/`): listed as local, display only.
+                // The same MCP server's later calls that name no page act
+                // on that one (a browser's clicks and snapshots) and count
+                // on its row.
                 if !matches!(verdict.as_str(), "not run" | "blocked") {
-                    for (host, port) in local_dests(&call.subject) {
+                    let named = local_dests(&call.subject);
+                    let server = mcp_parts(&call.tool).map(|(s, _)| s);
+                    // A call naming any other address moves the page off.
+                    if let Some(server) = &server
+                        && call.subject.contains("://")
+                    {
+                        match named.last() {
+                            Some(last) => self.mcp_pages.insert(server.clone(), last.clone()),
+                            None => self.mcp_pages.remove(server),
+                        };
+                    }
+                    if !call.subject.contains("://")
+                        && let Some((host, port)) =
+                            server.as_ref().and_then(|s| self.mcp_pages.get(s).cloned())
+                    {
+                        self.egress_seen(&host, port, true);
+                    }
+                    for (host, port) in named {
                         self.egress_seen(&host, port, true);
                     }
                 }
@@ -8475,6 +8499,10 @@ pub(crate) fn tool_line_lead(
     let (subject, _) = tool_subject(r);
     let subject = if base_tool(&r.tool) == "fetch" {
         fetch_host(&subject)
+    } else if base_tool(&r.tool) == govrun_agent::goal_tool::GOAL_DONE_TOOL {
+        // The agent's evidence is prose: it is on the transcript and in
+        // the `goal met?` ask; the row says only what the call is.
+        "claimed".to_string()
     } else {
         subject
     };

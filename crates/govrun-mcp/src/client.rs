@@ -406,7 +406,13 @@ pub fn call_tool(
                     .unwrap_or("")
                     .to_string(),
             ),
-            Some(other) => parts.push(format!("[{} content not shown]", clip(other, 20))),
+            // A short id of its bytes: a new image under the same text
+            // is a new result (for the model and the loop detector).
+            Some(other) => parts.push(format!(
+                "[{} content not shown] · id {}",
+                clip(other, 20),
+                content_id(c)
+            )),
             None => {}
         }
     }
@@ -416,6 +422,18 @@ pub fn call_tool(
         parts.push(s.to_string());
     }
     Ok((parts.join("\n"), is_error))
+}
+
+/// Eight hex digits that tell one non-text content part from another
+/// (its data, or the whole part when it has none).
+fn content_id(c: &Value) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::hash::DefaultHasher::new();
+    match c.get("data").and_then(Value::as_str) {
+        Some(d) => d.hash(&mut h),
+        None => c.to_string().hash(&mut h),
+    }
+    format!("{:08x}", h.finish() as u32)
 }
 
 /// Where a failure's stderr tail starts: everything after it is the
@@ -529,5 +547,43 @@ pub fn clip(s: &str, n: usize) -> String {
 impl Drop for Client {
     fn drop(&mut self) {
         self.boxed.kill_tree();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Answers every request with `result`.
+    struct Fixed(Value);
+    impl Rpc for Fixed {
+        fn request(&mut self, _: &str, _: Value, _: Duration) -> Result<Value, String> {
+            Ok(self.0.clone())
+        }
+    }
+
+    fn shot(data: &str) -> String {
+        let mut rpc = Fixed(json!({"content": [
+            {"type": "text", "text": "Took the screenshot"},
+            {"type": "image", "data": data, "mimeType": "image/png"}
+        ]}));
+        call_tool(
+            &mut rpc,
+            "browser_take_screenshot",
+            json!({}),
+            Duration::from_secs(1),
+        )
+        .unwrap()
+        .0
+    }
+
+    #[test]
+    fn content_not_shown_is_told_apart_by_its_bytes() {
+        // Two different images under the same sentence are two results
+        // (the loop detector compares what came back); the same image is
+        // the same result.
+        assert!(shot("AAAA").contains("[image content not shown]"));
+        assert_ne!(shot("AAAA"), shot("BBBB"));
+        assert_eq!(shot("AAAA"), shot("AAAA"));
     }
 }

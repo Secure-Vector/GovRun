@@ -10772,6 +10772,95 @@ mod tests {
     }
 
     #[test]
+    fn a_goal_done_row_reads_claimed() {
+        // The evidence is long prose; it is on the transcript and in the
+        // `goal met?` ask, never cut into the governance row.
+        govrun_tui::glyphs::force(Some(false));
+        let mut s = PaneState::new(info(true));
+        s.begin_turn("play");
+        let v = view(
+            "g1",
+            "goal_done",
+            "checkmate after 31 moves in the browser: moves listed, final board read back",
+        );
+        s.apply(PaneEvent::ToolStarted(v.clone()));
+        s.apply(PaneEvent::ToolFinished {
+            call: v,
+            summary: "ok".into(),
+            verdict: "allow".into(),
+        });
+        if !s.sec_open(Sec::Tools) {
+            s.toggle_sec(Sec::Tools);
+        }
+        for width in [38, 60, 100] {
+            let (lines, _) = drawer_lines(&s, width, 60, Pal(false));
+            let rows: Vec<String> = lines
+                .iter()
+                .map(plain)
+                .filter(|l| l.contains("goal_done"))
+                .collect();
+            assert!(
+                rows.iter()
+                    .any(|l| l.starts_with("  ● goal_done · claimed · ")),
+                "{width}: {rows:#?}"
+            );
+            assert!(!rows.iter().any(|l| l.contains("moves")), "{rows:#?}");
+        }
+    }
+
+    #[test]
+    fn browser_calls_after_a_local_page_count_on_its_row() {
+        // One navigate names the page; the browser's later calls act on
+        // it and count on its row.
+        let mut s = quiet_turn();
+        s.toggle_sec(Sec::Egress);
+        let mut nav = view(
+            "n0",
+            "mcp__playwright__browser_navigate",
+            "playwright.browser_navigate",
+        );
+        nav.subject = "http://127.0.0.1:8766/".into();
+        s.apply(PaneEvent::ToolStarted(nav.clone()));
+        s.apply(PaneEvent::ToolFinished {
+            call: nav,
+            summary: "ok".into(),
+            verdict: "allow".into(),
+        });
+        for i in 0..11 {
+            let tool = if i % 2 == 0 {
+                "mcp__playwright__browser_click"
+            } else {
+                "mcp__playwright__browser_snapshot"
+            };
+            let v = view(&format!("c{i}"), tool, "playwright.x");
+            s.apply(PaneEvent::ToolStarted(v.clone()));
+            s.apply(PaneEvent::ToolFinished {
+                call: v,
+                summary: "ok".into(),
+                verdict: "allow".into(),
+            });
+        }
+        // Another server's call and a blocked one do not count.
+        for (id, tool, verdict) in [
+            ("o1", "mcp__github__list_issues", "allow"),
+            ("b1", "mcp__playwright__browser_click", "blocked"),
+        ] {
+            let v = view(id, tool, "x");
+            s.apply(PaneEvent::ToolStarted(v.clone()));
+            s.apply(PaneEvent::ToolFinished {
+                call: v,
+                summary: "ok".into(),
+                verdict: verdict.into(),
+            });
+        }
+        let t = drawer_text(&s);
+        assert!(
+            t.iter().any(|l| l == "  127.0.0.1:8766 · local · 12 calls"),
+            "{t:#?}"
+        );
+    }
+
+    #[test]
     fn mcp_rows_in_a_narrow_drawer_keep_what_tells_them_apart() {
         govrun_tui::glyphs::force(Some(false));
         let s = browser_calls();

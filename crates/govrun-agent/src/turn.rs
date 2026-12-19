@@ -104,6 +104,32 @@ fn jitter(max: std::time::Duration) -> std::time::Duration {
 /// repeats.
 pub const STUCK_WINDOW: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// A result as the model gets it, for the stuck detector: its text (with
+/// any file the harness inlined) and the bytes of its image.
+/// At most [`FINGERPRINT_HEAD`] bytes of each, plus its whole length.
+fn result_fingerprint(text: &str, image: Option<&[u8]>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let head = |b: &[u8], h: &mut std::hash::DefaultHasher| {
+        b.len().hash(h);
+        b[..b.len().min(FINGERPRINT_HEAD)].hash(h);
+    };
+    let mut h = std::hash::DefaultHasher::new();
+    head(text.as_bytes(), &mut h);
+    image.is_some().hash(&mut h);
+    if let Some(i) = image {
+        head(i, &mut h);
+    }
+    h.finish()
+}
+
+/// How much of a result its fingerprint reads.
+const FINGERPRINT_HEAD: usize = 256 * 1024;
+
+/// Times in a row a call's changed result may start the other calls'
+/// counts over; past it the call looks like a clock and its changes no
+/// longer do, until it answers something it answered before.
+const CHANGE_RESETS_MAX: u8 = 2;
+
 /// State of one turn.
 struct Turn {
     number: u32,
@@ -112,9 +138,17 @@ struct Turn {
     cost: Cost,
     tool_calls: u32,
     compactions: u32,
-    /// Stuck detector: (tool, canonical input) seen this many times close
-    /// together, and the tool time ([`Turn::tool_time`]) at its last result.
-    seen: HashMap<String, (u8, std::time::Duration)>,
+    /// Stuck detector: (tool, canonical input) repeated this many times
+    /// with the same result and nothing changed between, the tool time
+    /// ([`Turn::tool_time`]) at its last result, and that result's
+    /// fingerprint ([`result_fingerprint`]).
+    seen: HashMap<String, (u8, std::time::Duration, u64)>,
+    /// Every result fingerprint this turn: a call's first result that is
+    /// none of these is new information.
+    results: std::collections::HashSet<u64>,
+    /// Per call key: its changed results in a row that reset the others,
+    /// whether it now looks like a clock, and every result it gave.
+    changes: HashMap<String, (u8, bool, std::collections::HashSet<u64>)>,
     /// Wall time spent inside tool calls this turn (the detector's clock):
     /// never the model's time or a person's answer to an ask.
     tool_time: std::time::Duration,
@@ -1831,6 +1865,9 @@ impl Agent {
                 }
                 let ran_ok = matches!(outcome, Some(Ok(_)));
                 let mut saved = 0;
+                // What the model gets back, for the stuck detector: taken
+                // before shaping (a spill handle is new every time).
+                let mut fingerprint = None;
                 if let Some(Ok(out)) = outcome.as_mut() {
                     // A network-sourced result is data: fenced and marked
                     // before anything keeps it (a shape's spill file, the
@@ -1888,13 +1925,18 @@ impl Agent {
                     // line is fenced and marked, and it is audited.
                     if let Some(img) = out.image.take() {
                         let shown = self.toolbox.fence().display(&img.path);
-                        match self.image_limit(&shown, t.images) {
+                        // The most held is a cap on what the context
+                        // carries, not on what a turn may see: the oldest
+                        // image gives way (only when needed; it changes
+                        // the cached prefix from that image on).
+                        match self.image_limit(&shown, 0) {
                             Some(why) => {
                                 self.observer.note(NoteKind::Hint, &why);
                                 out.text.push('\n');
                                 out.text.push_str(&why);
                             }
                             None => {
+                                self.make_room_for_images(1);
                                 self.admit_image("agent", &shown, &img.prepared);
                                 t.images += 1;
                                 out.text = crate::untrusted::fenced_image(&out.text);
@@ -1903,8 +1945,23 @@ impl Agent {
                         }
                         out.bytes = out.text.len();
                     }
+                    fingerprint = Some((
+                        result_fingerprint(
+                            &out.text,
+                            out.image.as_ref().map(|i| i.prepared.image.data.as_slice()),
+                        ),
+                        !out.text.trim().is_empty() || out.image.is_some(),
+                    ));
                     saved = self.shape(&call, &mut plans[k], out, &t.spill);
                 }
+                let fingerprint = fingerprint.unwrap_or_else(|| {
+                    let said = match (&outcome, &slot) {
+                        (Some(Err(e)), _) => e.to_string(),
+                        (None, Slot::Settled { text, .. }) => text.clone(),
+                        _ => String::new(),
+                    };
+                    (result_fingerprint(&said, None), false)
+                });
                 let out_copy = match &outcome {
                     Some(Ok(o)) => Some(o.clone()),
                     _ => None,
@@ -1942,7 +1999,7 @@ impl Agent {
                         self.lost_spills.extend(failed);
                     }
                 }
-                let rule = self.stop_rules(&call, t).await;
+                let rule = self.stop_rules(&call, fingerprint, t).await;
                 stop = stop.or(rule);
             }
             let rest_after = calls[offset + n..].to_vec();
@@ -3109,7 +3166,18 @@ impl Agent {
 
     /// The stop rules after each call: stuck (same call repeated, edits
     /// failing), then the per-turn tool call limit.
-    async fn stop_rules(&mut self, call: &ToolCall, t: &mut Turn) -> Option<StopCause> {
+    ///
+    /// A repeat is the same call with the same result (`fingerprint`, and
+    /// whether that result was a non-empty success) with nothing changed
+    /// since: a call whose result differs from its own last one, or a new
+    /// call's non-empty success never seen this turn, is new information
+    /// and starts every other call's count over.
+    async fn stop_rules(
+        &mut self,
+        call: &ToolCall,
+        fingerprint: (u64, bool),
+        t: &mut Turn,
+    ) -> Option<StopCause> {
         t.tool_calls += 1;
         // The behaviour rules' notes for the model and the transcript,
         // then a rule that ends the turn.
@@ -3132,6 +3200,7 @@ impl Agent {
                 .is_some_and(|r| r.ok && r.tool == call.name);
         if waited {
             t.seen.clear();
+            t.changes.clear();
             if let Some(b) = &self.goal_board
                 && let Ok(mut b) = b.lock()
             {
@@ -3143,17 +3212,83 @@ impl Agent {
         let seen = if crate::wait_tool::is_waiting(&call.name) {
             0
         } else {
+            let (fp, ok) = fingerprint;
             let key = format!("{}:{}", call.name, canonical(&call.input));
-            let entry = t.seen.entry(key).or_insert((0, t.tool_time));
-            // Identical calls with long tool work between them (other
-            // calls ran for a while) are polling, not a loop: the count
-            // starts over. The model's time and an ask's never count.
-            if entry.0 > 0 && t.tool_base.saturating_sub(entry.1) >= STUCK_WINDOW {
-                entry.0 = 0;
+            let new_result = !t.results.contains(&fp);
+            if t.results.len() < 4096 {
+                t.results.insert(fp);
             }
-            entry.0 = entry.0.saturating_add(1);
-            entry.1 = t.tool_time;
-            entry.0
+            // `changed`: new information here (this key's result differs
+            // from its last, or a new key's is new), before the clock rule.
+            let (count, changed) = match t.seen.get_mut(&key) {
+                // The same result as last time.
+                Some(entry) if entry.2 == fp => {
+                    // Identical calls with long tool work between them
+                    // (other calls ran for a while) are polling, not a
+                    // loop: the count starts over. The model's time and an
+                    // ask's never count.
+                    if entry.0 > 0 && t.tool_base.saturating_sub(entry.1) >= STUCK_WINDOW {
+                        entry.0 = 0;
+                    }
+                    entry.0 = entry.0.saturating_add(1);
+                    entry.1 = t.tool_time;
+                    (entry.0, false)
+                }
+                // A different result: the state changed.
+                Some(entry) => {
+                    *entry = (1, t.tool_time, fp);
+                    (1, true)
+                }
+                None => {
+                    t.seen.insert(key.clone(), (1, t.tool_time, fp));
+                    (1, ok && new_result)
+                }
+            };
+            let first = !t.changes.contains_key(&key);
+            let state = t.changes.entry(key.clone()).or_default();
+            let again = state.2.contains(&fp);
+            if state.2.len() < 256 {
+                state.2.insert(fp);
+            }
+            let changed = if first {
+                // A new call: genuinely new information clears every
+                // call's clock mark.
+                changed
+            } else if !changed {
+                // The same answer again: not a clock.
+                state.0 = 0;
+                state.1 = false;
+                false
+            } else {
+                // Its own answer changed: it resets the others only a few
+                // times in a row, unless it answered this before.
+                if again {
+                    state.0 = 0;
+                    state.1 = false;
+                }
+                state.0 = state.0.saturating_add(1);
+                if state.0 > CHANGE_RESETS_MAX {
+                    state.1 = true;
+                }
+                !state.1
+            };
+            if first && changed {
+                for (k, c) in t.changes.iter_mut() {
+                    if *k != key {
+                        c.0 = 0;
+                        c.1 = false;
+                    }
+                }
+            }
+            if changed {
+                for (k, e) in t.seen.iter_mut() {
+                    if *k != key {
+                        e.0 = 0;
+                    }
+                }
+                t.repeat_noted = false;
+            }
+            count
         };
         if repeat > 0 && seen >= repeat && rule != bh::Response::Off {
             let n = seen;
@@ -4118,6 +4253,8 @@ impl Turn {
             tool_calls: 0,
             compactions: 0,
             seen: HashMap::new(),
+            results: std::collections::HashSet::new(),
+            changes: HashMap::new(),
             tool_time: std::time::Duration::ZERO,
             tool_base: std::time::Duration::ZERO,
             ran_wall: None,
@@ -4516,6 +4653,34 @@ fn add_usage(total: &mut Usage, u: Usage) {
 #[cfg(test)]
 mod tests {
     use super::exit_code;
+
+    #[test]
+    fn a_huge_result_is_fingerprinted_by_its_head_and_length() {
+        let head = "a".repeat(256 * 1024);
+        let one = format!("{head}x");
+        let two = format!("{head}y");
+        assert_eq!(
+            super::result_fingerprint(&one, None),
+            super::result_fingerprint(&two, None)
+        );
+        assert_ne!(
+            super::result_fingerprint(&one, None),
+            super::result_fingerprint(&format!("{one}z"), None)
+        );
+        assert_ne!(
+            super::result_fingerprint("ab", None),
+            super::result_fingerprint("ac", None)
+        );
+    }
+
+    #[test]
+    fn a_dropped_images_line_is_one_short_clean_line() {
+        let name = format!("a\x1b[31m\nb{}.png", "x".repeat(400));
+        let line = crate::render::room_line(&name);
+        assert!(!line.chars().any(char::is_control), "{line:?}");
+        assert!(line.chars().count() <= 220, "{}", line.chars().count());
+        assert!(line.starts_with("[image dropped to make room: a"), "{line}");
+    }
 
     /// Keeps what the stream sink told the observer, as words.
     #[derive(Default)]

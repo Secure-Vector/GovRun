@@ -1739,8 +1739,10 @@ impl Gate {
         };
         let input = serde_json::json!({ "path": path.display().to_string() });
         // A before-hook or the app may refuse a read; neither is asked
-        // quietly, so either one present means no.
-        if self.hooks.has_before() || self.app.is_some() {
+        // quietly, so either one present means no. The session always
+        // holds a link that watches for an app; only one that answers now
+        // is asked (with none, a read is decided on local rules alone).
+        if self.hooks.has_before() || self.app.as_ref().and_then(AppSource::client).is_some() {
             return false;
         }
         if self.floor_check(&intent, &input).is_some() {

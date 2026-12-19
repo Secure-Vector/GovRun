@@ -394,7 +394,7 @@ fn an_image_read_from_the_repo_is_fenced_as_untrusted_and_audited() {
 }
 
 #[test]
-fn images_over_the_turn_limit_are_not_sent() {
+fn images_over_the_held_limit_give_way_oldest_first() {
     let r = rig();
     let cfg = ImageConfig {
         per_turn: 1,
@@ -418,25 +418,32 @@ fn images_over_the_turn_limit_are_not_sent() {
         h.pane
             .notices
             .iter()
-            .any(|n| n.text.contains("over the limit of 1 images per turn"))
+            .any(|n| n.text.contains("over the limit of 1 images held"))
     );
     h.pane.chips.clear();
     h.act(PaneAction::Submit("read both".into()));
     h.settle(wait());
     let seen = r.seen.lock().unwrap().clone();
-    assert_eq!(images_in(&seen[1]), 1, "one image per turn");
-    let last = seen[1].messages.last().unwrap();
-    let texts: Vec<&String> = last
-        .blocks
+    // One held at once: the newest is sent, the older one gives way to a
+    // one-line placeholder.
+    assert_eq!(images_in(&seen[1]), 1, "one image held");
+    let texts: Vec<&String> = seen[1]
+        .messages
         .iter()
+        .flat_map(|m| &m.blocks)
         .filter_map(|b| match b {
-            Block::ToolResult { content, .. } => Some(content),
+            Block::Text(t) => Some(t),
             _ => None,
         })
         .collect();
-    assert!(texts[1].contains("image not sent"), "{texts:?}");
+    assert!(
+        texts
+            .iter()
+            .any(|t| *t == "[image dropped to make room: shot.png]"),
+        "{texts:?}"
+    );
     let events = h.finish(Finish::Completed);
-    assert_eq!(image_rows(&events).len(), 1);
+    assert_eq!(image_rows(&events).len(), 2);
 }
 
 /// A clipboard with no image reader (and no programs).

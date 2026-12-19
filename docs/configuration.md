@@ -380,7 +380,7 @@ Images you attach and images the agent reads.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `enabled` | boolean | `true` | `false` turns off `@image`, Ctrl+V attachments and image reads (`read` then returns one line saying so). |
-| `per_turn` | integer | `5` | The most images sent in one turn; past it an image is not sent and a notice says so. |
+| `per_turn` | integer | `5` | The most images held in the conversation at once; a new image replaces the oldest with `[image dropped to make room: <name>]`. A message's own attachments past it are not sent and a notice says so. |
 | `per_session` | integer | `20` | The most images sent in one session. |
 
 ```toml

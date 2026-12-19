@@ -2,6 +2,10 @@
 //! (Playwright's `- [Snapshot](.playwright-mcp/page-….yml)`) carries the
 //! file's text, so the model does not spend a round trip on `read`.
 //!
+//! A bare path counts as a link only on a `- <label>: <path>[#L<n>]` line
+//! (`- New console entries: .playwright-mcp/console-….log#L1`), one word
+//! with a folder and a file extension.
+//!
 //! Only a local (stdio) server's results, and a linked file only when all
 //! hold: the link is a relative path with no `..`; no folder on the way
 //! is a symlink; the file, opened once without following a link at its
@@ -33,29 +37,72 @@ pub struct Inlined {
     pub paths: Vec<PathBuf>,
 }
 
-/// The relative paths of the markdown links (`[x](path)`) in `text`, in
-/// order, each once.
+/// Whether `target` is a relative path that stays inside (no `..`, no
+/// root, no scheme or drive).
+fn relative(target: &str) -> bool {
+    !target.is_empty()
+        && !target.contains("://")
+        && !target.contains(':')
+        && !target.starts_with(['/', '\\', '#'])
+        && Path::new(target)
+            .components()
+            .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+}
+
+/// The path a `- <label>: <path>[#L<n>]` line names, when the value is
+/// one word with a folder and a file extension (`.playwright-mcp/console-….log#L1`).
+fn label_path(line: &str) -> Option<&str> {
+    let rest = line.trim().strip_prefix("- ")?;
+    let (label, value) = rest.split_once(": ")?;
+    if label.trim().is_empty() || label.contains(['[', ']', '(', ')']) {
+        return None;
+    }
+    let value = value.trim();
+    let path = match value.rsplit_once("#L") {
+        Some((p, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => p,
+        _ => value,
+    };
+    let name = path.rsplit('/').next().unwrap_or("");
+    (!path.contains(char::is_whitespace)
+        && path.contains('/')
+        && name.contains('.')
+        && !name.starts_with('.')
+        && relative(path))
+    .then_some(path)
+}
+
+/// The relative paths of the markdown links (`[x](path)`) in `text`, and
+/// of the bare paths on `- <label>: <path>` lines, in order, each once.
 pub fn links(text: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
+    let mut found: Vec<(usize, String)> = Vec::new();
     let mut rest = text;
+    let mut at = 0usize;
     while let Some(i) = rest.find("](") {
         let after = &rest[i + 2..];
         let Some(end) = after.find(')') else { break };
         let target = after[..end].trim();
-        let relative = !target.is_empty()
-            && !target.contains("://")
-            && !target.contains(':')
-            && !target.starts_with(['/', '\\', '#'])
-            && Path::new(target)
-                .components()
-                .all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
-        if relative && !out.iter().any(|t| t == target) {
-            out.push(target.to_string());
+        if relative(target) {
+            found.push((at + i, target.to_string()));
+        }
+        at += i + 2 + end;
+        rest = &after[end..];
+    }
+    let mut start = 0usize;
+    for line in text.split_inclusive('\n') {
+        if let Some(p) = label_path(line) {
+            found.push((start, p.to_string()));
+        }
+        start += line.len();
+    }
+    found.sort_by_key(|(i, _)| *i);
+    let mut out: Vec<String> = Vec::new();
+    for (_, t) in found {
+        if !out.contains(&t) {
+            out.push(t);
         }
         if out.len() >= LINKS_MAX {
             break;
         }
-        rest = &after[end..];
     }
     out
 }
@@ -198,6 +245,23 @@ mod tests {
         assert_eq!(
             super::links(t),
             [".playwright-mcp/page.yml", "./logs/c.log"]
+        );
+    }
+
+    #[test]
+    fn a_bare_path_is_taken_only_on_a_label_line() {
+        let t = "### Page\n- Page URL: http://127.0.0.1:8766/\n- Page Title: Chess\n\
+                 - Console: 1 errors, 0 warnings\n### Snapshot r1\n\
+                 - [Snapshot](.playwright-mcp/page-1.yml)\n### Events\n\
+                 - New console entries: .playwright-mcp/console-1.log#L1\n\
+                 see .playwright-mcp/other.log\n- Up: ../x/y.log\n- Abs: /etc/x.log\n\
+                 - Dir: logs/\n- Plain: notes";
+        assert_eq!(
+            super::links(t),
+            [
+                ".playwright-mcp/page-1.yml",
+                ".playwright-mcp/console-1.log"
+            ]
         );
     }
 }

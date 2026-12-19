@@ -54,6 +54,20 @@ fn a_plain_workspace_file_may_be_read_quietly_and_nothing_is_recorded() {
 }
 
 #[test]
+fn a_link_to_no_running_app_is_not_an_attached_app() {
+    // The session always holds a link (it watches for an app to start);
+    // with none answering, the read is decided locally, so it may be
+    // read quietly.
+    let (_d, ws) = ws();
+    let (g, sink) = gate(Policy::default(), &ws);
+    let g = g.with_link(govrun_app::AppLink::fixed(
+        govrun_app::Connection::NotConnected,
+    ));
+    assert!(g.quiet_read_ok(&ws.join("page.yml")));
+    assert!(sink.kinds().is_empty(), "{:?}", sink.kinds());
+}
+
+#[test]
 fn every_read_check_that_would_not_allow_says_no() {
     let (_d, ws) = ws();
     let p = ws.join("page.yml");
@@ -76,6 +90,12 @@ fn every_read_check_that_would_not_allow_says_no() {
     let g = g.with_app(Some(govrun_app::AppClient::new("http://127.0.0.1:9")));
     assert!(!g.quiet_read_ok(&p));
     assert!(sink.kinds().is_empty());
+    // A live link to an app that answers: no.
+    let (g, _) = gate(Policy::default(), &ws);
+    let g = g.with_link(govrun_app::AppLink::fixed(
+        govrun_app::Connection::Connected(govrun_app::AppClient::new("http://127.0.0.1:9")),
+    ));
+    assert!(!g.quiet_read_ok(&p));
     // A credential file: the floor's.
     std::fs::write(ws.join(".env"), "A=1").unwrap();
     let (g, _) = gate(Policy::default(), &ws);

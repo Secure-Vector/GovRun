@@ -355,6 +355,9 @@ pub fn image_tokens(img: &govrun_provider::Image) -> u32 {
 /// line of text instead.
 fn image_blocks(e: &Entry, vision: bool) -> impl Iterator<Item = Block> + '_ {
     e.images.iter().filter_map(move |i| {
+        if i.dropped && i.room {
+            return Some(Block::Text(room_line(&i.name)));
+        }
         if i.dropped {
             return Some(Block::Text(not_resent_line(&i.name)));
         }
@@ -374,6 +377,14 @@ fn image_blocks(e: &Entry, vision: bool) -> impl Iterator<Item = Block> + '_ {
 }
 
 /// The line an image that gave way to the per-request cap renders as.
+pub fn room_line(name: &str) -> String {
+    format!(
+        "[image dropped to make room: {}]",
+        govrun_govern::floor::sanitize(name)
+    )
+}
+
+/// The line an image that gave way to the per-request cap leaves.
 pub fn not_resent_line(name: &str) -> String {
     format!("[image {name} not resent]")
 }

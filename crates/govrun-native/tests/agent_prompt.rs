@@ -6,8 +6,9 @@ use govrun_context::{Heuristic, TokenCounter};
 use govrun_native::slash;
 use govrun_tui::brand::AGENT_PROMPT;
 
-/// The prompt's hard size cap, by the workspace's heuristic counter.
-const TOKEN_CAP: u32 = 600;
+/// The prompt's hard size cap, by the workspace's heuristic counter
+/// (660 since the exact-check and working-state directives).
+const TOKEN_CAP: u32 = 660;
 
 /// Every `/command` token in `text`: a `/` at the start or after a space,
 /// `(` or a backtick, then lowercase letters and dashes.
@@ -194,4 +195,23 @@ fn before_saying_it_cannot_be_done_it_looks_on_this_machine() {
     ]);
     // Installing stays the user's call.
     has_all(&["installing is the user's decision"]);
+}
+
+#[test]
+fn an_exact_check_beats_working_it_out_in_its_head() {
+    // A tool, script or checker that answers exactly is used, an action
+    // that cannot be undone is checked first, and long work keeps its
+    // state on disk instead of rebuilding it every step.
+    has_all(&[
+        "a few lines to write",
+        "use it rather than working it out in your head",
+        "before a step that cannot be undone",
+        "keep your working state in a note or file",
+        "update it instead of rebuilding it",
+    ]);
+    // General, and never a nudge to fetch anything.
+    let lower = AGENT_PROMPT.to_lowercase();
+    for word in ["chess", "download", "install it", "pip install", "npm"] {
+        assert!(!lower.contains(word), "{word}");
+    }
 }
