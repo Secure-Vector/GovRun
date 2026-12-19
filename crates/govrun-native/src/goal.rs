@@ -4,7 +4,10 @@
 //! The proof is the goal's check command exiting 0 (run through the
 //! agent's own `bash` path, gated and audited), or, with no check, the
 //! agent's `goal_done` call, which counts at the checkpoint's top level
-//! when a decision model is picked and on the agent's word without one.
+//! when a decision model is picked (`met · judged by <model>`); without
+//! one you confirm it (`goal met?`, `met · confirmed by you`), and only a
+//! run with nobody at the keys (`govrun run`, a queue run) takes the
+//! agent's word.
 //! After a turn that did not meet it the harness sends the next turn
 //! itself, as an ordinary turn: asks wait for the user (or go to the
 //! phone), the idle limit, the budget and every policy apply unchanged.
@@ -24,6 +27,43 @@ use tokio_util::sync::CancellationToken;
 
 use crate::observer::{GoalProof, PaneEvent};
 use crate::{Cmd, Harness};
+
+/// The `goal met?` question's ask id (the harness's own; never a gate
+/// ask, so auto-approve and the phone never answer it).
+pub const GOAL_ASK: &str = "govrun:goal";
+/// The ask id of `what is missing?`, the one line after your `no`.
+pub const MISSING_ASK: &str = "govrun:goal-missing";
+/// The question `what is missing?` shows (the row adds `Enter skips`).
+pub const MISSING_QUESTION: &str = "what is missing?";
+/// The longest line `what is missing?` keeps, in characters.
+pub const MISSING_MAX: usize = 300;
+/// How your words reach the agent in the next continue message.
+pub const MISSING_PREFIX: &str = "The user says what is missing:";
+/// Why a goal goes on after you answered no.
+pub const YOU_SAID_NO: &str = "you said it is not met yet";
+/// Why a claim with nothing shown goes on (a goal whose turn changed no
+/// file: not steered to a test run).
+pub const NOT_SHOWN: &str = "not shown yet: say what you observed that proves it";
+/// A goal with no check: the agent may wait for what it waits on.
+pub const WAIT_HINT: &str = "If you are waiting for something outside (the other player's move, a build elsewhere), call wait and look again instead of calling goal_done; one cheap look per wait, not a screenshot plus a snapshot plus a file read.";
+/// Why a goal with no check goes on after a turn that ended while it
+/// waited (or at its tool-call limit): not a failure, and never counted
+/// as the same failure again.
+pub const STILL_WAITING: &str = "still waiting · that is fine: keep waiting and looking";
+
+/// Whether a goal turn with no check ended still waiting: it made a
+/// wait call (a turn at its tool-call limit only when it also waited).
+pub fn still_waiting(waited: bool, _stop: &str) -> bool {
+    waited
+}
+
+/// Why a goal paused after [`WAITING_TURNS_MAX`] waiting turns, and how
+/// to go on.
+pub const PAUSED_WAITING: &str =
+    "paused after 30 turns in a row of only waiting · /goal <text> starts it again";
+
+/// Goal turns in a row that only waited before the goal pauses for you.
+pub const WAITING_TURNS_MAX: u32 = 30;
 
 /// Turns a goal may take when `--max-turns` is not given.
 pub const DEFAULT_MAX_TURNS: u32 = 20;
@@ -225,16 +265,20 @@ pub enum MetBy {
     Check,
     /// `goal_done`, and the checkpoint scored the top level.
     Decision,
-    /// `goal_done` with no decision model.
+    /// `goal_done` with no decision model (an unattended run: nobody
+    /// is there to confirm it).
     AgentWord,
+    /// `goal_done`, then you answered yes to `goal met?`.
+    You,
 }
 
 impl MetBy {
     pub fn words(self) -> &'static str {
         match self {
             MetBy::Check => "by the check",
-            MetBy::Decision => "by the agent and the decision model",
+            MetBy::Decision => "· judged by the decision model",
             MetBy::AgentWord => "on the agent's word",
+            MetBy::You => "· confirmed by you",
         }
     }
 }
@@ -257,6 +301,8 @@ pub struct Goal {
     pub from_queue: bool,
     last_fail: Option<String>,
     repeats: u32,
+    /// Turns in a row that only waited.
+    waiting: u32,
 }
 
 /// `text` on one line, cut to `cols` with `…`, safe to show.
@@ -277,6 +323,7 @@ impl Goal {
             from_queue: false,
             last_fail: None,
             repeats: 0,
+            waiting: 0,
         }
     }
 
@@ -336,6 +383,7 @@ impl Goal {
     /// A failed proof with signature `sig`: true when it is the
     /// [`STUCK_REPEATS`]th time running with no file changed.
     pub fn fail(&mut self, sig: &str, files_changed: bool) -> bool {
+        self.waiting = 0;
         if !files_changed && self.last_fail.as_deref() == Some(sig) {
             self.repeats += 1;
         } else {
@@ -343,6 +391,20 @@ impl Goal {
         }
         self.last_fail = Some(sig.to_string());
         self.repeats >= STUCK_REPEATS
+    }
+
+    /// A turn that was not a failure (it waited): the run of failures
+    /// starts over.
+    pub fn fail_clear(&mut self) {
+        self.repeats = 0;
+        self.last_fail = None;
+    }
+
+    /// One more turn that only waited: true at [`WAITING_TURNS_MAX`] in a
+    /// row.
+    pub fn waiting_turn(&mut self) -> bool {
+        self.waiting = self.waiting.saturating_add(1);
+        self.waiting >= WAITING_TURNS_MAX
     }
 }
 
@@ -412,11 +474,32 @@ pub fn check_sig(c: &GoalCheck) -> String {
     format!("{:?}:{:016x}", c.exit, h.finish())
 }
 
+/// Your `what is missing?` line as the agent gets it: secrets scrubbed,
+/// one line, control characters dropped, at most [`MISSING_MAX`]
+/// characters; `None` when nothing is left.
+pub fn missing_words(text: &str) -> Option<String> {
+    let clean: String = govrun_core::secrets::redact(text)
+        .0
+        .chars()
+        .filter(|c| !c.is_control() || c.is_whitespace())
+        .collect();
+    let one = clean.split_whitespace().collect::<Vec<_>>().join(" ");
+    let cut: String = one.chars().take(MISSING_MAX).collect();
+    (!cut.is_empty()).then_some(cut)
+}
+
 /// The next turn the harness sends: `goal: <text> · not met · <reason> ·
 /// continue`, then the end of the check's output, fenced as program
 /// output (data, never instructions), and where the rest was spilled.
 pub fn continuation(spec: &Spec, reason: &str, check: Option<&GoalCheck>) -> String {
-    let mut s = format!("goal: {} · not met · {reason} · continue", spec.text);
+    let mut s = if reason == STILL_WAITING {
+        format!("goal: {} · {reason} · continue", spec.text)
+    } else {
+        format!("goal: {} · not met · {reason} · continue", spec.text)
+    };
+    if spec.check.is_none() {
+        s.push_str(&format!("\n{WAIT_HINT}"));
+    }
     if let Some(c) = check {
         let t = govrun_agent::untrusted::defenced(tail(&c.output));
         if !t.trim().is_empty() {
@@ -457,11 +540,12 @@ impl MetBy {
             MetBy::Check => "check",
             MetBy::Decision => "decision",
             MetBy::AgentWord => "agent_word",
+            MetBy::You => "you",
         }
     }
 
     fn of(w: &str) -> Option<MetBy> {
-        [MetBy::Check, MetBy::Decision, MetBy::AgentWord]
+        [MetBy::Check, MetBy::Decision, MetBy::AgentWord, MetBy::You]
             .into_iter()
             .find(|m| m.key() == w)
     }
@@ -586,6 +670,15 @@ pub struct Run {
     held: bool,
     /// The session is closing: nothing more runs.
     exiting: bool,
+    /// `goal met?` waits for your answer (whether the turn changed files).
+    confirming: Option<bool>,
+    /// `what is missing?` waits after your `no` (whether the turn changed
+    /// files).
+    missing: Option<bool>,
+    /// What you said is missing, for the next continue message.
+    said: Option<String>,
+    /// The last turn's stop word (`max_tool_calls`, `end_turn`, …).
+    last_stop: String,
 }
 
 impl Run {
@@ -648,6 +741,12 @@ impl Harness {
     /// the behaviour rules learn whether a goal or queue run is going.
     pub(crate) fn goal_turn_starts(&mut self) {
         self.goal.level = None;
+        // A turn started while `what is missing?` waited: the prompt ends
+        // and that turn's text is a message, never the reason. The goal
+        // goes on after the turn, as after any turn.
+        if self.goal.missing.take().is_some() {
+            self.pane.drop_ask(MISSING_ASK);
+        }
         let run = self.goal.running() || self.queue.current.is_some();
         if let Ok(mut b) = self.goal_board.lock() {
             b.done = None;
@@ -752,6 +851,10 @@ impl Harness {
             held: self.goal.held,
             ..Run::default()
         };
+        // A new goal starts its own count of waits.
+        if let Ok(mut b) = self.goal_board.lock() {
+            b.goal_waits = 0;
+        }
         self.goal_save();
         self.goal_show();
     }
@@ -801,6 +904,7 @@ impl Harness {
         if self.queue.current.is_some() {
             self.goal.held = true;
         }
+        self.goal.last_stop = stop.to_string();
         match stop {
             "interrupted" | "stopped_by_you" => {
                 let why = if self.idle_fired {
@@ -884,28 +988,50 @@ impl Harness {
             }
             Some(c) => (check_reason(c), check_sig(c), Some(c.clone())),
             None => {
-                let (done, no_evidence) = self
+                let (done, no_evidence, waited) = self
                     .goal_board
                     .lock()
-                    .map(|mut b| (b.done.take(), b.no_evidence))
-                    .unwrap_or((None, false));
+                    .map(|mut b| (b.done.take(), b.no_evidence, b.waited))
+                    .unwrap_or((None, false, false));
+                // The turn waited, or ran out of calls, with the goal
+                // open: still waiting, not a failure.
+                let idle = still_waiting(waited, &self.goal.last_stop);
                 let needs = self
                     .gate_now()
                     .is_some_and(|g| g.decision_routing().checkpoint_model().is_some());
                 let top = govrun_govern::decided::checkpoint_top();
                 match (done, needs, self.goal.level.clone()) {
+                    (None, _, _) if idle => {
+                        return self.goal_next(
+                            STILL_WAITING.to_string(),
+                            String::new(),
+                            None,
+                            false,
+                        );
+                    }
                     (None, _, _) => {
                         let r = "goal_done not called".to_string();
                         (r.clone(), r, None)
                     }
                     // `no-evidence`: the claim came with no test or build
                     // run in the turn, so it does not count.
+                    (Some(_), _, _) if no_evidence && !proof.files_changed => {
+                        (NOT_SHOWN.to_string(), NOT_SHOWN.to_string(), None)
+                    }
                     (Some(_), _, _) if no_evidence => {
                         let r =
                             format!("no-evidence: {}", govrun_agent::behaviour::NO_EVIDENCE_NOTE);
                         (r.clone(), r, None)
                     }
-                    (Some(_), false, _) => return self.goal_met(MetBy::AgentWord),
+                    // Nobody is at the keys (`govrun run`, a queue run):
+                    // the agent's word, as before.
+                    (Some(_), false, _) if self.cannot_ask().is_some() => {
+                        return self.goal_met(MetBy::AgentWord);
+                    }
+                    // You decide: one question, answered by you only.
+                    (Some(d), false, _) => {
+                        return self.goal_confirm(&d.evidence, proof.files_changed);
+                    }
                     (Some(_), true, Some(l)) if l == top => {
                         return self.goal_met(MetBy::Decision);
                     }
@@ -920,12 +1046,145 @@ impl Harness {
                 }
             }
         };
+        self.goal_next(reason, sig, check, proof.files_changed);
+    }
+
+    /// Asks you `goal met? <goal>` with the agent's evidence.
+    fn goal_confirm(&mut self, evidence: &str, files_changed: bool) {
+        let Some(g) = self.goal.current.clone() else {
+            return;
+        };
+        self.goal.confirming = Some(files_changed);
+        self.goal_flag("harness", "asked you: goal met?");
+        self.pane.apply(PaneEvent::Ask(govrun_agent::AskView {
+            ask_id: GOAL_ASK.to_string(),
+            tool: "goal".to_string(),
+            summary: format!("goal met? {}", clip(&g.spec.text, TEXT_COLS)),
+            subject: String::new(),
+            reason: Some(format!(
+                "the agent says: {}",
+                crate::pane::shown(&clip(evidence, 120))
+            )),
+            decision: None,
+        }));
+    }
+
+    /// Your answer to `goal met?`; false when `ask_id` is not it.
+    pub(crate) fn goal_answer(&mut self, ask_id: &str, yes: bool) -> bool {
+        if ask_id != GOAL_ASK {
+            return false;
+        }
+        self.pane.drop_ask(ask_id);
+        if self.pane.ask.is_none() {
+            self.pane.state_word = "ready".to_string();
+        }
+        let Some(files_changed) = self.goal.confirming.take() else {
+            return true;
+        };
+        if !self.goal.running() || self.goal.exiting {
+            return true;
+        }
+        self.goal_flag("user", if yes { "goal met? yes" } else { "goal met? no" });
+        if yes {
+            self.goal_met(MetBy::You);
+        } else {
+            // One line on what is missing first; Enter alone or Esc skips.
+            self.goal.missing = Some(files_changed);
+            self.pane.apply(PaneEvent::Ask(govrun_agent::AskView {
+                ask_id: MISSING_ASK.to_string(),
+                tool: govrun_agent::question::QUESTION_TOOL.to_string(),
+                summary: MISSING_QUESTION.to_string(),
+                subject: String::new(),
+                reason: None,
+                decision: None,
+            }));
+        }
+        true
+    }
+
+    /// A `/command` typed at `what is missing?`: the prompt ends (never a
+    /// reason), the command runs, and a goal still running after it goes
+    /// on as after Enter alone.
+    pub(crate) fn goal_missing_slash(&mut self, cmd: &str) -> Option<crate::Finish> {
+        self.pane.drop_ask(MISSING_ASK);
+        if self.pane.ask.is_none() {
+            self.pane.state_word = "ready".to_string();
+        }
+        let files_changed = self.goal.missing.take();
+        let out = self.slash(cmd);
+        if out.is_none()
+            && let Some(files_changed) = files_changed
+            && self.goal.running()
+            && !self.goal.exiting
+            && !self.pane.running
+        {
+            let r = YOU_SAID_NO.to_string();
+            self.goal_next(r.clone(), r, None, files_changed);
+        }
+        out
+    }
+
+    /// Your line for `what is missing?` (typed, or skipped); false when
+    /// `ask_id` is not it. The goal then goes on as after a plain `no`,
+    /// with your words in the continue message.
+    pub(crate) fn goal_missing_reply(
+        &mut self,
+        ask_id: &str,
+        reply: &govrun_tools::tools::ask_user::Reply,
+    ) -> bool {
+        use govrun_tools::tools::ask_user::{Reply, SKIPPED_WORD};
+        if ask_id != MISSING_ASK {
+            return false;
+        }
+        self.pane.drop_ask(ask_id);
+        if self.pane.ask.is_none() {
+            self.pane.state_word = "ready".to_string();
+        }
+        let Some(files_changed) = self.goal.missing.take() else {
+            return true;
+        };
+        if !self.goal.running() || self.goal.exiting {
+            return true;
+        }
+        let words = match reply {
+            Reply::Text(t) => missing_words(t),
+            _ => None,
+        };
+        let shown = words.clone().unwrap_or_else(|| SKIPPED_WORD.to_string());
+        self.pane.apply(PaneEvent::Muted(format!(
+            "asked you · \"{MISSING_QUESTION}\" → {shown}"
+        )));
+        self.goal.said = words;
+        let r = YOU_SAID_NO.to_string();
+        self.goal_next(r.clone(), r, None, files_changed);
+        true
+    }
+
+    /// The goal was not met this turn for `reason`: a stop, or the next
+    /// turn.
+    fn goal_next(
+        &mut self,
+        reason: String,
+        sig: String,
+        check: Option<GoalCheck>,
+        files_changed: bool,
+    ) {
         let spent_now = self.pane.budget_spent();
+        // Your words go with this continue message only: a stop drops
+        // them, so they never reach a later goal.
+        let said = self.goal.said.take();
         let Some(g) = self.goal.current.as_mut() else {
             return;
         };
         g.spent = spent_now.saturating_sub(g.spend_at);
-        let stuck = g.fail(&sig, proof.files_changed);
+        // Waiting is not a failure: it never counts toward `stuck`, and
+        // the run of failures starts over.
+        let (stuck, idle_out) = if reason == STILL_WAITING {
+            g.fail_clear();
+            (false, g.waiting_turn())
+        } else {
+            (g.fail(&sig, files_changed), false)
+        };
         let (turns, max, spent) = (g.turns, g.spec.max_turns, g.spent);
         let over_usd = g.spec.max_micro().filter(|m| spent >= *m);
         if stuck {
@@ -934,6 +1193,11 @@ impl Harness {
                 &format!("stuck: the same failure {STUCK_REPEATS} times with no file change"),
                 "goal",
             );
+        }
+        // Waiting turn after waiting turn: the goal pauses for you.
+        if idle_out {
+            self.take_no_progress();
+            return self.goal_stop(PAUSED_WAITING, "goal");
         }
         // `no-progress`: three turns with no tool call and no file change.
         if self.take_no_progress() {
@@ -957,6 +1221,7 @@ impl Harness {
         // A line the user typed runs first; the proof runs after it.
         if self.pane.running {
             self.goal.proof_due = true;
+            self.goal.said = said;
             return;
         }
         let Some(g) = self.goal.current.clone() else {
@@ -967,8 +1232,15 @@ impl Harness {
             "harness",
             &format!("continue · turn {next} of {max} · {reason}"),
         );
-        let text = continuation(&g.spec, &reason, check.as_ref());
-        let shown = format!("goal {turns}/{max} · not met · {reason} · continue");
+        let mut text = continuation(&g.spec, &reason, check.as_ref());
+        if let Some(w) = said {
+            text.push_str(&format!("\n{MISSING_PREFIX} {w}"));
+        }
+        let shown = if reason == STILL_WAITING {
+            format!("goal {turns}/{max} · still waiting · continue")
+        } else {
+            format!("goal {turns}/{max} · not met · {reason} · continue")
+        };
         if !self.goal_send(&text, &shown) {
             self.goal_stop("session budget", "budget");
         }
@@ -984,10 +1256,22 @@ impl Harness {
         g.met_by = Some(by);
         g.why = None;
         let g = g.clone();
-        self.goal_flag("harness", &g.end_row(&format!("met {}", by.words())));
+        // Who judged it, by name, when a decision model did.
+        let words = match by {
+            MetBy::Decision => {
+                let model = self
+                    .gate_now()
+                    .and_then(|g| g.decision_routing().checkpoint_model())
+                    .map(|m| m.model().to_string())
+                    .unwrap_or_else(|| "the decision model".to_string());
+                format!("· judged by {}", crate::pane::shown(&model))
+            }
+            _ => by.words().to_string(),
+        };
+        self.goal_flag("harness", &g.end_row(&format!("met {words}")));
         self.pane.apply(PaneEvent::Notice(format!(
             "goal met {} · {} · {}",
-            by.words(),
+            words,
             crate::pane::plural(g.turns, "turn", "turns"),
             govrun_core::savings::usd2(g.spent)
         )));
@@ -1074,6 +1358,28 @@ impl Harness {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_turn_that_waited_is_still_waiting() {
+        assert!(still_waiting(true, "end_turn"));
+        assert!(still_waiting(true, "max_tool_calls"));
+        assert!(!still_waiting(false, "max_tool_calls"));
+        assert!(!still_waiting(false, "end_turn"));
+    }
+
+    #[test]
+    fn waiting_turns_in_a_row_are_capped_and_a_real_turn_starts_them_over() {
+        let spec = parse_spec("play chess --max-turns 100").unwrap();
+        let mut g = Goal::new(spec, 0);
+        for _ in 1..WAITING_TURNS_MAX {
+            assert!(!g.waiting_turn());
+        }
+        g.fail("goal_done not called", false);
+        for _ in 1..WAITING_TURNS_MAX {
+            assert!(!g.waiting_turn());
+        }
+        assert!(g.waiting_turn(), "the 30th in a row");
+    }
 
     #[test]
     fn parses_the_goal_its_check_and_its_limits() {

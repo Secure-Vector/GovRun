@@ -413,6 +413,24 @@ pub fn valid_name(name: &str) -> bool {
         && !name.contains("__")
 }
 
+/// Every model-facing MCP tool name starts with this: `mcp__<server>__<tool>`.
+pub const MCP_TOOL_PREFIX: &str = "mcp__";
+
+/// An MCP tool name's server and tool: `mcp__github__create_issue` is
+/// `(github, create_issue)`; any other name, or an empty part, is `None`.
+/// The name splits at the first `__` after the prefix: a server name
+/// never holds `__` ([`valid_name`]), a tool name may (`mcp__a__b__c` is
+/// `(a, b__c)`). Display only; the hub resolves a call by its servers.
+pub fn mcp_tool_parts(name: &str) -> Option<(&str, &str)> {
+    let (server, tool) = name.strip_prefix(MCP_TOOL_PREFIX)?.split_once("__")?;
+    (!server.is_empty() && !tool.is_empty()).then_some((server, tool))
+}
+
+/// How every screen spells an MCP call: `mcp <server> · <tool>`.
+pub fn mcp_label(server: &str, tool: &str) -> String {
+    format!("mcp {server} · {tool}")
+}
+
 /// A variable name a definition may list: `A-Z a-z 0-9 _`, not empty.
 pub fn valid_env_name(name: &str) -> bool {
     !name.is_empty()
@@ -822,6 +840,8 @@ pub struct UserExtensions {
     /// `[extensions] disabled`: repository servers turned off here.
     pub disabled: Vec<String>,
     pub problems: Vec<String>,
+    /// `[mcp] inline_files` as set; see [`UserExtensions::inline_files`].
+    pub mcp_inline_files: Option<bool>,
 }
 
 impl UserExtensions {
@@ -848,7 +868,19 @@ impl UserExtensions {
             }
         }
         if let Some(v) = table.get("mcp") {
-            match v.clone().try_into::<BTreeMap<String, McpDef>>() {
+            // `inline_files` is a switch beside the servers, not one.
+            let mut v = v.clone();
+            if let Some(t) = v.as_table_mut()
+                && let Some(set) = t.remove("inline_files")
+            {
+                match set.as_bool() {
+                    Some(on) => out.mcp_inline_files = Some(on),
+                    None => out
+                        .problems
+                        .push("[mcp] inline_files: takes true or false".to_string()),
+                }
+            }
+            match v.try_into::<BTreeMap<String, McpDef>>() {
                 Ok(map) => {
                     for (name, def) in map {
                         if !valid_name(&name) {
@@ -885,6 +917,12 @@ impl UserExtensions {
             .and_then(|p| std::fs::read_to_string(p).ok())
             .map(|t| UserExtensions::from_text(&t))
             .unwrap_or_default()
+    }
+
+    /// `[mcp] inline_files`: whether an MCP result's links to files it
+    /// just wrote carry their text (on unless set false).
+    pub fn inline_files(&self) -> bool {
+        self.mcp_inline_files.unwrap_or(true)
     }
 
     pub fn is_approved(&self, hash: &str) -> bool {
@@ -967,6 +1005,26 @@ approved = ["abc"]
         assert_eq!(u.mcp["files"].env, vec!["FILES_KEY".to_string()]);
         assert!(u.is_approved("abc"));
         assert_eq!(u.problems.len(), 1, "{:?}", u.problems);
+    }
+
+    #[test]
+    fn mcp_inline_files_is_a_switch_beside_the_servers() {
+        let u = UserExtensions::from_text(
+            "[mcp]\ninline_files = false\n[mcp.files]\ncommand = [\"srv\"]\n",
+        );
+        assert!(!u.inline_files());
+        assert!(u.mcp.contains_key("files"), "{:?}", u.problems);
+        assert!(u.problems.is_empty(), "{:?}", u.problems);
+        assert!(UserExtensions::from_text("").inline_files());
+        assert!(UserExtensions::from_text("[mcp]\ninline_files = true\n").inline_files());
+        // A value that is not true or false: one clear problem, the
+        // servers kept, the default kept.
+        let u = UserExtensions::from_text(
+            "[mcp]\ninline_files = \"no\"\n[mcp.files]\ncommand = [\"srv\"]\n",
+        );
+        assert!(u.mcp.contains_key("files"), "{:?}", u.problems);
+        assert_eq!(u.problems, ["[mcp] inline_files: takes true or false"]);
+        assert!(u.inline_files());
     }
 
     #[test]
@@ -1191,6 +1249,27 @@ approved = ["abc"]
         }
         let command = vec!["node".to_string(), "big/f0".to_string()];
         assert!(pinning(&command, ws.path()).partial);
+    }
+
+    #[test]
+    fn an_mcp_tool_name_splits_into_server_and_tool() {
+        assert_eq!(
+            mcp_tool_parts("mcp__github__create_issue"),
+            Some(("github", "create_issue"))
+        );
+        assert_eq!(mcp_tool_parts("bash"), None);
+        assert_eq!(mcp_tool_parts("mcp:github"), None);
+        // The first `__` after the prefix splits: a server name never
+        // holds `__`, a tool name may.
+        assert!(!valid_name("a__b"));
+        assert_eq!(mcp_tool_parts("mcp__a__b__c"), Some(("a", "b__c")));
+        for empty in ["mcp__", "mcp____x", "mcp__github__", "mcp__github"] {
+            assert_eq!(mcp_tool_parts(empty), None, "{empty}");
+        }
+        assert_eq!(
+            mcp_label("github", "create_issue"),
+            "mcp github · create_issue"
+        );
     }
 
     #[test]

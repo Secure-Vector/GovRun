@@ -1,7 +1,7 @@
     •╲     ╱•
      ▄█████▄     █▀▀ █▀█ █ █ █▀▄ █ █ █▄ █
     █ ◉ _ ◉ █    █▄█ █▄█ ▀▄▀ █▀▄ █▄█ █ ▀█
-     ▀█████▀     0.1.0 · harness by SecureVector
+     ▀█████▀     0.1.1 · harness by SecureVector
 
                  detection off · install the SecureVector app
                                                                                 Governance              auto-approve
@@ -10,7 +10,7 @@
     GovRun · a governed coding harness                                          ▸ Tool Calls (0)
                                                                                 ▸ Timeline (no turns yet)
     Governed                 floor       destructive commands refused      ★    ▸ Context & Cost (claude-sonnet-5)
-                             /mode       observe (record) or enforce            ▸ Egress (in the audit)
+                             /mode       observe (record) or enforce            ▸ Egress (none yet)
                                          (block)                                ▸ Approval Inbox (0)
                              /launcher   on: sessions side by side
                                          off: plain harness · status

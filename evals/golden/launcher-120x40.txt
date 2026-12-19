@@ -1,9 +1,9 @@
- ◆ GovRun Launcher 0.1.0
+ ◆ GovRun Launcher 0.1.1
 ╭ Agents ──────────────────────╮
 │   agents appear here         │
 │                              │      •╲     ╱•    █▀▀ █▀█ █ █ █▀▄ █ █ █▄ █
 │ n  run another engine        │       ▄█████▄     █▄█ █▄█ ▀▄▀ █▀▄ █▄█ █ ▀█
-│                              │      █ ◉ _ ◉ █    0.1.0 · harness by SecureVector
+│                              │      █ ◉ _ ◉ █    0.1.1 · harness by SecureVector
 │                              │       ▀█████▀
 │                              │
 │                              │    Enter launches · Esc closes the form · ? shows every key

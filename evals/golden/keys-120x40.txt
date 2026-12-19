@@ -1,7 +1,7 @@
     •╲     ╱•
      ▄█████▄     █▀▀ █▀█ █ █ █▀▄ █ █ █▄ █
     █ ◉ _ ◉ █    █▄█ █▄█ ▀▄▀ █▀▄ █▄█ █ ▀█
-     ▀█████▀     0.1.0 · harness by SecureVector
+     ▀█████▀     0.1.1 · harness by SecureVector
 
      ╭─────────────────────────────────────────────────────────────────╮
      │ Keys                                                            │        Governance              auto-approve
@@ -10,7 +10,7 @@
     a│ g               governance                                      │        ▸ Tool Calls (0)
      │ /               commands                                        │        ▸ Timeline (no turns yet)
      │ ?               this list                                       │        ▸ Context & Cost (claude-sonnet-5)
-     │ Ctrl-C          stop the turn (twice: quit)                     │        ▸ Egress (in the audit)
+     │ Ctrl-C          stop the turn (twice: quit)                     │        ▸ Egress (none yet)
      │                                                                 │        ▸ Approval Inbox (0)
      │ Alt-Enter       newline (or Ctrl-J)                             │
      │ ↑/↓             earlier input                                   │

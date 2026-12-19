@@ -203,6 +203,7 @@ pub const METADATA_NAMES: &[&str] = &[
     "metadata",
     "instance-data",
     "instance-data.ec2.internal",
+    "metadata.azure.com",
 ];
 
 /// True when `host` is a cloud metadata service name, any case, with or

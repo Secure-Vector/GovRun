@@ -1,7 +1,7 @@
     •╲     ╱•
      ▄█████▄     █▀▀ █▀█ █ █ █▀▄ █ █ █▄ █
     █ ◉ _ ◉ █    █▄█ █▄█ ▀▄▀ █▀▄ █▄█ █ ▀█
-     ▀█████▀     0.1.0 · harness by SecureVector
+     ▀█████▀     0.1.1 · harness by SecureVector
 
   What may jev do with asks?
   jev-latest · it reads each policy ask and rates its risk                      Governance              auto-approve
@@ -11,7 +11,7 @@
     ( ) answer low and medium                                                   ▸ Timeline (no turns yet)
                                                                                 ▸ Context & Cost (claude-sonnet-5)
     confidence  ◂ 0.90 ▸                                                        ▸ Decisions (jev-latest · 0 calls)
-    exclusions  none of yours · type a comma list                               ▸ Egress (in the audit)
+    exclusions  none of yours · type a comma list                               ▸ Egress (none yet)
     always kept for you: git push, rm, writes outside the start folder,         ▸ Approval Inbox (0)
     network calls, sudo, eval and sh -c, scripts and programs, files written
     this session, machine and git settings, floor marks

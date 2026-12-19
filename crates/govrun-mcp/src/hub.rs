@@ -10,6 +10,7 @@
 //! secrets redacted, and fenced by the turn before the model sees it.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::time::{Duration, Instant};
 
@@ -22,11 +23,11 @@ use govrun_tools::{
 };
 use serde_json::{Value, json};
 
-use crate::client::{Client, RemoteTool, Rpc, clip};
+use crate::client::{Client, RemoteTool, Rpc, STDERR_MARK, TAIL_WAIT, Tail, clip};
 use crate::remote::Remote;
 
 /// Every MCP tool's name starts with this.
-pub const TOOL_PREFIX: &str = "mcp__";
+pub const TOOL_PREFIX: &str = govrun_core::ext::MCP_TOOL_PREFIX;
 /// The longest description offered to the model.
 pub const DESCRIPTION_MAX: usize = 500;
 /// A call's time limit.
@@ -38,6 +39,71 @@ pub const RESULT_CAP: usize = 256 * 1024;
 const SCHEMA_MAX: usize = 16 * 1024;
 /// How long the first request waits for servers to start.
 const FIRST_WAIT: Duration = Duration::from_secs(5);
+/// The most times a stdio server that stopped is restarted in a session.
+pub const MAX_RESTARTS: u32 = 3;
+/// The wait before restart `n` is `n` times this.
+const RESTART_BACKOFF: Duration = Duration::from_millis(200);
+/// What a server's failure says when its definition changed since its
+/// approval.
+const CHANGED: &str = "changed since it was approved";
+/// What it says when its program or a file its arguments name changed
+/// since it last started: never restarted by itself.
+const FILES_CHANGED: &str = "its files changed since it started";
+/// What it says when it runs code from a session root (the agent can
+/// edit it): never restarted by itself.
+const WORKSPACE_CODE: &str = "it runs code from this workspace";
+/// How often a restart's wait looks at the stop flag.
+const TICK: Duration = Duration::from_millis(25);
+/// The longest failure text kept.
+const FAILURE_MAX: usize = 300;
+
+/// A failure's text as shown: one line, redacted, capped.
+fn plain(why: &str) -> String {
+    clip(&secrets::redact(why).0, FAILURE_MAX)
+}
+
+/// What a start runs, pinned: the definition, the folder, and the
+/// content of the program when named by a path and of every argument
+/// that names a regular file (against the server's folder).
+fn fingerprint(name: &str, def: &McpDef, cwd: &Path) -> String {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let mut parts = vec![
+        name.to_string(),
+        serde_json::to_string(&(&def.command, &def.env, &def.url)).unwrap_or_default(),
+        cwd.display().to_string(),
+    ];
+    for (i, a) in def.command.iter().enumerate() {
+        let p = PathBuf::from(govrun_core::ext::expand_home(a, home.as_deref()));
+        if i == 0 && p.components().count() < 2 {
+            // A bare program name, found on PATH.
+            continue;
+        }
+        let full = if p.is_absolute() { p } else { cwd.join(p) };
+        if std::fs::metadata(&full).is_ok_and(|m| m.is_file())
+            && let Ok(bytes) = std::fs::read(&full)
+        {
+            parts.push(format!("{i}:{}", govrun_core::fsutil::sha256_hex(&bytes)));
+        }
+    }
+    govrun_core::fsutil::sha256_hex(parts.join("\0").as_bytes())
+}
+
+/// `why` split at the server's stderr tail.
+fn split_tail(why: &str) -> (&str, &str) {
+    why.split_once(STDERR_MARK).unwrap_or((why, ""))
+}
+
+/// `· server stderr: …`, when there is a tail.
+fn tail_part(tail: &str) -> String {
+    if tail.is_empty() {
+        String::new()
+    } else {
+        format!("{STDERR_MARK}{tail}")
+    }
+}
+
+/// Takes one line for the user and the audit (a restart).
+pub type Notice = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// The model-facing name of `tool` on `server`.
 pub fn tool_name(server: &str, tool: &str) -> String {
@@ -76,6 +142,37 @@ impl Conn {
         }
     }
 
+    fn set_stop(&mut self, stop: Option<Arc<AtomicBool>>) {
+        match self {
+            Conn::Stdio(c) => c.set_stop(stop),
+            Conn::Http(r) => r.set_stop(stop),
+        }
+    }
+
+    /// False once it closed (a stdio server whose process ended too).
+    fn alive(&mut self) -> bool {
+        match self {
+            Conn::Stdio(c) => c.alive(),
+            Conn::Http(r) => r.closed().is_none(),
+        }
+    }
+
+    /// A stdio server's stderr tail.
+    fn tail(&self) -> Option<Tail> {
+        match self {
+            Conn::Stdio(c) => Some(c.tail()),
+            Conn::Http(_) => None,
+        }
+    }
+
+    /// Why it closed, in a few words.
+    fn reason(&self) -> String {
+        match self {
+            Conn::Stdio(c) => c.reason(),
+            Conn::Http(r) => r.closed().unwrap_or("stopped").to_string(),
+        }
+    }
+
     fn closed(&self) -> Option<&str> {
         match self {
             Conn::Stdio(c) => c.closed(),
@@ -104,6 +201,107 @@ struct Server {
     /// A repository server's hash as approved: re-checked at its start.
     approved: Option<String>,
     state: Mutex<State>,
+    /// Restarts after it stopped, this session.
+    restarts: AtomicU32,
+    /// Its tools when it last ran: offered while it can be restarted.
+    known: Mutex<Vec<RemoteTool>>,
+    /// What its last start ran ([`fingerprint`]).
+    ran: Mutex<Option<String>>,
+}
+
+impl Server {
+    /// Whether its definition changed since the user approved it.
+    fn changed(&self, cwd: &Path) -> bool {
+        self.approved
+            .as_ref()
+            .is_some_and(|a| *a != govrun_core::ext::mcp_hash(&self.name, &self.def, cwd))
+    }
+
+    /// Whether what it would run differs from what its last start ran.
+    fn files_changed(&self, cwd: &Path) -> bool {
+        lock(&self.ran)
+            .as_ref()
+            .is_some_and(|f| *f != fingerprint(&self.name, &self.def, cwd))
+    }
+
+    /// Why an automatic restart is refused: `(the state's text, the
+    /// message)`; `None` when it may go ahead. `roots` are the session's
+    /// folders (the workspace and the ones added).
+    fn refusal(&self, why: &str, cwd: &Path, roots: &[PathBuf]) -> Option<(String, String)> {
+        let repo = self.approved.is_some();
+        if why.contains(WORKSPACE_CODE)
+            || crate::local::runs_workspace_code(&self.def.command, cwd, roots)
+        {
+            return Some((
+                WORKSPACE_CODE.to_string(),
+                stopped_hint(&self.name, WORKSPACE_CODE, repo),
+            ));
+        }
+        if why.contains(CHANGED) || self.changed(cwd) {
+            return Some((
+                format!("{CHANGED} · govrun mcp approve"),
+                stopped_hint(&self.name, CHANGED, true),
+            ));
+        }
+        if why.contains(FILES_CHANGED) || self.files_changed(cwd) {
+            return Some((
+                FILES_CHANGED.to_string(),
+                stopped_hint(&self.name, FILES_CHANGED, repo),
+            ));
+        }
+        None
+    }
+
+    /// Starts it, recording what the start runs.
+    fn start(&self, cwd: &Path, client_name: &str) -> State {
+        let ran = fingerprint(&self.name, &self.def, cwd);
+        match start_one(&self.def, cwd, client_name) {
+            Ok((client, tools)) => {
+                *lock(&self.ran) = Some(ran);
+                self.ready(client, tools)
+            }
+            Err(why) => State::Failed(why),
+        }
+    }
+
+    /// A stdio server that ran, stopped, and has restarts left.
+    fn restartable(&self) -> bool {
+        self.def.url.is_none()
+            && self.restarts.load(Ordering::Relaxed) < MAX_RESTARTS
+            && !lock(&self.known).is_empty()
+    }
+
+    fn ready(&self, client: Conn, tools: Vec<RemoteTool>) -> State {
+        lock(&self.known).clone_from(&tools);
+        State::Ready { client, tools }
+    }
+}
+
+/// What the user can type for a server that stopped for good: `repo`
+/// for a repository's server, whose changed files need a new approval.
+/// The server's stderr tail, if any, comes last.
+fn stopped_hint(name: &str, why: &str, repo: bool) -> String {
+    let (base, tail) = split_tail(why);
+    let base = plain(base);
+    let tail = tail_part(tail);
+    if base.contains(CHANGED)
+        || (repo && (base.contains(FILES_CHANGED) || base.contains(WORKSPACE_CODE)))
+    {
+        format!("mcp {name} stopped ({base}) · run `govrun mcp approve {name}` in a terminal{tail}")
+    } else {
+        format!("mcp {name} stopped ({base}) · type /mcp enable {name} to start it again{tail}")
+    }
+}
+
+/// A server that stopped while a call ran: the call may have been
+/// taken, so it is not sent again.
+fn died_hint(name: &str, why: &str) -> String {
+    let (base, tail) = split_tail(why);
+    format!(
+        "mcp {name} stopped during the call ({}) · the call may have run, so check before you call the tool again; that call restarts it{}",
+        plain(base),
+        tail_part(tail)
+    )
 }
 
 /// One server's state for `/mcp` and `govrun mcp list`.
@@ -140,6 +338,20 @@ pub struct Hub {
     cwd: PathBuf,
     client_name: String,
     started: Mutex<bool>,
+    notice: Arc<Mutex<Option<Notice>>>,
+    /// The session's fence: its added folders are session roots too.
+    fence: Arc<Mutex<Option<govrun_tools::Fence>>>,
+}
+
+/// The session's roots: the workspace, and the fence's added and extra
+/// folders.
+fn session_roots(cwd: &Path, fence: &Mutex<Option<govrun_tools::Fence>>) -> Vec<PathBuf> {
+    let mut out = vec![cwd.to_path_buf()];
+    if let Some(f) = &*lock(fence) {
+        out.extend(f.extra_roots().iter().cloned());
+        out.extend(f.write_roots());
+    }
+    out
 }
 
 impl Hub {
@@ -150,7 +362,20 @@ impl Hub {
             cwd: cwd.to_path_buf(),
             client_name: client_name.to_string(),
             started: Mutex::new(false),
+            notice: Arc::new(Mutex::new(None)),
+            fence: Arc::new(Mutex::new(None)),
         })
+    }
+
+    /// The session's fence, whose folders count as the workspace's when
+    /// a restart checks where a server's code comes from.
+    pub fn set_fence(&self, fence: govrun_tools::Fence) {
+        *lock(&self.fence) = Some(fence);
+    }
+
+    /// Where a restart is told (one line): the screen and the audit.
+    pub fn on_notice(&self, f: impl Fn(&str) + Send + Sync + 'static) {
+        *lock(&self.notice) = Some(Arc::new(f));
     }
 
     pub fn is_empty(&self) -> bool {
@@ -203,6 +428,9 @@ impl Hub {
             return false;
         };
         let mut st = lock(&s.state);
+        if on {
+            s.restarts.store(0, Ordering::Relaxed);
+        }
         match (on, &*st) {
             (false, _) => *st = State::Disabled,
             (true, State::Disabled) if s.origin.active() => *st = State::Idle,
@@ -227,19 +455,17 @@ impl Hub {
             }
             let (s, cwd, name) = (s.clone(), self.cwd.clone(), self.client_name.clone());
             handles.push(std::thread::spawn(move || {
-                let changed = s
-                    .approved
-                    .as_ref()
-                    .is_some_and(|a| *a != govrun_core::ext::mcp_hash(&s.name, &s.def, &cwd));
-                let next = if changed {
-                    State::Failed("changed since it was approved · govrun mcp approve".into())
+                let next = if s.changed(&cwd) {
+                    State::Failed(format!("{CHANGED} · govrun mcp approve"))
                 } else {
-                    match start_one(&s.def, &cwd, &name) {
-                        Ok((client, tools)) => State::Ready { client, tools },
-                        Err(why) => State::Failed(why),
-                    }
+                    s.start(&cwd, &name)
                 };
-                *lock(&s.state) = next;
+                // Turned off (or stopped) while it started: it stays so,
+                // and what started is dropped.
+                let mut st = lock(&s.state);
+                if matches!(*st, State::Starting) {
+                    *st = next;
+                }
             }));
         }
         let until = Instant::now() + wait;
@@ -248,11 +474,11 @@ impl Hub {
         }
     }
 
-    /// Stops every server.
+    /// Stops every server (one still starting is dropped once up).
     pub fn stop(&self) {
         for s in &self.list() {
             let mut st = lock(&s.state);
-            if matches!(*st, State::Ready { .. }) {
+            if matches!(*st, State::Ready { .. } | State::Starting) {
                 *st = State::Idle;
             }
         }
@@ -287,7 +513,7 @@ impl Hub {
                             .map(|t| t.name.clone())
                             .collect(),
                     ),
-                    State::Failed(why) => (format!("failed: {why}"), Vec::new()),
+                    State::Failed(why) => (format!("failed: {}", plain(why)), Vec::new()),
                     State::NotApproved => ("not approved".to_string(), Vec::new()),
                     State::Disabled => ("disabled".to_string(), Vec::new()),
                 };
@@ -352,6 +578,9 @@ fn server(e: ServerEntry, cwd: &Path) -> Arc<Server> {
         origin: e.origin,
         approved,
         state: Mutex::new(state),
+        restarts: AtomicU32::new(0),
+        known: Mutex::new(Vec::new()),
+        ran: Mutex::new(None),
     })
 }
 
@@ -360,14 +589,21 @@ fn start_one(
     cwd: &Path,
     client_name: &str,
 ) -> Result<(Conn, Vec<RemoteTool>), String> {
-    def.check()?;
-    let mut c = if def.url.is_some() {
-        Conn::Http(Remote::start(def, client_name)?)
-    } else {
-        Conn::Stdio(Client::start(&def.command, &def.env, cwd, client_name)?)
+    let start = || {
+        def.check()?;
+        let mut c = if def.url.is_some() {
+            Conn::Http(Remote::start(def, client_name)?)
+        } else {
+            Conn::Stdio(Client::start(&def.command, &def.env, cwd, client_name)?)
+        };
+        let tools = crate::client::list_tools(c.rpc())?;
+        Ok((c, tools))
     };
-    let tools = crate::client::list_tools(c.rpc())?;
-    Ok((c, tools))
+    start().map_err(|why: String| {
+        // The server's stderr tail stays last and marked.
+        let (base, tail) = split_tail(&why);
+        format!("{}{}", plain(base), tail_part(tail))
+    })
 }
 
 /// The tools of `server` the user's allowlist and the naming rule let
@@ -443,8 +679,27 @@ fn schema(server: &str, v: &Value) -> Value {
 }
 
 impl Drop for Hub {
+    /// Stops every server; their detached descendants get their KILL
+    /// before this returns (2 s at most in all), as the harness may exit
+    /// right after.
     fn drop(&mut self) {
-        self.stop();
+        let until = Instant::now() + Duration::from_secs(2);
+        for s in &self.list() {
+            let old = {
+                let mut st = lock(&s.state);
+                if !matches!(*st, State::Ready { .. } | State::Starting) {
+                    continue;
+                }
+                std::mem::replace(&mut *st, State::Idle)
+            };
+            if let State::Ready {
+                client: Conn::Stdio(c),
+                ..
+            } = old
+            {
+                c.shutdown(until);
+            }
+        }
     }
 }
 
@@ -459,15 +714,30 @@ impl ToolSource for Hub {
         }
         let mut out = Vec::new();
         for s in &self.list() {
-            if let State::Ready { tools, .. } = &*lock(&s.state) {
-                for t in offered(&s.name, &s.def, tools) {
-                    out.push(ToolSpec {
-                        name: tool_name(&s.name, &t.name),
-                        description: description(&s.name, &t.description),
-                        input_schema: schema(&s.name, &t.input_schema),
-                        cache: false,
-                    });
+            let st = lock(&s.state);
+            let known = match &*st {
+                State::Failed(why)
+                    if !why.contains(CHANGED)
+                        && !why.contains(FILES_CHANGED)
+                        && !why.contains(WORKSPACE_CODE)
+                        && s.restartable() =>
+                {
+                    Some(lock(&s.known).clone())
                 }
+                _ => None,
+            };
+            let tools = match (&*st, &known) {
+                (State::Ready { tools, .. }, _) => tools,
+                (_, Some(k)) => k,
+                _ => continue,
+            };
+            for t in offered(&s.name, &s.def, tools) {
+                out.push(ToolSpec {
+                    name: tool_name(&s.name, &t.name),
+                    description: description(&s.name, &t.description),
+                    input_schema: schema(&s.name, &t.input_schema),
+                    cache: false,
+                });
             }
         }
         out
@@ -475,8 +745,15 @@ impl ToolSource for Hub {
 
     fn tool(&self, name: &str) -> Option<Arc<dyn Tool>> {
         let (server, tool) = self.server_for(name)?;
-        let spec = match &*lock(&server.state) {
-            State::Ready { tools, .. } => {
+        let st = lock(&server.state);
+        let known = match &*st {
+            // Stopped or restarting: it is restarted (or waited for) at
+            // the call, or the call says why it cannot be.
+            State::Failed(_) | State::Starting => Some(lock(&server.known).clone()),
+            _ => None,
+        };
+        let spec = match (&*st, &known) {
+            (State::Ready { tools, .. }, _) | (_, Some(tools)) => {
                 let t = offered(&server.name, &server.def, tools).find(|t| t.name == tool)?;
                 ToolSpec {
                     name: name.to_string(),
@@ -487,7 +764,16 @@ impl ToolSource for Hub {
             }
             _ => return None,
         };
-        Some(Arc::new(McpTool { server, tool, spec }))
+        drop(st);
+        Some(Arc::new(McpTool {
+            server,
+            tool,
+            spec,
+            cwd: self.cwd.clone(),
+            client_name: self.client_name.clone(),
+            notice: self.notice.clone(),
+            fence: self.fence.clone(),
+        }))
     }
 }
 
@@ -496,6 +782,167 @@ struct McpTool {
     server: Arc<Server>,
     tool: String,
     spec: ToolSpec,
+    cwd: PathBuf,
+    client_name: String,
+    notice: Arc<Mutex<Option<Notice>>>,
+    fence: Arc<Mutex<Option<govrun_tools::Fence>>>,
+}
+
+/// Sets its flag when dropped: a call whose turn was cut is cancelled.
+struct StopOnDrop(Arc<AtomicBool>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// A call to a server: restarted first when it stopped and may be (once
+/// per call). `Ok` carries the result and the restart it took, if any.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+fn call_server(
+    s: &Server,
+    tool: &str,
+    args: Value,
+    stop: &Arc<AtomicBool>,
+    cwd: &Path,
+    roots: &[PathBuf],
+    client_name: &str,
+    notice: Option<Notice>,
+) -> Result<((String, bool), Option<u32>), String> {
+    let name = &s.name;
+    let repo = s.approved.is_some();
+    let mut restarted: Option<u32> = None;
+    let until = Instant::now() + crate::client::START_TIMEOUT + Duration::from_secs(5);
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            return Err("cancelled".into());
+        }
+        let mut st = lock(&s.state);
+        match &mut *st {
+            State::Ready { client, .. } => {
+                if !client.alive() {
+                    // It ended by itself: whatever it started outside its
+                    // group was handed to init then, and cannot be found.
+                    *st = State::Failed(client.reason());
+                    continue;
+                }
+                client.set_stop(Some(stop.clone()));
+                let r = crate::client::call_tool(client.rpc(), tool, args.clone(), CALL_TIMEOUT);
+                client.set_stop(None);
+                if client.closed().is_some() {
+                    let (why, tail) = (client.reason(), client.tail());
+                    *st = State::Failed(why.clone());
+                    if r.is_err() {
+                        drop(st);
+                        let why = settle(s, why, tail);
+                        // The call may have been taken: it is not sent
+                        // again; the next call restarts the server.
+                        return Err(if restarted.is_none() && s.restartable() {
+                            died_hint(name, &why)
+                        } else {
+                            stopped_hint(name, &why, repo)
+                        });
+                    }
+                }
+                return r.map(|x| (x, restarted));
+            }
+            State::Failed(why) => {
+                let why = why.clone();
+                if let Some((state, msg)) = s.refusal(&why, cwd, roots) {
+                    *st = State::Failed(state);
+                    return Err(msg);
+                }
+                if restarted.is_some() {
+                    return Err(stopped_hint(
+                        name,
+                        &format!("could not restart: {why}"),
+                        repo,
+                    ));
+                }
+                if !s.restartable() {
+                    let spent = s.restarts.load(Ordering::Relaxed) >= MAX_RESTARTS;
+                    let why = if spent {
+                        let (base, tail) = split_tail(&why);
+                        format!(
+                            "{base} · restarted {MAX_RESTARTS} times already{}",
+                            tail_part(tail)
+                        )
+                    } else {
+                        why
+                    };
+                    return Err(stopped_hint(name, &why, repo));
+                }
+                let n = s.restarts.fetch_add(1, Ordering::Relaxed) + 1;
+                *st = State::Starting;
+                drop(st);
+                // The backoff, cut short by a cancel.
+                let wait = Instant::now() + RESTART_BACKOFF * n;
+                while Instant::now() < wait {
+                    if stop.load(Ordering::Relaxed) {
+                        let mut st = lock(&s.state);
+                        if matches!(*st, State::Starting) {
+                            *st = State::Failed(why);
+                            s.restarts.fetch_sub(1, Ordering::Relaxed);
+                        }
+                        return Err("cancelled".into());
+                    }
+                    std::thread::sleep(TICK);
+                }
+                // Checked again right before the start: a change made
+                // during the wait counts.
+                if let Some((state, msg)) = s.refusal(&why, cwd, roots) {
+                    let mut st = lock(&s.state);
+                    if matches!(*st, State::Starting) {
+                        *st = State::Failed(state);
+                    }
+                    return Err(msg);
+                }
+                let next = s.start(cwd, client_name);
+                let mut st = lock(&s.state);
+                if !matches!(*st, State::Starting) {
+                    // Turned off while it restarted: it stays off.
+                    return Err(format!("mcp {name} is turned off · /mcp enable {name}"));
+                }
+                if matches!(next, State::Ready { .. })
+                    && let Some(f) = &notice
+                {
+                    f(&format!(
+                        "mcp {name} restarted · attempt {n} of {MAX_RESTARTS}"
+                    ));
+                }
+                *st = next;
+                restarted = Some(n);
+            }
+            State::Starting if Instant::now() < until => {
+                drop(st);
+                std::thread::sleep(TICK);
+            }
+            State::Disabled => {
+                return Err(format!("mcp {name} is turned off · /mcp enable {name}"));
+            }
+            _ => return Err("the server is not running".to_string()),
+        }
+    }
+}
+
+/// `why` with the stderr tail of a server that just ended, waited for
+/// without holding its state; the state's text follows when unchanged.
+fn settle(s: &Server, why: String, tail: Option<Tail>) -> String {
+    let Some(tail) = tail else {
+        return why;
+    };
+    tail.wait(TAIL_WAIT);
+    let line = tail.line();
+    if line.is_empty() || why.contains(STDERR_MARK) {
+        return why;
+    }
+    let full = format!("{why}{STDERR_MARK}{line}");
+    let mut st = lock(&s.state);
+    if matches!(&*st, State::Failed(w) if *w == why) {
+        *st = State::Failed(full.clone());
+    }
+    full
 }
 
 #[async_trait]
@@ -519,21 +966,29 @@ impl Tool for McpTool {
 
     async fn run(&self, call: &ToolCall, cx: &ToolCx<'_>) -> Result<ToolOutcome, ToolError> {
         let (server, tool, args) = (self.server.clone(), self.tool.clone(), call.input.clone());
+        let (cwd, client_name) = (self.cwd.clone(), self.client_name.clone());
+        let notice = lock(&self.notice).clone();
+        let roots = session_roots(&self.cwd, &self.fence);
         let started = Instant::now();
+        // A turn cut while the call runs drops this future: the flag
+        // cancels the request and frees the server at once.
+        let stop = Arc::new(AtomicBool::new(false));
+        let _cut = StopOnDrop(stop.clone());
         let ran = tokio::task::spawn_blocking(move || {
-            let mut st = lock(&server.state);
-            let State::Ready { client, .. } = &mut *st else {
-                return Err("the server is not running".to_string());
-            };
-            let r = crate::client::call_tool(client.rpc(), &tool, args, CALL_TIMEOUT);
-            if let Some(why) = client.closed().map(str::to_string) {
-                *st = State::Failed(why);
-            }
-            r
+            call_server(
+                &server,
+                &tool,
+                args,
+                &stop,
+                &cwd,
+                &roots,
+                &client_name,
+                notice,
+            )
         })
         .await
         .map_err(|_| ToolError::Io(std::io::Error::other("the MCP call stopped")))?;
-        let (text, is_error) =
+        let ((text, is_error), restarted) =
             ran.map_err(|e| ToolError::Io(std::io::Error::other(format!("mcp: {e}"))))?;
         let full_len = text.len();
         let text = if full_len > RESULT_CAP {
@@ -551,7 +1006,13 @@ impl Tool for McpTool {
         };
         let host = self.server.def.host();
         let summary = format!(
-            "{}.{} · {}{}{} bytes",
+            "{}{}.{} · {}{}{} bytes",
+            restarted
+                .map(|n| format!(
+                    "{} restarted · attempt {n} of {MAX_RESTARTS} · ",
+                    self.server.name
+                ))
+                .unwrap_or_default(),
             self.server.name,
             self.tool,
             host.as_deref()

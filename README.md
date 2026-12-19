@@ -11,7 +11,7 @@
 
 # GovRun
 
-A coding agent harness with governance and observability built in, by SecureVector.
+A coding agent with live governance, by SecureVector.
 
 Every tool call governed, live. Every decision in a local audit. Runs offline with a local model.
 
@@ -34,6 +34,7 @@ cd your-repo && govrun     # the harness, full screen at any size
     - discarding work
     - running a script written this session
     - reading a secret file, a private network address, and [the rest of the list](docs/security-model.md#auto-approve)
+  - **Ordinary work is not interrupted.** A tool on an MCP server you approved runs without an ask, unless its name or an argument looks destructive, carries a secret or reaches a private address.
   - **`/manual`** answers every ask yourself.
   - **Fixed [behaviour rules](docs/behaviour-rules.md)** catch common model mistakes.
 - **A local audit.** One JSON line per event, hash-chained, every egress destination named; a receipt per session.
@@ -41,7 +42,7 @@ cd your-repo && govrun     # the harness, full screen at any size
 - **Context kept small and cached.** `/cost` shows what each strategy saved, as an estimate; `/budget` caps the spend.
 - **174 models across 15 providers**, including Claude, GPT and Nova on Amazon Bedrock, or a local one. Keys stay in your environment, never on disk.
 - **Images and files, on the record.** `@` picks a file; `@image` or Ctrl+V adds a screenshot on models that take them.
-- **Works while you are away.** `/queue` runs tasks unattended, `/goal` keeps going until your check passes, `/remote` sends the asks that remain to your phone.
+- **Works while you are away.** `/queue` runs tasks unattended, `/goal` keeps going until your check passes, `/schedule-task` runs a prompt on a timer in the open session, `/remote` sends the asks that remain to your phone.
 - **A learning record.** Which approach ran, whether your check passed, your rating and the cost, per repository, never leaving the machine.
 - **Optional: a decision model beside your LLM.** Jev (TypeSafe AI) or OpenAI Decisions scores every approval ask, with your own key; off until you pick one.
 - **Other harnesses under the same governance**, off by default, and the SecureVector app on top when you want detection.

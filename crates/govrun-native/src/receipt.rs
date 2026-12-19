@@ -820,6 +820,42 @@ fn target_of(tool: &str, summary: &str, subject: &str) -> String {
     shown(s)
 }
 
+/// An MCP call's server and tool from the audit's form (tool `mcp`, its
+/// summary `<server>.<tool>`, perhaps followed by ` · ` and more): a
+/// server name holds no `.`, so the first one splits.
+fn summary_parts(summary: &str) -> Option<(&str, &str)> {
+    let head = summary.split(" · ").next()?;
+    let (server, tool) = head.split_once('.')?;
+    let ok = |s: &str| !s.is_empty() && !s.contains(char::is_whitespace);
+    (ok(server) && ok(tool)).then_some((server, tool))
+}
+
+/// A started call's name as the receipt shows it, and what it names: an
+/// MCP call (tool `mcp`, summary `<server>.<tool>`) reads `mcp <server> ·
+/// <tool>`, its target without its model-facing name or `server.tool`.
+fn call_of(tool: &str, summary: &str, subject: &str) -> (String, String) {
+    let parts = (tool == "mcp").then(|| summary_parts(summary)).flatten();
+    let Some((server, name)) = parts else {
+        return (shown(tool), target_of(tool, summary, subject));
+    };
+    let label = govrun_core::ext::mcp_label(&shown(server), &shown(name));
+    let leads = [
+        format!("{}{server}__{name}", govrun_core::ext::MCP_TOOL_PREFIX),
+        format!("{server}.{name}"),
+    ];
+    let s = if subject.trim().is_empty() {
+        summary
+    } else {
+        subject
+    };
+    // As the pane strips it: the name alone, or the name and ` · `.
+    let mut s = s.trim().to_string();
+    for lead in &leads {
+        s = crate::pane::strip_mcp_lead(&s, lead);
+    }
+    (label, shown(&s))
+}
+
 /// Builds the receipt from its facts.
 /// The `jobs` section's line: `2 started · 1 stopped · 1 still running
 /// at the end → stopped`; `None` when no job started. Read from the
@@ -1123,13 +1159,14 @@ fn changes(f: &Facts) -> Vec<Row> {
 fn decisions(events: &[Event]) -> (Vec<Row>, usize) {
     let mut rows = Vec::new();
     let mut yours = 0;
-    let mut last: Option<(String, String)> = None;
-    let target_cells = |tool: &str, target: &str| -> Vec<Cell> {
+    // The last started call: its tool, its shown name and its target.
+    let mut last: Option<(String, String, String)> = None;
+    let target_cells = |label: &str, target: &str| -> Vec<Cell> {
         if target.is_empty() {
-            vec![Cell::Fixed(shown(tool), Tone::Row)]
+            vec![Cell::Fixed(label.to_string(), Tone::Row)]
         } else {
             vec![
-                Cell::Fixed(format!("{} · ", shown(tool)), Tone::Row),
+                Cell::Fixed(format!("{label} · "), Tone::Row),
                 Cell::Clip(target.to_string(), Tone::Row),
             ]
         }
@@ -1140,13 +1177,16 @@ fn decisions(events: &[Event]) -> (Vec<Row>, usize) {
                 tool,
                 summary,
                 subject,
-            } => last = Some((tool.clone(), target_of(tool, summary, subject))),
+            } => {
+                let (label, target) = call_of(tool, summary, subject);
+                last = Some((tool.clone(), label, target));
+            }
             EventKind::Ask { tool, ask_id, .. } => {
-                let target = last
+                let (label, target) = last
                     .as_ref()
-                    .filter(|(t, _)| t == tool)
-                    .map(|(_, s)| s.clone())
-                    .unwrap_or_default();
+                    .filter(|(t, _, _)| t == tool)
+                    .map(|(_, l, s)| (l.clone(), s.clone()))
+                    .unwrap_or_else(|| (shown(tool), String::new()));
                 let Some((j, answer, via)) =
                     events[i + 1..]
                         .iter()
@@ -1208,7 +1248,7 @@ fn decisions(events: &[Event]) -> (Vec<Row>, usize) {
                     format!("{}  ", local(e.at).format("%H:%M")),
                     Tone::Muted,
                 )];
-                cells.extend(target_cells(tool, &target));
+                cells.extend(target_cells(&label, &target));
                 cells.push(Cell::Fixed("  → ".to_string(), Tone::Row));
                 cells.push(Cell::Fixed(word, tone));
                 // Scored or answered by the decision model: its tag.
@@ -1247,13 +1287,13 @@ fn decisions(events: &[Event]) -> (Vec<Row>, usize) {
                         _ => "policy".to_string(),
                     },
                 };
-                let target = last
+                let (label, target) = last
                     .as_ref()
-                    .filter(|(t, _)| t == tool)
-                    .map(|(_, s)| s.clone())
-                    .unwrap_or_default();
+                    .filter(|(t, _, _)| t == tool)
+                    .map(|(_, l, s)| (l.clone(), s.clone()))
+                    .unwrap_or_else(|| (shown(tool), String::new()));
                 let mut cells = vec![Cell::Fixed("✗ ".to_string(), Tone::Block)];
-                cells.extend(target_cells(tool, &target));
+                cells.extend(target_cells(&label, &target));
                 cells.push(Cell::Fixed(format!(" · {why}"), Tone::Row));
                 rows.push(Row::new(cells));
             }
@@ -1614,6 +1654,46 @@ mod tests {
                 .iter()
                 .any(|l| l.contains("questions "))
         );
+    }
+
+    #[test]
+    fn an_mcp_call_reads_mcp_server_tool_in_the_decisions() {
+        let t = base();
+        let mcp_started = |name: &str, summary: &str| EventKind::ToolCallStarted {
+            tool: "mcp".into(),
+            summary: summary.into(),
+            subject: format!("mcp__{name} · "),
+        };
+        let deny = EventKind::Verdict {
+            tool: "mcp".into(),
+            verdict: VerdictKind::Deny,
+            rule: Some("policy · rule 1".into()),
+            reason: Some("no deletes".into()),
+        };
+        let events = vec![
+            ev(t, mcp_started("github__delete_repo", "github.delete_repo")),
+            ev(t, deny),
+        ];
+        let (rows, _) = decisions(&events);
+        assert_eq!(rows.len(), 1);
+        let row = rows[0].plain();
+        assert!(row.starts_with("✗ mcp github · delete_repo · "), "{row}");
+        assert!(
+            !row.contains("mcp__") && !row.contains("github.delete_repo"),
+            "{row}"
+        );
+    }
+
+    #[test]
+    fn an_mcp_target_drops_its_name_only_before_a_spaced_separator() {
+        let (label, target) = call_of("mcp", "github.x", "mcp__github__x · #42");
+        assert_eq!((label.as_str(), target.as_str()), ("mcp github · x", "#42"));
+        let (_, target) = call_of("mcp", "github.x", "mcp__github__x·y");
+        assert_eq!(target, "mcp__github__x·y");
+        let (_, target) = call_of("mcp", "github.x", "mcp__github__x ·");
+        assert_eq!(target, "");
+        assert_eq!(summary_parts("github.x · 12 bytes"), Some(("github", "x")));
+        assert_eq!(summary_parts("github"), None);
     }
 
     #[test]

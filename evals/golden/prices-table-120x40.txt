@@ -1,7 +1,7 @@
     •╲     ╱•
      ▄█████▄     █▀▀ █▀█ █ █ █▀▄ █ █ █▄ █
     █ ◉ _ ◉ █    █▄█ █▄█ ▀▄▀ █▀▄ █▄█ █ ▀█
-     ▀█████▀     0.1.0 · harness by SecureVector
+     ▀█████▀     0.1.1 · harness by SecureVector
 
   apply the prices? · Esc skips
                                                                                 Governance              auto-approve
@@ -10,7 +10,7 @@
     Skip                            nothing changes                             ▸ Tool Calls (0)
     openai                          1 change · gpt-5.6-sol in $5.00 → $10.00    ▸ Timeline (no turns yet)
     gpt-6.2-sol                     in $2.00 → $20.00 · input more than 5x …    ▸ Context & Cost (claude-sonnet-5)
-                                                                                ▸ Egress (in the audit)
+                                                                                ▸ Egress (none yet)
                                                                                 ▸ Approval Inbox (0)
 
 

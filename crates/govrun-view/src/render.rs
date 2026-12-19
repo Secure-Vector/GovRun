@@ -1410,9 +1410,16 @@ pub fn watch_row(ev: &Event) -> Option<WatchRow> {
             host,
             port,
             initiator,
+            source,
         } => row(
             "egress",
-            format!("{host}:{port}"),
+            if govrun_core::config::is_local_host(host) {
+                format!("{host}:{port} (local)")
+            } else if source.is_named() {
+                format!("{host}:{port} (named)")
+            } else {
+                format!("{host}:{port}")
+            },
             format!("→ {initiator}"),
             Tone::Neutral,
         ),
@@ -7154,6 +7161,43 @@ mod tests {
     }
 
     #[test]
+    fn a_named_destination_reads_as_named_and_a_connected_one_does_not() {
+        let dest = |source| {
+            watch_row(&ev(EventKind::NetworkDestination {
+                host: "example.com".into(),
+                port: 443,
+                initiator: "bash".into(),
+                source,
+            }))
+            .unwrap()
+            .subject
+        };
+        assert_eq!(
+            dest(govrun_core::DestSource::Named),
+            "example.com:443 (named)"
+        );
+        assert_eq!(dest(govrun_core::DestSource::Connected), "example.com:443");
+    }
+
+    #[test]
+    fn a_local_destination_reads_as_local() {
+        for (host, source) in [
+            ("127.0.0.1", govrun_core::DestSource::Named),
+            ("localhost", govrun_core::DestSource::Connected),
+            ("::1", govrun_core::DestSource::Named),
+        ] {
+            let row = watch_row(&ev(EventKind::NetworkDestination {
+                host: host.into(),
+                port: 8766,
+                initiator: "mcp".into(),
+                source,
+            }))
+            .unwrap();
+            assert_eq!(row.subject, format!("{host}:8766 (local)"));
+        }
+    }
+
+    #[test]
     fn watch_rows_match_the_app_wording() {
         // Fancy glyphs whatever the shell's terminal.
         govrun_tui::glyphs::force(Some(false));
@@ -7367,6 +7411,7 @@ mod tests {
             host: "api.example".into(),
             port: 443,
             initiator: "curl".into(),
+            source: Default::default(),
         }));
         let lines = governance_lines(&t, true, 100, false, ON);
         let texts: Vec<String> = lines.iter().map(text).collect();

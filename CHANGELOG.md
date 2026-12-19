@@ -1,5 +1,65 @@
 # Changelog
 
+## 0.1.1
+
+### Decision model
+
+- `/decide review on` (off by default): the agent asks the decision model before a step it cannot undo, before it claims a goal is met, and when it is unsure between options. The answers are advice only and never change a gate verdict; at most 12 a turn; each one shows under Decisions and in the audit.
+- After you answer no to `goal met?`, you can type one line saying what is missing; it goes to the agent in your words.
+- `s` on the ask for a script this session wrote keeps your answer while the command and the file are unchanged and nothing but reading has happened since.
+- Rate-limit waits count down on the state line for OpenAI, OpenAI-compatible, Ollama and Bedrock models too.
+
+### Scheduled tasks and goals
+
+- Waiting and looking again is never called stuck: a wait, or the same look after time spent waiting, does not count as a repeated call. A real loop (the same call three times with no wait between) still stops.
+- When a local MCP server answers with a link to a file it has just written in the workspace, GovRun includes that file's text in the same answer (at most 24 KB, with every check a read gets), which saves a model round trip. `[mcp] inline_files = false` turns it off.
+- In a narrow governance section an MCP call keeps the part that tells it apart (`mcp · click · ok`), local addresses are listed under Egress as `local`, and a stopped MCP call reads `stopped by you · the MCP call was cancelled`.
+- `/schedule-task every 5s <prompt>` runs a prompt again and again in the open session; `at 14:30` and `in 10m` run it once. `list`, `stop <id>` and `resume <id>` manage them. Every tool call of a scheduled turn passes the gate as a typed one does. A repeating schedule stops by itself after 200 runs (`--times N` changes it), at the session budget, or after three failed turns; Ctrl-C pauses it. It runs only while the session is open and the machine is awake.
+- A goal with no `--check` no longer ends on the agent's claim: GovRun asks you `goal met?` and only your yes ends it. Auto-approve never answers it. Unattended runs are unchanged.
+- The agent can `wait` up to 60 seconds inside a turn and look again, so a goal that depends on something outside (the other side's move, a build elsewhere) keeps going. A scheduled task can end its own schedule when it is finished.
+- A tool call with arguments that do not fit says what was wrong (`arguments not accepted: missing field "evidence"`) in place of `BadInput`, never showing the values, and the model is told how to correct it.
+- A command that takes free text shows its form in the option list (`/goal <what to achieve> --check "<command>"`), not only `off`.
+- The agent looks for a way with the programs installed here before it says something cannot be done.
+- A repeated call is stuck only when its result is also the same and nothing changed in between: a screenshot after each click (a new picture each time) or a second look at a page after a move is not a repeat. An alternating loop with unchanging results still stops.
+- `[images] per_turn` is now the most images held at once: in a long turn a new image replaces the oldest with `[image dropped to make room: <name>]` instead of being refused.
+- MCP file inlining now works in a normal session (an app link with no app running no longer turned it off), and a `- <label>: <path>` line (Playwright's console log) is inlined too.
+- The governance row for `goal_done` reads `goal_done · claimed`; a browser's calls on a local page count on its Egress row.
+- The agent uses an exact check (a test, a script, a local tool) instead of working things out in its head, checks a step that cannot be undone first, and keeps the working state of long work in a note or file.
+
+### The agent
+
+- The agent keeps working until the request is done: it plans multi-step work, checks before it says something works, and stops to ask only for a decision that is yours. A refusal is never worked around.
+- When the fix is a command only you can run, it names the exact one (`/mcp enable <name>`, `/add-dir <path>`, `/goal <text> --check "<command>"`).
+
+### The screen
+
+- While the model writes a tool call, the state line shows `preparing <tool>` with its time, so a long step never looks stuck.
+- The state line says `compacting context` while it compacts, and counts down a rate-limit wait (`rate limited, retrying in 10s · retry 1 of 3`, Anthropic models).
+- An ask that arrives closes the model picker and the keys overlay so it is never hidden; keys pressed for the overlay in that moment do not answer it.
+- A click outside the governance section gives the keys back to the input, and the section says `Esc back to input` while it has them.
+- With text in the input, the ask says how to answer it (`y or n on an empty line`).
+- `cd` or `cd <folder>` typed at the input works as `/cd`.
+- "Stop the turn first" names the key that stops it (Ctrl-C).
+
+### MCP servers
+
+- A server that stops is started again when one of its tools is called, up to three times a session, and the call goes through. Only a server that is approved, turned on, unchanged since it started and not running code from the workspace; otherwise GovRun says to type `/mcp enable <name>`.
+- A remote server survives an ended session or a connection that did not open. A call whose connection dropped midway is not sent twice.
+- Ctrl-C cancels a running MCP call at once.
+- `/mcp enable`, `approve`, `add` and `test` say `starting…` right away, and a failure names the exit code, the server's last error line and the command to type.
+- Stopping a server also ends the processes it left behind (macOS and Linux).
+
+### Governance
+
+- Egress is listed live in the governance section: `Egress (3 hosts)` with a row per destination. A host a shell command or an MCP call names is recorded in the audit when the call is allowed to run, marked `named`; only the host and port are kept. What a shell command or a local MCP server reaches by itself is not seen, and the section says so.
+- Auto-approve asks less for ordinary work and still asks for a security concern:
+  - A tool on an approved MCP server with no rule runs without an ask. It still asks when an argument reads as a destructive command, carries a secret, names a private or cloud metadata address, a startup file or a key folder, holds code that deletes or starts processes, or a destructive SQL statement, or when the tool's name says delete, drop, destroy, merge, push or deploy.
+  - A `sed` script such as `sed '1d;$d' file` is read as a script, not as a file to write. A script that writes or runs a command asks.
+  - A whole-file rewrite is noted in the audit and no longer asks.
+- Running a script written this session asks every time, as before. A script run through another spelling of its path (a link, `/private/var` for `/var`, a short name on Windows) is now recognised and asks too.
+- Tool calls to an MCP server read apart from GovRun's own tools: `mcp <server> · <tool>` in the governance section, the timeline, the receipt and the ask. The Tool Calls header counts them: `Tool Calls (12 · 5 external)`.
+- An ask says why it asked on its live line (`ask · bash · rm -rf build · policy rule 2: deletes`).
+
 ## 0.1.0
 
 The first public release.

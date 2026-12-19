@@ -144,8 +144,10 @@ pub struct Entry {
 
 /// One image an entry carries: the name the placeholder uses, its MIME
 /// type, the bytes as sent (never serialised) and its estimated tokens.
-/// `dropped`: it gave way to the per-request cap ([`Ledger::cap_images`]);
-/// its bytes are gone and it renders as a one-line placeholder.
+/// `dropped`: it gave way to the per-request cap ([`Ledger::cap_images`])
+/// or, with `room`, to a newer image under the most held
+/// ([`Ledger::make_room`]); its bytes are gone and it renders as a
+/// one-line placeholder.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct EntryImage {
     pub name: String,
@@ -155,6 +157,8 @@ pub struct EntryImage {
     pub tokens: u32,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub dropped: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub room: bool,
 }
 
 impl Entry {
@@ -462,6 +466,39 @@ impl Ledger {
             }
         }
         dropped
+    }
+
+    /// Makes room for `incoming` new images under `max_held` images held
+    /// in the conversation: the oldest held ones are dropped for good
+    /// (bytes freed, tokens taken off) and render as `[image dropped to
+    /// make room: <name>]`. Returns the names dropped, oldest first.
+    pub fn make_room(&mut self, max_held: usize, incoming: usize) -> Vec<String> {
+        let held = self
+            .entries
+            .iter()
+            .flat_map(|e| &e.images)
+            .filter(|i| !i.dropped)
+            .count();
+        let mut over = (held + incoming).saturating_sub(max_held);
+        let mut names = Vec::new();
+        for e in self.entries.iter_mut() {
+            for img in e.images.iter_mut() {
+                if over == 0 {
+                    return names;
+                }
+                if img.dropped {
+                    continue;
+                }
+                img.dropped = true;
+                img.room = true;
+                img.data = std::sync::Arc::new(Vec::new());
+                e.tokens = e.tokens.saturating_sub(img.tokens);
+                img.tokens = 0;
+                names.push(img.name.clone());
+                over -= 1;
+            }
+        }
+        names
     }
 
     /// Adds images to entry `id`, counting their estimated tokens into it.

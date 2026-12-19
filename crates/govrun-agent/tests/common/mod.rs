@@ -168,6 +168,8 @@ pub enum Seen {
     Context(String),
     Ask(AskView),
     Note(NoteKind, String),
+    /// The loop's automatic compaction started (`true`) or ended.
+    Compacting(bool),
 }
 
 /// Records everything; optionally cancels a token when the first tool finishes.
@@ -249,6 +251,9 @@ impl TurnObserver for Recorder {
     }
     fn note(&self, kind: NoteKind, text: &str) {
         self.add(Seen::Note(kind, text.to_string()));
+    }
+    fn compacting(&self, on: bool) {
+        self.add(Seen::Compacting(on));
     }
     fn sensor_started(&self, command: &str) {
         self.sensor_starts.lock().unwrap().push(command.to_string());

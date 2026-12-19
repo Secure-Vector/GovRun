@@ -17,6 +17,18 @@ pub const FLOOR_EVERY_TIME: &str = "the safety floor asks every time";
 /// What `p` says on a read or web grant.
 pub const NO_PROJECT_RULE: &str = "no project rule for this · s keeps it for the session";
 
+/// What `p` says on the ask before running a script this session wrote.
+pub const NO_PROJECT_SCRIPT: &str =
+    "no project rule for a script this session wrote · s keeps it while it stays the same";
+
+/// What `s` says after it kept a session-written script's run.
+pub fn script_kept_line(file: &Path) -> String {
+    format!(
+        "allowed · {} is kept while the command and the file are unchanged and nothing but reading has happened since",
+        file.display()
+    )
+}
+
 /// What `s` or `p` says on an ask that is answered once (a plan gate, a
 /// team member's ask, a harness question).
 pub const ONCE_ONLY: &str = "this ask is answered once · y or n";
@@ -75,6 +87,10 @@ pub enum SessionPlan {
     /// The floor's `secret-read` ask on a credential file inside the
     /// workspace: keep that one file for the session and allow.
     SecretFile,
+    /// The ask before running a script this session wrote: keep the
+    /// user's answer for that exact run (file, bytes, folder, command
+    /// line) and allow.
+    Script,
 }
 
 /// `s` on an ask: what it does, or why it cannot. A session setting
@@ -145,6 +161,7 @@ fn session_plan_inner(info: &AskInfo) -> Result<SessionPlan, String> {
     let key = &info.key;
     match &info.origin {
         AskOrigin::Floor => Err(FLOOR_EVERY_TIME.to_string()),
+        AskOrigin::ScriptGrant => Ok(SessionPlan::Script),
         AskOrigin::Behaviour(r) => Err(behaviour_every_time(*r)),
         AskOrigin::ReadGrant | AskOrigin::WebGrant => Ok(SessionPlan::Grant),
         AskOrigin::WriteGrant => Ok(SessionPlan::Folder),
@@ -323,6 +340,7 @@ pub fn project_plan(
     let key = &info.key;
     let (when, at) = match &info.origin {
         AskOrigin::Floor => return Err(FLOOR_EVERY_TIME.to_string()),
+        AskOrigin::ScriptGrant => return Err(NO_PROJECT_SCRIPT.to_string()),
         AskOrigin::Behaviour(r) => return Err(behaviour_every_time(*r)),
         AskOrigin::ReadGrant
         | AskOrigin::WebGrant
@@ -751,6 +769,35 @@ mod tests {
         let e = project_plan(ws.path(), &f, &Policy::default().rules).unwrap_err();
         assert_eq!(e, FLOOR_EVERY_TIME);
         assert!(!ws.path().join(POLICY_FILE).exists());
+    }
+
+    #[test]
+    fn a_session_written_script_is_kept_by_s_and_never_by_p() {
+        let i = info(AskOrigin::ScriptGrant, "bash");
+        assert!(offers(&i));
+        assert_eq!(session_plan(&i), Ok(SessionPlan::Script));
+        let ws = tempfile::tempdir().unwrap();
+        let e = project_plan(ws.path(), &i, &Policy::default().rules).unwrap_err();
+        assert_eq!(e, NO_PROJECT_SCRIPT);
+        assert!(!ws.path().join(POLICY_FILE).exists());
+        assert!(crate::remote::remote_origin(&AskOrigin::ScriptGrant).is_none());
+        // Never posted to the phone, whatever `[remote] include` says.
+        let all = govrun_core::remote::RemoteSettings {
+            enabled: true,
+            include: vec![
+                govrun_core::remote::RemoteOrigin::Policy,
+                govrun_core::remote::RemoteOrigin::App,
+                govrun_core::remote::RemoteOrigin::Hook,
+                govrun_core::remote::RemoteOrigin::Session,
+            ],
+            channel: String::new(),
+            url: String::new(),
+            answers_url: String::new(),
+            token_env: None,
+            answer_token_env: None,
+            wait: std::time::Duration::from_secs(1),
+        };
+        assert!(!crate::remote::forwards(&all, &AskOrigin::ScriptGrant));
     }
 
     #[test]

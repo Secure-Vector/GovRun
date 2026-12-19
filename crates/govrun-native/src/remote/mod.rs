@@ -115,6 +115,7 @@ pub fn remote_origin(origin: &AskOrigin) -> Option<RemoteOrigin> {
         // A behaviour rule's ask is about this session's own work: it is
         // answered here, like the floor's.
         AskOrigin::Floor
+        | AskOrigin::ScriptGrant
         | AskOrigin::ReadGrant
         | AskOrigin::SecretGrant
         | AskOrigin::WriteGrant

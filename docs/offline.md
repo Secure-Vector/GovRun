@@ -67,7 +67,7 @@ With npm, install from a package tarball you copied over and set `GOVRUN_BINARY_
 ## What this does not cover
 
 - Other engines (Claude Code, Codex, Gemini CLI, OpenCode) run through the launcher with their own network behaviour. Leave the launcher off.
-- A shell command the agent runs is checked by the safety floor: a new host asks, and the egress list is read. There is no operating system sandbox under it in 0.1.0, so a command the floor does not recognise can still open a connection.
+- A shell command the agent runs is checked by the safety floor: a new host asks, and the egress list is read. There is no operating system sandbox under it yet, so a command the floor does not recognise can still open a connection.
 - With the SecureVector app running, each tool call goes to it; what the app sends on is set in the app.
 - A person at the keyboard can run anything.
 

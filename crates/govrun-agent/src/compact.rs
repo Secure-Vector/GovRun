@@ -209,6 +209,7 @@ impl Agent {
             system: vec![SystemBlock {
                 text: FOCUS_INSTRUCTIONS.to_string(),
                 cache: false,
+                tail: false,
             }],
             messages: vec![Message::user_text(format!("Topic: {topic}\n\n{body}"))],
             tools: Vec::new(),

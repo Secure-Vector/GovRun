@@ -57,6 +57,27 @@ pub struct ChangedFile {
     pub protected: bool,
 }
 
+/// How a [`EventKind::NetworkDestination`] is known: a connection the
+/// harness made or saw, or a destination the call named before it ran
+/// (what the call then connected to is not seen).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DestSource {
+    #[default]
+    Connected,
+    Named,
+}
+
+impl DestSource {
+    pub fn is_connected(&self) -> bool {
+        *self == DestSource::Connected
+    }
+
+    pub fn is_named(&self) -> bool {
+        *self == DestSource::Named
+    }
+}
+
 /// The outcome of a tool-permission check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -295,6 +316,12 @@ pub enum EventKind {
         host: String,
         port: u16,
         initiator: String,
+        /// Whether the harness saw the connection (fetch, a remote MCP
+        /// server) or only read the destination in the call's words (a
+        /// shell command, an MCP argument). Absent on connected rows and
+        /// in older records.
+        #[serde(default, skip_serializing_if = "DestSource::is_connected")]
+        source: DestSource,
     },
     SubagentSpawned {
         child_task_id: Uuid,
@@ -729,6 +756,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_0_1_0_destination_row_parses_as_connected_and_a_named_one_round_trips() {
+        let old =
+            r#"{"type":"network_destination","host":"docs.rs","port":443,"initiator":"fetch"}"#;
+        let k: EventKind = serde_json::from_str(old).unwrap();
+        assert!(matches!(
+            k,
+            EventKind::NetworkDestination { ref host, port: 443, source: DestSource::Connected, .. }
+                if host == "docs.rs"
+        ));
+        // A connected row is written as 0.1.0 wrote it.
+        assert_eq!(serde_json::to_string(&k).unwrap(), old);
+        let named = EventKind::NetworkDestination {
+            host: "example.com".to_string(),
+            port: 443,
+            initiator: "bash".to_string(),
+            source: DestSource::Named,
+        };
+        let text = serde_json::to_string(&named).unwrap();
+        assert!(text.contains(r#""source":"named""#), "{text}");
+        let back: EventKind = serde_json::from_str(&text).unwrap();
+        assert!(matches!(
+            back,
+            EventKind::NetworkDestination {
+                source: DestSource::Named,
+                ..
+            }
+        ));
+    }
+
+    #[test]
     fn default_names_come_from_the_prompt_then_the_workspace() {
         assert_eq!(
             default_agent_name(Some("  fix the login bug in auth.rs please"), "/w/app"),
@@ -918,6 +975,7 @@ mod tests {
                     host: "api.anthropic.com".to_string(),
                     port: 443,
                     initiator: "govrun".to_string(),
+                    source: DestSource::Connected,
                 },
             },
             Event {

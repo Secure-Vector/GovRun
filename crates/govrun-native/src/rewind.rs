@@ -43,6 +43,29 @@ pub struct RewindPlan {
     pub item: usize,
 }
 
+/// Why `/clear` or `/rewind` cannot run now, naming the key that works:
+/// `None` when nothing is running. `ask` is `Some(is_question)` while an
+/// ask is open.
+pub(crate) fn busy_line_for(
+    running: bool,
+    ask: Option<bool>,
+    awaiting: u32,
+) -> Option<&'static str> {
+    // Ctrl-C stops a running turn (Esc ends only a limit wait); an ask
+    // with no turn running is answered; other work ends on its own.
+    if running {
+        Some("stop the turn first (Ctrl-C)")
+    } else if ask == Some(true) {
+        Some("answer the question first")
+    } else if ask.is_some() {
+        Some("answer the ask first (y or n)")
+    } else if awaiting > 0 {
+        Some("still finishing the last command · try again in a moment")
+    } else {
+        None
+    }
+}
+
 /// The row the transcript shows after a rewind.
 pub fn rewound_line(r: &Rewound) -> String {
     let mut parts = vec![format!("rewound to before turn {}", r.to_turn)];
@@ -142,10 +165,9 @@ impl Harness {
             Some("rewind: nobody to rewind for".to_string())
         } else if !self.standalone && !self.adopted {
             Some("rewind: this session is a launcher's child · children end instead".to_string())
-        } else if self.pane.running || self.pane.ask.is_some() || self.awaiting > 0 {
-            Some("stop the turn first (Esc)".to_string())
         } else {
-            None
+            busy_line_for(self.pane.running, self.pane.ask_kind(), self.awaiting)
+                .map(str::to_string)
         };
         if let Some(why) = refuse {
             say(self, why);
@@ -308,6 +330,44 @@ mod tests {
         assert_eq!(
             rewound_line(&none),
             "rewound to before turn 4 · no file changes · the model forgets turn 4"
+        );
+    }
+}
+
+#[cfg(test)]
+mod busy_tests {
+    use super::busy_line_for;
+
+    #[test]
+    fn the_busy_line_names_the_key_that_works_there() {
+        // A running turn stops with Ctrl-C (Esc only ends a limit wait).
+        assert_eq!(
+            busy_line_for(true, None, 0),
+            Some("stop the turn first (Ctrl-C)")
+        );
+        assert_eq!(
+            busy_line_for(true, Some(false), 1),
+            Some("stop the turn first (Ctrl-C)")
+        );
+        // An ask with no turn running is answered, not stopped.
+        assert_eq!(
+            busy_line_for(false, Some(false), 0),
+            Some("answer the ask first (y or n)")
+        );
+        // Work beside the turn ends on its own.
+        assert_eq!(
+            busy_line_for(false, None, 2),
+            Some("still finishing the last command · try again in a moment")
+        );
+        assert_eq!(busy_line_for(false, None, 0), None);
+        // A question is answered in words.
+        assert_eq!(
+            busy_line_for(false, Some(true), 0),
+            Some("answer the question first")
+        );
+        assert_eq!(
+            busy_line_for(false, Some(false), 0),
+            Some("answer the ask first (y or n)")
         );
     }
 }

@@ -1,6 +1,7 @@
 //! Images in the agent's context: the user's attachments, staged by the
 //! pane and sent with the next turn's text, and images the `read` tool
-//! returned. Both pass the same limits (per turn, per session), are
+//! returned. Both pass the same limits (most held at once, per session;
+//! the oldest held gives way to a new one), are
 //! audited (path, bytes, SHA-256, media type and source, never the bytes)
 //! and are counted into the context estimate. An image read from the
 //! repository is untrusted input: its result line is fenced and marked
@@ -18,7 +19,8 @@ use crate::observer::NoteKind;
 pub struct ImageConfig {
     /// False turns off attachments and image reads.
     pub enabled: bool,
-    /// The most images sent in one turn.
+    /// The most images held in the conversation at once (`per_turn` in
+    /// the user config): a new one makes the oldest give way.
     pub per_turn: u32,
     /// The most images sent in one session.
     pub per_session: u32,
@@ -30,7 +32,7 @@ pub const SEND_BYTES_MAX: usize = 20_000_000;
 /// The most image blocks one request carries (Bedrock's cap).
 pub const SEND_BLOCKS_MAX: usize = 20;
 
-/// Defaults: on, 5 per turn, 20 per session.
+/// Defaults: on, 5 held at once, 20 per session.
 pub const PER_TURN: u32 = 5;
 pub const PER_SESSION: u32 = 20;
 
@@ -75,9 +77,9 @@ pub(crate) struct ImageState {
 
 /// The notice when an image is over a limit.
 pub fn over_limit_line(path: &str, per_turn: bool, limit: u32) -> String {
-    let what = if per_turn { "turn" } else { "session" };
+    let what = if per_turn { "held" } else { "per session" };
     format!(
-        "image not sent: {path} · over the limit of {limit} images per {what} ([images] in the user config)"
+        "image not sent: {path} · over the limit of {limit} images {what} ([images] in the user config)"
     )
 }
 
@@ -130,8 +132,8 @@ impl Agent {
         self.images.sent
     }
 
-    /// Why one more image cannot be sent now (`used` this turn), or
-    /// `None` when it can.
+    /// Why one more image cannot be sent now (`used` already in the same
+    /// message), or `None` when it can.
     pub(crate) fn image_limit(&self, path: &str, used: u32) -> Option<String> {
         let c = self.images.cfg;
         if used >= c.per_turn {
@@ -152,6 +154,19 @@ impl Agent {
             data: p.image.data.clone(),
             tokens: estimate_tokens(self.model.api.name(), p.width, p.height),
             dropped: false,
+            room: false,
+        }
+    }
+
+    /// Makes room for `incoming` new images under the most held: the
+    /// oldest images in the conversation give way, each a hint.
+    pub(crate) fn make_room_for_images(&mut self, incoming: usize) {
+        let held = self.images.cfg.per_turn as usize;
+        for name in self.ledger.make_room(held, incoming) {
+            self.observer.note(
+                NoteKind::Hint,
+                &format!("image dropped to make room: {name} · {held} held at most ([images] in the user config)"),
+            );
         }
     }
 
@@ -202,6 +217,7 @@ impl Agent {
             used += 1;
         }
         if !out.is_empty() {
+            self.make_room_for_images(out.len());
             self.ledger.attach_images(id, out);
         }
         used

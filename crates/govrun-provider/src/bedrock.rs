@@ -1280,7 +1280,13 @@ impl Provider for BedrockProvider {
                             && !emitted
                             && attempt < self.retry.max_retries =>
                     {
-                        tokio::time::sleep(transport::backoff(&self.retry, attempt, None)).await;
+                        let wait = transport::backoff(&self.retry, attempt, None);
+                        // Throttling's wait is said on the state line
+                        // (same wait, same count as without it).
+                        if matches!(e, ProviderError::RateLimited { .. }) {
+                            sink.retrying(attempt + 1, self.retry.max_retries, wait);
+                        }
+                        tokio::time::sleep(wait).await;
                         attempt += 1;
                     }
                     Err(e) => return Err(e),

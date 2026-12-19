@@ -333,8 +333,16 @@ pub fn render_summary(
             EventKind::ChangeSet { files: changed } => {
                 files.extend(changed.iter().map(|f| f.path.clone()));
             }
-            EventKind::NetworkDestination { host, .. } => {
-                let host = sanitize(host);
+            EventKind::NetworkDestination { host, source, .. } => {
+                // A destination only named in a call reads as named; one
+                // on this machine as local.
+                let host = if govrun_core::config::is_local_host(host) {
+                    format!("{} (local)", sanitize(host))
+                } else if source.is_named() {
+                    format!("{} (named)", sanitize(host))
+                } else {
+                    sanitize(host)
+                };
                 if !hosts.contains(&host) {
                     hosts.push(host);
                 }
@@ -648,6 +656,7 @@ mod tests {
                     host: "api.example.com".to_string(),
                     port: 443,
                     initiator: "govrun".to_string(),
+                    source: Default::default(),
                 },
             ),
             ev(t, verdict(VerdictKind::Allow)),
@@ -893,6 +902,25 @@ mod tests {
              flags: 2 (1 critical, 0 high)"
         );
         assert_eq!(out, expected);
+    }
+
+    #[test]
+    fn a_local_destination_reads_as_local_in_the_receipt() {
+        let (t, mut events) = fixture();
+        events.push(ev(
+            t,
+            EventKind::NetworkDestination {
+                host: "127.0.0.1".to_string(),
+                port: 8766,
+                initiator: "mcp".to_string(),
+                source: govrun_core::DestSource::Named,
+            },
+        ));
+        let out = render_summary(&events, EngineId::Native, "full", "active", false);
+        assert!(
+            out.contains("network: api.example.com, 127.0.0.1 (local)"),
+            "{out}"
+        );
     }
 
     #[test]

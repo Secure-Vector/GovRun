@@ -4161,3 +4161,456 @@ fn a_stream_name_with_a_path_after_it_is_judged_as_a_path() {
         assert_eq!(bash(cmd), None, "{cmd}");
     }
 }
+
+// ---- sed scripts are programs, not paths -------------------------------------
+
+/// The live command: two seds, one script holding `$`, the output sent to
+/// the temp folder, then `node --check`. The temp folder is this host's
+/// (`/tmp` is none on Windows), quoted so a Windows path keeps its
+/// backslashes.
+fn sed_live() -> String {
+    let out = std::env::temp_dir().join("gr_game.js");
+    let out = out.display();
+    format!(
+        "cd /ws/repo && sed -n '/<script>/,/<\\/script>/p' index.html | sed '1d;$d' > '{out}' && node --check '{out}' && echo SYNTAX_OK"
+    )
+}
+
+/// A sed script is a program sed reads, never a file it writes: `1d;$d`
+/// is not a path the floor cannot place. Without `-i` sed writes nothing
+/// itself; with `-i` the files after the script are written in place.
+#[test]
+fn a_sed_script_is_not_a_write_target() {
+    let env = Env::new();
+    let hit = run_line(&env, &sed_live());
+    assert!(
+        hit.as_ref()
+            .is_none_or(|h| h.auto_allowed() && !h.reason().contains("1d;$d")),
+        "{hit:?}"
+    );
+    for cmd in [
+        "sed '1d;$d' in.txt",
+        "sed -n '1d;$d' in.txt",
+        "sed -E 's/(a|b)$/x/' f.txt",
+        "sed -n -E '/^x$/p' f.txt",
+        "sed -e 's/a$/b/' -e '1d' f.txt",
+        "sed -e s/a/b/ -e 1d f.txt",
+        "sed --expression='$d' f.txt",
+        "sed --expression '$d' f.txt",
+        "sed -ne '$p' f.txt",
+        "sed '$!N;s/\\n/ /' f.txt",
+        "sed -n '/<script>/,/<\\/script>/p' index.html",
+        "sed '/^$/d;s/x$/y/g' f.txt > out.txt",
+        "sed -i 's/a$/b/' f.txt",
+        "sed -i.bak '$d' f.txt",
+        "sed -i '' 's/a$/b/' f.txt",
+        "sed --in-place=.orig -e '$d' f.txt",
+        "sed -i -e '$d' -e 's/a$/b/' f.txt g.txt",
+        "gsed -i 's/a$/b/' f.txt",
+    ] {
+        assert_eq!(run_line(&env, cmd), None, "{cmd}");
+    }
+    // With `-i` the files are still writes: outside, protected, startup.
+    want_outside(&env, "sed -i 's/a$/b/' ~/x.txt");
+    want_outside(&env, "sed -i '' 's/a$/b/' ~/x.txt");
+    want_outside(&env, "sed -i -e '$d' ../x.txt");
+    want_protected(&env, "sed -i 's/x/y/' /etc/hosts");
+    want_protected(&env, "sed -i -E 's/x$/y/' /etc/hosts");
+    // BSD's `-l` takes no value: the `-i` after it still counts.
+    want_protected(&env, "sed -l -i 's/x/y/' /etc/hosts");
+    want_protected(&env, "sed -l 80 -i 's/x/y/' /etc/hosts");
+    // An option the floor does not know is read as a flag, never as
+    // taking the next word.
+    want_protected(&env, "sed --posix -i 's/x/y/' /etc/hosts");
+    assert_eq!(
+        cat(run_line(&env, "sed -i 's/x/y/' ~/.ssh/config")),
+        Some(Category::ProtectedWrite)
+    );
+    assert_eq!(
+        cat(run_line(&env, "sed -i s/a/b/ .govrun/policy.toml")),
+        Some(Category::PolicyTamper)
+    );
+    assert_eq!(
+        cat(run_line(&env, "sed -i '$d' .govrun/policy.toml")),
+        Some(Category::PolicyTamper)
+    );
+    // A file the floor cannot place, edited in place, still asks and is
+    // never answered by auto-approve.
+    let hit = run_line(&env, "sed -i 's/a/b/' $SOMEWHERE/x.txt").expect("asks");
+    assert_eq!(hit.category(), Category::OpaqueCommand);
+    assert!(!hit.auto_allowed(), "{hit:?}");
+    // A script that writes a file or runs one is read as before: every
+    // operand stays a target, so one the floor cannot place still asks.
+    for cmd in [
+        "sed -n '$w out.txt' $SOMEWHERE/x",
+        "sed 's/a$/b/w out.txt' $SOMEWHERE/x",
+        "sed 's/a$/b/e' $SOMEWHERE/x",
+        "sed '$e date' $SOMEWHERE/x",
+        "sed '1W out' $SOMEWHERE/x",
+        "sed -f s.sed $SOMEWHERE/x",
+    ] {
+        let hit = run_line(&env, cmd).unwrap_or_else(|| panic!("{cmd}: passed"));
+        assert_eq!(hit.category(), Category::OpaqueCommand, "{cmd}");
+        assert!(!hit.auto_allowed(), "{cmd}: {hit:?}");
+    }
+    for cmd in ["sed -n '$w /etc/x' f.txt", "sed '1d;$e rm -rf ~' f.txt"] {
+        let hit = run_line(&env, cmd).unwrap_or_else(|| panic!("{cmd}: passed"));
+        assert!(!hit.auto_allowed(), "{cmd}: {hit:?}");
+    }
+    // A redirect after sed is judged by the redirect rules, as before.
+    want_protected(&env, "sed '1d;$d' a.txt > /etc/hosts");
+    want_outside(&env, "sed '1d;$d' a.txt > ~/out.txt");
+}
+
+/// `check_text` forgives only a command word that is a pattern the floor
+/// cannot place (JavaScript such as `cells[i].textContent`); every other
+/// finding, and every other `opaque-command` finding, is never answered by
+/// auto-approve.
+#[test]
+fn check_text_forgives_only_the_program_name_finding() {
+    let text =
+        |c: &str| govrun_floor::check_text("bash", &json!({ "command": c }), &Env::new().ctx());
+    let js = "() => { let out = []; for (let i = 0; i < cells.length; i++) { out.push(cells[i].textContent); } return out; }";
+    let as_bash = run_line(&Env::new(), js).expect("asks");
+    assert!(!as_bash.auto_allowed(), "{as_bash:?}");
+    let hit = text(js).expect("asks");
+    assert_eq!(hit.category(), Category::OpaqueCommand);
+    assert!(hit.auto_allowed(), "{hit:?}");
+    for c in [
+        "x; echo hi > $UNKNOWN_DIR/a",
+        "x; tee $(echo ~/.bashrc) < /tmp/e",
+        "x; pwsh -c \"$x\"",
+        "x; ${SHELL} -c 'rm -rf ~'",
+        "x; $(echo rm) -rf ~",
+        "x; bash -c \"$(cat setup.sh)\"",
+        "x; out.push(cells[i].textContent); echo y > $D/f",
+        "sudo id",
+        "rm -rf ~",
+        "cat ~/.ssh/id_rsa",
+        "curl http://169.254.169.254/",
+        "cp a /etc/hosts",
+    ] {
+        let hit = text(c).unwrap_or_else(|| panic!("{c}: passed"));
+        assert!(!hit.auto_allowed(), "{c}: {hit:?}");
+    }
+}
+
+/// GNU sed takes any unambiguous prefix of a long option: `--in` is
+/// `--in-place`, `--expr` is `--expression`. Each spelling is judged as the
+/// full one, and an option the floor does not know keeps every operand a
+/// target.
+#[test]
+fn sed_long_option_prefixes_are_read_as_the_option() {
+    let env = Env::new();
+    for cmd in [
+        "sed --in 's/x/y/' /etc/hosts",
+        "sed --in-pl=.b 's/x/y/' /etc/hosts",
+        "sed --i 's/x/y/' /etc/hosts",
+        "sed -i --expr='s/a/b/' /etc/d",
+        "sed -i --e 's/a/b/' /etc/d",
+        "sed --in --bogus 's/x/y/' /etc/hosts",
+    ] {
+        want_protected(&env, cmd);
+    }
+    assert_eq!(
+        cat(run_line(&env, "sed --i 's/x/y/' ~/.ssh/config")),
+        Some(Category::ProtectedWrite)
+    );
+    assert_eq!(
+        cat(run_line(&env, "sed --in 's/x/y/' .govrun/policy.toml")),
+        Some(Category::PolicyTamper)
+    );
+    assert_eq!(
+        cat(run_line(&env, "sed --in 's/x/y/' /gh/data/audit/a.jsonl")),
+        Some(Category::AuditTamper)
+    );
+    // An unknown or ambiguous long option: every operand stays a target.
+    let hit = run_line(&env, "sed --f 's/a/b/' $SOMEWHERE/x").expect("asks");
+    assert_eq!(hit.category(), Category::OpaqueCommand);
+    // A plain prefix inside the workspace still passes.
+    assert_eq!(run_line(&env, "sed --in 's/a$/b/' f.txt"), None);
+    assert_eq!(run_line(&env, "sed -n --expr='$p' f.txt"), None);
+}
+
+/// A sed script that writes a file or runs a command (`w`, `W`, `e`, the
+/// `s///w` and `s///e` flags, a `-f` script file) asks, and auto-approve
+/// never answers it; a file `r` or `R` reads gets the credential check.
+#[test]
+fn a_sed_script_that_writes_or_runs_asks_and_r_reads_are_checked() {
+    let env = Env::new();
+    for cmd in [
+        "sed -n 'w /etc/hosts' a.txt",
+        "sed 's/x/y/w ~/.zshrc' a.txt",
+        "sed 'e rm -rf ~' a.txt",
+        "sed '1e rm -rf ~' a.txt",
+        "sed 's/x/y/e' a.txt",
+        "sed -f s.sed a.txt",
+        "sed --file=s.sed a.txt",
+        "sed -n '/x/W out.txt' a.txt",
+        "sed -i 's/x/y/w log' a.txt",
+        // The script is a program, never a path: an address that reads
+        // like a system folder (or, on Windows, `/x/` like a drive) is
+        // not a write there.
+        "sed -n '/etc/W out.txt' a.txt",
+        "sed -n '/c/w out.txt' a.txt",
+    ] {
+        let hit = run_line(&env, cmd).unwrap_or_else(|| panic!("{cmd}: passed"));
+        assert_eq!(hit.category(), Category::OpaqueCommand, "{cmd}: {hit:?}");
+        assert!(!hit.auto_allowed(), "{cmd}: {hit:?}");
+    }
+    for cmd in ["sed 'r ~/.ssh/id_rsa' a.txt", "sed '1R .env' a.txt"] {
+        assert_eq!(
+            cat(run_line(&env, cmd)),
+            Some(Category::SecretRead),
+            "{cmd}"
+        );
+    }
+    // Reading an ordinary file, or a word holding `w` or `e` as text.
+    for cmd in [
+        "sed 'r header.txt' a.txt",
+        "sed 's/hello/world/' a.txt",
+        "sed -e 's/we/ew/g' a.txt",
+    ] {
+        assert_eq!(run_line(&env, cmd), None, "{cmd}");
+    }
+}
+
+/// A redirect whose target is a command substitution writes a file the
+/// floor cannot place (`> $(echo ~/.zshrc)`): it asks, never answered by
+/// auto-approve, where it used to pass unseen.
+#[test]
+fn a_substitution_as_a_redirect_target_asks() {
+    for cmd in [
+        "echo evil >> $(echo ~/.zshrc)",
+        "x; echo 'enforce=false' > $(echo .govrun)/policy.toml",
+        "echo x > `echo ~/.bashrc`",
+    ] {
+        let hit = bash(cmd).unwrap_or_else(|| panic!("{cmd}: passed"));
+        assert!(!hit.auto_allowed(), "{cmd}: {hit:?}");
+    }
+    // A substitution elsewhere is a word, as before.
+    assert_eq!(bash("echo $(date) > out.txt"), None);
+    assert_eq!(bash("diff <(ls a) <(ls b)"), None);
+}
+
+/// Several `-e` scripts are one program joined by newlines; a label ends
+/// at a blank or `;`; a program the reader cannot fully parse asks.
+#[test]
+fn sed_programs_are_joined_and_unparsed_ones_ask() {
+    let env = Env::new();
+    for cmd in [
+        "sed -n ':a w ~/.bashrc' f",
+        "sed -n 'b x w ~/.bashrc' f",
+        "sed -e 'sa1ab\\' -e 'aw ~/.bashrc' f",
+        "sed 'v' f",
+        "sed 's/a/b' f",
+    ] {
+        let hit = run_line(&env, cmd).unwrap_or_else(|| panic!("{cmd}: passed"));
+        assert!(!hit.auto_allowed(), "{cmd}: {hit:?}");
+    }
+    for cmd in [
+        "sed '1d;$d' f",
+        "sed -n '1,5p' f",
+        "sed 's/a/b/g' f",
+        "sed -e ':a' -e 'N;$!ba' -e 's/\\n/ /g' f",
+        "sed -n '/x/{p;q}' f",
+    ] {
+        assert_eq!(run_line(&env, cmd), None, "{cmd}");
+    }
+}
+
+/// A wrapper's own options are passed over: the program it runs is
+/// judged (`timeout 5 python3 -c …`); awk's program operand is inline
+/// code, asked about when it runs a command.
+#[test]
+fn command_position_reads_through_wrappers_and_awk() {
+    for c in [
+        "timeout 5 python3 -c 'print(1)'",
+        "env -i python3 -c 'print(1)'",
+        "/usr/bin/env python3 -c 'print(1)'",
+        "nice -n 5 python3 -c 'print(1)'",
+        "stdbuf -oL python3 -c 'print(1)'",
+        "xargs -0 python3 -c 'print(1)'",
+        "sudo -u root python3 -c 'print(1)'",
+        "/usr/bin/timeout -s KILL 5 node -e 'x'",
+        "awk 'BEGIN { system(\"rm -rf ~\") }'",
+        "awk '{ print | \"sh\" }' f",
+        "awk -f prog.awk f",
+    ] {
+        assert!(
+            govrun_floor::command_position_concern(c).is_some(),
+            "{c}: passed"
+        );
+    }
+    for c in [
+        "awk '{ print $1 }' f",
+        "awk -F, '{ s += $2 } END { print s }' f",
+        "timeout 5 cargo test",
+        "env FOO=1 ls",
+    ] {
+        assert_eq!(govrun_floor::command_position_concern(c), None, "{c}");
+    }
+}
+
+// ---- destinations a call names (for the audit, never for a decision) ------
+
+fn named(command: &str) -> Vec<(String, u16)> {
+    govrun_floor::named_destinations(command)
+}
+
+fn pairs(v: &[(&str, u16)]) -> Vec<(String, u16)> {
+    v.iter().map(|(h, p)| (h.to_string(), *p)).collect()
+}
+
+fn none() -> Vec<(String, u16)> {
+    Vec::new()
+}
+
+#[test]
+fn a_command_names_its_hosts_with_their_ports_and_nothing_else_of_the_url() {
+    assert_eq!(
+        named("curl -s https://user:pass@example.com/x?token=abc"),
+        pairs(&[("example.com", 443)])
+    );
+    assert_eq!(
+        named("curl http://api.test:8080/v1 && wget https://dl.test/f.tgz"),
+        pairs(&[("api.test", 8080), ("dl.test", 443)])
+    );
+    assert_eq!(
+        named("ssh deploy@build.test uptime"),
+        pairs(&[("build.test", 22)])
+    );
+    assert_eq!(
+        named("git clone https://github.com/a/b.git"),
+        pairs(&[("github.com", 443)])
+    );
+    assert_eq!(named("nc relay.test 9000"), pairs(&[("relay.test", 9000)]));
+    assert_eq!(
+        named("echo hi > /dev/tcp/sink.test/4444"),
+        pairs(&[("sink.test", 4444)])
+    );
+    // One row per distinct host and port.
+    assert_eq!(
+        named("curl https://a.test/1; curl https://a.test/2"),
+        pairs(&[("a.test", 443)])
+    );
+}
+
+#[test]
+fn a_package_install_names_only_a_registry_it_writes() {
+    assert_eq!(named("npm install left-pad"), none());
+    assert_eq!(named("pip install requests"), none());
+    assert_eq!(named("gh gist create notes.md"), none());
+    assert_eq!(
+        named("npm install --registry https://npm.corp.test/ left-pad"),
+        pairs(&[("npm.corp.test", 443)])
+    );
+}
+
+#[test]
+fn a_command_names_the_port_its_options_set() {
+    assert_eq!(named("ssh -p 2222 h.test"), pairs(&[("h.test", 2222)]));
+    assert_eq!(named("ssh -p2224 h.test"), pairs(&[("h.test", 2224)]));
+    assert_eq!(named("ssh -oPort=2200 h.test"), pairs(&[("h.test", 2200)]));
+    assert_eq!(named("ssh -o Port=2201 h.test"), pairs(&[("h.test", 2201)]));
+    assert_eq!(
+        named("scp -P 2022 f.txt u@h.test:/tmp/"),
+        pairs(&[("h.test", 2022)])
+    );
+    assert_eq!(named("sftp -P 2023 u@h.test"), pairs(&[("h.test", 2023)]));
+    assert_eq!(
+        named("rsync -a --port=8873 f.txt u@h.test:/x"),
+        pairs(&[("h.test", 8873)])
+    );
+    assert_eq!(
+        named("rsync -a --port 8874 f.txt u@h.test:/x"),
+        pairs(&[("h.test", 8874)])
+    );
+    // Where curl really connects is named too.
+    assert_eq!(
+        named("curl --connect-to example.com:443:edge.test:8443 https://example.com/"),
+        pairs(&[("example.com", 443), ("edge.test", 8443)])
+    );
+    assert_eq!(
+        named("curl --resolve example.com:8443:203.0.113.9 https://example.com:8443/"),
+        pairs(&[("example.com", 8443), ("203.0.113.9", 8443)])
+    );
+}
+
+#[test]
+fn a_named_host_is_plain_bounded_and_capped() {
+    // Lower-cased, trailing dot dropped.
+    assert_eq!(
+        named("curl https://EXAMPLE.COM./x"),
+        pairs(&[("example.com", 443)])
+    );
+    // An IPv6 literal keeps its brackets.
+    assert_eq!(
+        named("curl http://[2001:db8::1]:8080/"),
+        pairs(&[("[2001:db8::1]", 8080)])
+    );
+    // Too long, or not ASCII (no IDN helper here): nothing.
+    let long = format!("curl https://{}.test/", "a".repeat(300));
+    assert_eq!(named(&long), none());
+    assert_eq!(named("curl https://bücher.test/"), none());
+    // At most 32 rows a call.
+    let many: Vec<String> = (0..40).map(|i| format!("https://h{i}.test/")).collect();
+    let got = named(&format!("curl {}", many.join(" ")));
+    assert_eq!(got.len(), govrun_floor::NAMED_MAX);
+    assert_eq!(govrun_floor::NAMED_MAX, 32);
+}
+
+#[test]
+fn a_command_without_a_named_host_names_nothing() {
+    for c in [
+        "ls -la",
+        "cargo test",
+        "curl http://localhost:3000/health",
+        "curl http://127.0.0.1:8080/",
+        "curl $URL",
+        "git push origin main",
+        "echo example.com",
+    ] {
+        assert_eq!(named(c), none(), "{c}");
+    }
+}
+
+#[test]
+fn an_argument_names_urls_scp_specs_and_ip_ports_but_not_file_names() {
+    let hosts = govrun_floor::hosts_in;
+    assert_eq!(
+        hosts("open https://user:pass@example.com/x?token=abc please"),
+        pairs(&[("example.com", 443)])
+    );
+    assert_eq!(hosts("http://plain.test/a"), pairs(&[("plain.test", 80)]));
+    assert_eq!(hosts("wss://ws.test/feed"), pairs(&[("ws.test", 443)]));
+    assert_eq!(hosts("ssh://h.test:2222/x"), pairs(&[("h.test", 2222)]));
+    assert_eq!(
+        hosts("git@github.com:a/b.git"),
+        pairs(&[("github.com", 22)])
+    );
+    assert_eq!(hosts("db at 10.0.0.5:5432"), pairs(&[("10.0.0.5", 5432)]));
+    assert_eq!(hosts("[2001:db8::1]:443"), pairs(&[("[2001:db8::1]", 443)]));
+    for t in [
+        "README.md",
+        "src/main.rs:12",
+        "main.rs:12",
+        "db.internal.test:5432",
+        "Button.vue:10",
+        "App.Main:42",
+        "x.scala:4",
+        "12:30",
+        "1.2.3:4",
+        "16:9",
+        "me@example.com",
+        r"C:\x",
+        "version 1.2.3",
+        "http://localhost:9000/x",
+        "localhost:9000",
+        "file:///etc/hosts",
+        "postgres://db.test:5432/x",
+        "a plain sentence.",
+    ] {
+        assert_eq!(hosts(t), none(), "{t}");
+    }
+}

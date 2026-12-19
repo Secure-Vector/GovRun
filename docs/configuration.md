@@ -223,7 +223,7 @@ headers_env = ["DOCS_TOKEN"]
 tools = ["search_*"]
 ```
 
-A remote server's host is pinned for that server alone: its address is resolved once when it starts, redirects are never followed, and TLS is always checked. Its calls go through the gate as tool `mcp` with the host on the audit's destination row. `/mcp add`, `/mcp remove`, `/mcp enable` and `/mcp disable` (see the commands reference) write this section for you.
+A remote server's host is pinned for that server alone: its address is resolved once when it starts, redirects are never followed, and TLS is always checked. Its calls go through the gate as tool `mcp` with the host on the audit's destination row, and show on screen as `mcp <server> · <tool>`. `/mcp add`, `/mcp remove`, `/mcp enable` and `/mcp disable` (see the commands reference) write this section for you.
 
 ### MCP servers the agent proposes
 
@@ -380,7 +380,7 @@ Images you attach and images the agent reads.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `enabled` | boolean | `true` | `false` turns off `@image`, Ctrl+V attachments and image reads (`read` then returns one line saying so). |
-| `per_turn` | integer | `5` | The most images sent in one turn; past it an image is not sent and a notice says so. |
+| `per_turn` | integer | `5` | The most images held in the conversation at once; a new image replaces the oldest with `[image dropped to make room: <name>]`. A message's own attachments past it are not sent and a notice says so. |
 | `per_session` | integer | `20` | The most images sent in one session. |
 
 ```toml

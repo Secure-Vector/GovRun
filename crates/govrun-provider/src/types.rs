@@ -138,6 +138,11 @@ impl Message {
 pub struct SystemBlock {
     pub text: String,
     pub cache: bool,
+    /// A short block sent after everything else that never moves a cache
+    /// breakpoint (uncached; the breakpoints are placed as if it were not
+    /// there).
+    #[serde(default)]
+    pub tail: bool,
 }
 
 /// A tool the model may call.
@@ -296,6 +301,11 @@ pub trait StreamSink: Send {
     /// failed; the provider may retry it. Called once per such attempt so
     /// the caller can record what it cost. The default ignores it.
     fn attempt_failed(&mut self) {}
+
+    /// The provider was rate limited and waits `wait` before retry
+    /// `retry` of `of`. Called before the wait; no stream event. The
+    /// default ignores it.
+    fn retrying(&mut self, _retry: u32, _of: u32, _wait: std::time::Duration) {}
 }
 
 /// A sink that drops every event.

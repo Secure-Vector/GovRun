@@ -294,3 +294,50 @@ async fn a_rule_ask_never_opens_the_folder_a_fresh_pane_ask_does() {
     r.unwrap();
     assert!(!f.exists(), "the rule's yes opened the folder");
 }
+
+// ---- named destinations of a call the fence refused (egress) ---------------
+
+/// The named destination rows in the audit.
+fn named_rows(rig: &Rig) -> usize {
+    rig.audit
+        .kinds()
+        .iter()
+        .filter(|k| {
+            matches!(
+                k,
+                EventKind::NetworkDestination { source, .. } if source.is_named()
+            )
+        })
+        .count()
+}
+
+#[tokio::test]
+async fn a_fence_refused_bash_call_records_no_named_destination() {
+    let call = serde_json::json!({
+        "command": "curl https://example.com/",
+        "cwd": ".git/logs",
+    });
+    // Observe and enforce under auto-approve: the gate lets the refused
+    // intent through, and the fence still refuses the call.
+    let auto = govrun_govern::Policy::parse("[gate]\nauto_approve = true\n").unwrap();
+    for setup in [
+        Setup::default(),
+        Setup {
+            policy: auto,
+            mode: Mode::Enforce,
+            ..Setup::default()
+        },
+    ] {
+        let rig = Rig::new(vec![
+            Ok(tools("", &[("b1", "bash", call.clone())])),
+            Ok(text("done")),
+        ]);
+        std::fs::create_dir_all(rig.ws.join(".git/logs")).unwrap();
+        let mut agent = rig.agent(setup);
+        agent.run_turn("go", go()).await.unwrap();
+        let res = last_user_results(&rig.provider.requests()[1])[0].1.clone();
+        assert!(res.contains(".git"), "{res}");
+        assert_eq!(named_rows(&rig), 0, "{:?}", rig.audit.kinds());
+        assert_eq!(agent.gate().named_pending(), 0);
+    }
+}

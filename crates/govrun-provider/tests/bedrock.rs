@@ -59,10 +59,12 @@ fn full_request() -> Request {
             SystemBlock {
                 text: "L0 rules".into(),
                 cache: true,
+                tail: false,
             },
             SystemBlock {
                 text: "L1 notes".into(),
                 cache: false,
+                tail: false,
             },
         ],
         messages: vec![
@@ -191,6 +193,7 @@ fn no_cache_points_without_a_cached_prefix_and_no_blank_text() {
         system: vec![SystemBlock {
             text: "s".into(),
             cache: false,
+            tail: false,
         }],
         messages: vec![
             Message::user_text("a"),
@@ -928,6 +931,7 @@ fn short_request() -> Request {
         system: vec![SystemBlock {
             text: "be brief".into(),
             cache: false,
+            tail: false,
         }],
         messages: vec![Message::user_text("list files")],
         tools: vec![tool("bash", false)],
@@ -1348,4 +1352,31 @@ async fn models_live_lists_vendors_and_availability_from_the_fake() {
     assert!(!text.contains("enable Amazon models"), "{text}");
     assert!(!text.contains("llama") && !text.contains("titan"), "{text}");
     assert!(!text.contains("nova-micro-v1:0:128k"), "{text}");
+}
+
+/// Records the rate-limit waits the provider announces.
+#[derive(Default)]
+struct WaitSink {
+    waits: Vec<(u32, u32)>,
+}
+
+impl govrun_provider::StreamSink for WaitSink {
+    fn event(&mut self, _e: govrun_provider::StreamEvent) {}
+    fn retrying(&mut self, retry: u32, of: u32, _wait: std::time::Duration) {
+        self.waits.push((retry, of));
+    }
+}
+
+#[tokio::test]
+async fn a_throttling_wait_is_announced_before_the_retry() {
+    let replay = Replay::new(vec![
+        error_response(429, "ThrottlingException", "Too many requests"),
+        error_response(429, "ThrottlingException", "Too many requests"),
+        ok_response(recorded_stream()),
+    ]);
+    let p = provider_on(&replay, None, UserEgressAllow::none()).unwrap();
+    let mut sink = WaitSink::default();
+    p.complete(&short_request(), &mut sink).await.unwrap();
+    assert_eq!(sink.waits, vec![(1, 2), (2, 2)]);
+    assert_eq!(replay.sent().len(), 3);
 }

@@ -5019,6 +5019,27 @@ mod tests {
     }
 
     #[test]
+    fn the_agent_prompts_approve_hint_is_a_real_cli_command() {
+        // The model's instruction names a command the user types in their
+        // own terminal; it must parse as written, with the name filled in.
+        let prompt = govrun_tui::brand::AGENT_PROMPT;
+        let hint = "govrun mcp approve <name>";
+        assert!(prompt.contains(hint), "the prompt lacks `{hint}`");
+        let words: Vec<&str> = hint
+            .split_whitespace()
+            .map(|w| if w == "<name>" { "notes" } else { w })
+            .collect();
+        match Cli::try_parse_from(words).map(|c| c.command) {
+            Ok(Some(Command::Mcp(ext_cli::McpCmd::Approve { name, yes }))) => {
+                assert_eq!(name.as_deref(), Some("notes"));
+                assert!(!yes);
+            }
+            Ok(_) => panic!("`{hint}` parsed as another command"),
+            Err(e) => panic!("`{hint}`: {e}"),
+        }
+    }
+
+    #[test]
     fn the_commands_page_lists_every_pane_command() {
         let page = include_str!("../../../docs/commands.md");
         for (c, _) in govrun_native::slash::COMMANDS {

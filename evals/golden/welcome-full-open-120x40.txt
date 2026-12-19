@@ -1,11 +1,11 @@
- ◆ GovRun Launcher 0.1.0
+ ◆ GovRun Launcher 0.1.1
  ◐ repo   + new
 
  ╭─ ◐ repo · idle ───────────────────────────────────────────────────────────────────╮  ╭ governance ──────────────────╮
  │    •╲     ╱•                                                                      │  │ ◉_◉  idle                    │
  │     ▄█████▄     █▀▀ █▀█ █ █ █▀▄ █ █ █▄ █                                          │  │ 0 recorded · 0 waiting       │
  │    █ ◉ _ ◉ █    █▄█ █▄█ ▀▄▀ █▀▄ █▄█ █ ▀█                                          │  │ ─ Context & Cost ────────────│
- │     ▀█████▀     0.1.0 · harness by SecureVector                                   │  │ claude-sonnet-5              │
+ │     ▀█████▀     0.1.1 · harness by SecureVector                                   │  │ claude-sonnet-5              │
  │                                                                                   │  │ spend $0.00                  │
  │                 n runs other engines beside it                                    │  │ 0 model calls                │
  │                 detection off · install the SecureVector app                      │  │ Context ░░░░░░░░░░ 0%        │

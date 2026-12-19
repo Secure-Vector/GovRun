@@ -365,8 +365,287 @@ impl Context<'_> {
 /// locations and secret files bash targets get; `remember` reads `paths`
 /// and passes only on the memory journal. Every other tool passes.
 pub fn check(tool: &str, input: &Value, ctx: &Context) -> Option<Hit> {
+    let found = findings(tool, input, ctx);
+    // One finding auto-approve never answers keeps the whole call from it,
+    // whatever category the hit shown is.
+    let never_auto = found.iter().any(|(c, r)| bash::is_never_auto(*c, r));
+    pick(&found, ctx, never_auto)
+}
+
+/// [`check`] for text an MCP tool is handed under a key that names no
+/// command, read as a shell line because it might be one (a browser
+/// tool's JavaScript, a query, a note). One finding is forgiven: a word in
+/// command position that is a pattern the floor cannot place
+/// ([`program_name_finding`], `cells[i].textContent`), which in such text
+/// is code, not a program; when it is the only concern, the hit it gives
+/// is one auto-approve may answer. Every other `opaque-command` finding
+/// (a write target it cannot place, an inner shell or interpreter body it
+/// cannot read, `$(…)` in command position, a pipe into a shell) is never
+/// answered by auto-approve, nor is anything [`check`] would keep from it.
+pub fn check_text(tool: &str, input: &Value, ctx: &Context) -> Option<Hit> {
+    let mut found = findings(tool, input, ctx);
+    if tool == "bash"
+        && let Some(cmd) = input.get("command").and_then(Value::as_str)
+        && let Some(why) = command_position_concern(cmd)
+    {
+        found.push((Category::OpaqueCommand, why));
+    }
+    let never_auto = found.iter().any(|(c, r)| {
+        !program_name_finding(*c, r)
+            && (bash::is_never_auto(*c, r) || *c == Category::OpaqueCommand)
+    });
+    pick(&found, ctx, never_auto)
+}
+
+/// Whether `(category, reason)` is the bash reader's finding for a command
+/// word that is a pattern it cannot place, holding no expansion: `runs
+/// cells[i].textContent, a program name the floor cannot place`. A word
+/// with `$` or a backtick (`${SHELL}`, `$(echo rm)`) is never this.
+pub fn program_name_finding(category: Category, reason: &str) -> bool {
+    category == Category::OpaqueCommand
+        && reason
+            .strip_prefix("runs ")
+            .and_then(|r| r.strip_suffix(", a program name the floor cannot place"))
+            .is_some_and(|w| !w.contains(['$', '`']))
+}
+
+/// What a word in command position of `command` hides from the floor, as
+/// one sanitised line: a program held in an expansion (`${SHELL}`,
+/// `$(echo rm)`, `` `x` ``), or a shell or interpreter handed inline code
+/// (`python3 -c …`, `node -e …`, `bash -c …`, `pwsh -Command …`). Variable
+/// assignments and the wrappers `env`, `exec`, `command`, `nohup`, `time`
+/// and `nice` are passed over. Read for text an MCP tool is handed (see
+/// [`check_text`]): a shell call's own `$CC` or `python -c` is the bash
+/// reader's to judge, and code run by an interpreter is not inspected.
+pub fn command_position_concern(command: &str) -> Option<String> {
+    const STARTS: &[&str] = &[
+        ";", "&&", "||", "|", "&", "|&", "(", ")", "{", "}", "\n", "!", "do", "then", "else",
+        "elif",
+    ];
+    // Programs that run the command after their own options.
+    const WRAPPERS: &[&str] = &[
+        "env",
+        "exec",
+        "command",
+        "nohup",
+        "time",
+        "nice",
+        "timeout",
+        "stdbuf",
+        "xargs",
+        "sudo",
+        "doas",
+        "ionice",
+        "chrt",
+        "taskset",
+        "setsid",
+        "unbuffer",
+        "caffeinate",
+        "builtin",
+    ];
+    // Wrapper options that take the next word as their value.
+    const VALUED: &[&str] = &[
+        "-n",
+        "-s",
+        "-k",
+        "-u",
+        "-g",
+        "-c",
+        "-p",
+        "-C",
+        "-I",
+        "-L",
+        "-d",
+        "-a",
+        "-E",
+        "-P",
+        "-S",
+        "--signal",
+        "--kill-after",
+        "--user",
+        "--group",
+        "--adjustment",
+        "--chdir",
+        "--unset",
+    ];
+    const INTERPRETERS: &[&str] = &[
+        "sh",
+        "bash",
+        "zsh",
+        "dash",
+        "ksh",
+        "mksh",
+        "ash",
+        "fish",
+        "python",
+        "python2",
+        "python3",
+        "py",
+        "node",
+        "nodejs",
+        "deno",
+        "bun",
+        "perl",
+        "ruby",
+        "php",
+        "lua",
+        "pwsh",
+        "powershell",
+        "osascript",
+        "rscript",
+        "tclsh",
+        "cmd",
+    ];
+    const AWKS: &[&str] = &["awk", "gawk", "mawk", "nawk"];
+    let assignment = |w: &str| {
+        w.split_once('=').is_some_and(|(k, _)| {
+            !k.is_empty()
+                && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                && !k.starts_with(|c: char| c.is_ascii_digit())
+        })
+    };
+    // `5`, `2.5`, `10s`, `1m`: a wrapper's duration or number.
+    let number = |w: &str| {
+        let t = w.trim_end_matches(['s', 'm', 'h', 'd']);
+        !t.is_empty() && t.chars().all(|c| c.is_ascii_digit() || c == '.')
+    };
+    // `-c`, `-e`, `-lc`, `-pe`, `--eval`, `-Command`, `/c`: inline code.
+    let inline_flag = |w: &str| {
+        let lower = w.to_ascii_lowercase();
+        matches!(
+            lower.as_str(),
+            "--eval" | "--print" | "--command" | "-command" | "-encodedcommand" | "/c" | "/k"
+        ) || lower.strip_prefix('-').is_some_and(|f| {
+            !f.starts_with('-')
+                && !f.is_empty()
+                && f.chars().all(|c| c.is_ascii_alphabetic())
+                && f.contains(['c', 'e', 'p', 'r'])
+        })
+    };
+    let base = |w: &str| {
+        let name = w
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(w)
+            .to_ascii_lowercase();
+        name.trim_end_matches(".exe").to_string()
+    };
+    let words = shell_words(command);
+    let mut at_start = true;
+    let mut in_wrapper = false;
+    let mut i = 0;
+    while i < words.len() {
+        let w = &words[i];
+        i += 1;
+        if STARTS.contains(&w.as_str()) {
+            at_start = true;
+            in_wrapper = false;
+            continue;
+        }
+        if !at_start {
+            continue;
+        }
+        if assignment(w) {
+            continue;
+        }
+        if in_wrapper && (w.starts_with('-') || number(w)) {
+            if VALUED.contains(&w.as_str()) {
+                i += 1;
+            }
+            continue;
+        }
+        let name = base(w);
+        if WRAPPERS.contains(&name.as_str()) {
+            in_wrapper = true;
+            continue;
+        }
+        at_start = false;
+        in_wrapper = false;
+        if w.contains(['$', '`']) {
+            return Some(sanitize(&format!(
+                "runs {w}, a program the shell picks when it runs, which the floor cannot place"
+            )));
+        }
+        let rest: Vec<&String> = words[i..]
+            .iter()
+            .take_while(|x| !STARTS.contains(&x.as_str()))
+            .collect();
+        if AWKS.contains(&name.as_str()) {
+            // The program is the first operand after the options (`-F x`,
+            // `-v a=b`); `-f file` is a program the floor cannot read.
+            let mut j = 0;
+            let mut program = None;
+            while j < rest.len() {
+                let x = rest[j].as_str();
+                if x == "-f" || x.starts_with("-f") && x.len() > 2 || x == "--file" {
+                    return Some(sanitize(&format!(
+                        "{name} runs a program file the floor does not read"
+                    )));
+                }
+                if matches!(x, "-F" | "-v" | "--field-separator" | "--assign") {
+                    j += 2;
+                    continue;
+                }
+                if x.starts_with('-') {
+                    j += 1;
+                    continue;
+                }
+                program = Some(x);
+                break;
+            }
+            if program.is_some_and(|p| p.contains("system(") || p.contains('|')) {
+                return Some(sanitize(&format!("{name}'s program runs a command")));
+            }
+            continue;
+        }
+        let stem = name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+        if (INTERPRETERS.contains(&name.as_str()) || INTERPRETERS.contains(&stem))
+            && rest.iter().any(|x| inline_flag(x))
+        {
+            return Some(sanitize(&format!(
+                "{name} runs inline code the floor does not read"
+            )));
+        }
+    }
+    None
+}
+
+/// A private, link-local or cloud metadata destination named anywhere in
+/// `text` (an MCP tool's argument), in any spelling the network tools
+/// accept: one sanitised line, or `None`.
+pub fn private_destination_in(text: &str) -> Option<String> {
+    bash::private_destination_in(text).map(|w| sanitize(&w))
+}
+
+/// Most named destinations recorded for one call; the rest are left out.
+pub const NAMED_MAX: usize = 32;
+
+/// The destinations (host, port) a bash command line names for its
+/// network tools, as the floor reads them; loopback left out. Only what
+/// the words name: what a program connects to by itself is not seen. For
+/// the audit, never for a decision.
+pub fn named_destinations(command: &str) -> Vec<(String, u16)> {
+    bash::named_destinations(command)
+}
+
+/// The URLs and `host:port` words in `text` (an MCP tool's argument):
+/// host and port only, never a URL's user, path or query; loopback left
+/// out.
+pub fn hosts_in(text: &str) -> Vec<(String, u16)> {
+    bash::hosts_in(text)
+}
+
+/// A login, startup or key place named in `text`, relative or not
+/// (`.bashrc`, `.ssh/`, `LaunchAgents/`, `.git/hooks/`, `.govrun/`,
+/// `/etc/`): one sanitised line, or `None`.
+pub fn startup_or_key_place_in(text: &str) -> Option<String> {
+    bash::startup_or_key_place_in(text).map(|w| sanitize(&w))
+}
+
+/// Every finding of one tool call, unranked.
+fn findings(tool: &str, input: &Value, ctx: &Context) -> Vec<(Category, String)> {
     bash::clear_targets();
-    let found = match tool {
+    match tool {
         "edit" | "write" => edit_hits(input, ctx),
         "patch" => edit_hits(input, ctx),
         "mcp_path" => {
@@ -382,13 +661,14 @@ pub fn check(tool: &str, input: &Value, ctx: &Context) -> Option<Hit> {
         "read" | "grep" => bash::read_tool_hits(input, ctx),
         "remember" => remember_hits(input, ctx),
         _ => Vec::new(),
-    };
-    // A Block-tier category found anywhere wins over an Ask-tier one
-    // (`echo hi > /etc/x` is a write outside, refused, not a privilege
-    // ask a y would let through); within a tier, [`Category::ALL`] order.
-    // One finding auto-approve never answers keeps the whole call from it,
-    // whatever category the hit shown is.
-    let never_auto = found.iter().any(|(c, r)| bash::is_never_auto(*c, r));
+    }
+}
+
+/// The hit [`check`] shows for `found`: a Block-tier category found
+/// anywhere wins over an Ask-tier one (`echo hi > /etc/x` is a write
+/// outside, refused, not a privilege ask a y would let through); within a
+/// tier, [`Category::ALL`] order; acknowledged Ask-tier categories skipped.
+fn pick(found: &[(Category, String)], ctx: &Context, never_auto: bool) -> Option<Hit> {
     [Tier::Block, Tier::Ask].into_iter().find_map(|tier| {
         Category::ALL.into_iter().find_map(|c| {
             if c.tier() != tier || ctx.skips(c) {

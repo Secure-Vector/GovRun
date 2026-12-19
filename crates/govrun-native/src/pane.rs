@@ -222,15 +222,37 @@ fn owner_of(tool: &str) -> &str {
 /// The session's MCP servers, shared with the pane for the governance
 /// column's Egress rows (read without waiting).
 #[derive(Clone)]
-pub struct McpView(pub std::sync::Arc<std::sync::Mutex<crate::extensions::Extensions>>);
+pub struct McpView(
+    pub std::sync::Arc<std::sync::Mutex<crate::extensions::Extensions>>,
+    /// Whether a local server ran at the last read, for a busy slot.
+    pub std::sync::Arc<std::sync::atomic::AtomicBool>,
+);
 
 impl McpView {
+    pub fn new(ext: std::sync::Arc<std::sync::Mutex<crate::extensions::Extensions>>) -> McpView {
+        McpView(ext, Default::default())
+    }
+
     /// One row per server: `mcp <name> · <host>` (`stdio` for a program,
     /// `· off` when turned off). Empty while the slot is busy.
     pub fn rows(&self) -> Vec<String> {
         match self.0.try_lock() {
             Ok(e) => crate::extensions::mcp_egress_rows(&e),
             Err(_) => Vec::new(),
+        }
+    }
+
+    /// Whether a local (stdio) server is running: what it connects to by
+    /// itself is not seen. While the slot is busy, the last known answer.
+    pub fn local_running(&self) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        match self.0.try_lock() {
+            Ok(e) => {
+                let on = crate::extensions::mcp_local_running(&e);
+                self.1.store(on, Relaxed);
+                on
+            }
+            Err(_) => self.1.load(Relaxed),
         }
     }
 }
@@ -336,6 +358,12 @@ pub const ASK_TICK_EVERY: u32 = 6;
 
 /// The hint when a line is queued while an ask is open.
 pub const STEER_ASK_HINT: &str = "queued · answer the ask with Enter on an empty line";
+/// The footer while an ask waits and the input holds a draft: letters
+/// type, so the way to answer is said.
+pub const ASK_DRAFT_HINT: &str = "  y or n on an empty line";
+/// After an ask closes an overlay to show itself, how long its answer
+/// keys are held: a key meant for the overlay never answers it.
+pub const ASK_GUARD: Duration = Duration::from_millis(600);
 
 /// The hint when a stopped turn had taken a steered line the model has
 /// not answered yet.
@@ -515,6 +543,79 @@ pub struct Notice {
     /// The wall-clock time it came (`HH:MM`), for the drawer.
     pub stamp: String,
 }
+
+/// One destination in the drawer's Egress list: host, port, whether the
+/// call only named it, and how many rows recorded it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EgressRow {
+    pub host: String,
+    pub port: u16,
+    pub named: bool,
+    pub count: u32,
+    /// On this machine (`localhost`, `127.0.0.0/8`, `::1`): listed apart.
+    pub local: bool,
+}
+
+/// The local destinations (`localhost`, `127.0.0.0/8`, `::1`) the URLs in
+/// `text` name, as `(host, port)`: a call's subject (`browser_navigate`'s
+/// URL). The audit leaves loopback out of its named rows, so the pane
+/// lists these itself, for display only; nothing is decided by them.
+pub(crate) fn local_dests(text: &str) -> Vec<(String, u16)> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(i) = rest.find("://") {
+        let scheme: String = rest[..i]
+            .chars()
+            .rev()
+            .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect::<String>()
+            .to_ascii_lowercase();
+        let after = &rest[i + 3..];
+        let end = after
+            .find(|c: char| {
+                matches!(c, '/' | '\\' | '?' | '#' | '"' | '\'' | '<' | '>') || c.is_whitespace()
+            })
+            .unwrap_or(after.len());
+        let authority = &after[..end];
+        let hostport = authority.rsplit('@').next().unwrap_or("");
+        let (host, port) = if let Some(v6) = hostport.strip_prefix('[') {
+            match v6.split_once(']') {
+                Some((h, p)) => (format!("[{h}]"), p.strip_prefix(':')),
+                None => (String::new(), None),
+            }
+        } else {
+            match hostport.rsplit_once(':') {
+                Some((h, p)) => (h.to_string(), Some(p)),
+                None => (hostport.to_string(), None),
+            }
+        };
+        let default = match scheme.as_str() {
+            "https" | "wss" => 443,
+            _ => 80,
+        };
+        let port = match port {
+            Some(p) => p.parse::<u16>().ok(),
+            None => Some(default),
+        };
+        if let Some(port) = port
+            && !host.is_empty()
+            && govrun_core::config::is_local_host(&host)
+        {
+            let pair = (host.to_ascii_lowercase(), port);
+            if !out.contains(&pair) {
+                out.push(pair);
+            }
+        }
+        rest = &after[end..];
+    }
+    out
+}
+
+/// Most destinations the pane keeps; the oldest seen drop past it.
+pub const EGRESS_KEPT: usize = 1000;
 
 /// One decision call as the drawer lists it: `purpose · answer ·
 /// confidence · ms`.
@@ -787,6 +888,9 @@ pub struct PaneState {
     /// `cost unknown`. `/clear` keeps it (the spend it qualifies stays).
     pub usage_missing: u32,
     pub recorded: u32,
+    /// Of [`Self::recorded`], the calls to an external (MCP) server: the
+    /// Tool Calls header's `· N external`.
+    pub recorded_external: u32,
     /// Tokens of finished turns, for the cache share.
     pub input_tokens: u64,
     /// Output tokens of finished turns (the agents strip's `main` row).
@@ -830,6 +934,15 @@ pub struct PaneState {
     /// The session's last decision calls, oldest first (the drawer's
     /// DECISIONS), at most [`DECISION_ROWS`].
     pub decisions: Vec<DecisionRow>,
+    /// The session's destinations as the audit records them, the one
+    /// seen last at the end (the drawer's Egress list).
+    pub egress: Vec<EgressRow>,
+    /// The local page each MCP server's calls last named (`playwright` →
+    /// `127.0.0.1:8766`): its later calls that name none count on that row.
+    pub(crate) mcp_pages: std::collections::HashMap<String, (String, u16)>,
+    /// A shell command ran this session: the Egress section says what it
+    /// cannot see.
+    pub shell_ran: bool,
     /// Model rounds so far: one more at every status the loop sends (it
     /// sends one after each model reply).
     pub model_round: u32,
@@ -953,6 +1066,9 @@ pub struct PaneState {
     /// What the decision model may do with asks, for the header (`answers
     /// low`); `None` in annotate.
     pub decision_mode: Option<String>,
+    /// `/decide review on` with a decision model picked: the drawer's
+    /// Decisions header says `review on`.
+    pub decision_review: bool,
     /// The open `@` list: the input before the `@`, and the files read
     /// when it opened.
     pub mention: Option<(String, crate::mention::Files)>,
@@ -994,6 +1110,9 @@ pub struct PaneState {
     /// The goal in the drawer's Context & Cost section: `goal: <text> ·
     /// <state>`.
     pub goal_line: Option<String>,
+    /// The next scheduled task on the status row (`⏱ #1 in 4s`), or what
+    /// holds it, while a `/schedule-task` exists.
+    pub schedule_tag: Option<String>,
     /// The `/learn` proposals.
     pub learn: Vec<LearnRow>,
     /// The effort word when a level was set at start (`--effort` or
@@ -1029,6 +1148,18 @@ pub struct PaneState {
     /// When the model call in flight started; `None` once its first token
     /// or its usage came back.
     pub call_started: Option<Instant>,
+    /// The tool call the model is writing (its label) and when it began:
+    /// `preparing <tool>` until the call starts or the turn ends.
+    pub preparing: Option<(String, Instant)>,
+    /// The loop's automatic compaction runs.
+    pub compacting: bool,
+    /// A rate-limit wait: retry `.0` of `.1` goes out at `.2`.
+    pub rate_limit: Option<(u32, u32, Instant)>,
+    /// An ask closed an overlay to show itself: its answer keys are held
+    /// until this instant ([`ASK_GUARD`]).
+    pub ask_guard: Option<Instant>,
+    /// A turn a schedule started is running: its asks are guarded.
+    pub sched_turn: bool,
     /// The sensor command running after an edit, and when it started.
     pub sensor: Option<(String, Instant)>,
     /// Where the last full-screen frame put things.
@@ -1159,6 +1290,7 @@ impl PaneState {
             repaired: 0,
             usage_missing: 0,
             recorded: 0,
+            recorded_external: 0,
             input_tokens: 0,
             output_tokens: 0,
             cache_read_tokens: 0,
@@ -1181,6 +1313,9 @@ impl PaneState {
             resolved: Vec::new(),
             decision: None,
             decisions: Vec::new(),
+            egress: Vec::new(),
+            mcp_pages: std::collections::HashMap::new(),
+            shell_ran: false,
             model_round: 0,
             row_round: std::collections::HashMap::new(),
             shown_out: std::collections::HashMap::new(),
@@ -1228,6 +1363,7 @@ impl PaneState {
             decision_pick: None,
             decide_held: None,
             decision_mode: None,
+            decision_review: false,
             mention: None,
             chips: Vec::new(),
             attach_offer: None,
@@ -1245,6 +1381,7 @@ impl PaneState {
             plan_line: None,
             goal_tag: None,
             goal_line: None,
+            schedule_tag: None,
             learn: Vec::new(),
             start_effort: String::new(),
             opening_note: None,
@@ -1257,6 +1394,11 @@ impl PaneState {
             header_face_frame: 0,
             wait_tick: 0,
             call_started: None,
+            preparing: None,
+            compacting: false,
+            rate_limit: None,
+            ask_guard: None,
+            sched_turn: false,
             sensor: None,
             screens: 1,
             hits: RefCell::new(Hits::default()),
@@ -1402,10 +1544,18 @@ impl PaneState {
         // (a running tool's own row carries its dots; streamed text is its
         // own sign).
         if let Some(live) = self.live_step(true)
-            && (self.call_started.is_some() || live.ask || (live.step == Step::Perceive))
+            && (self.call_started.is_some()
+                || self.preparing.is_some()
+                || self.rate_limit.is_some()
+                || live.ask
+                || (live.step == Step::Perceive))
         {
             let mut live = live;
-            live.detail = fit(&live.detail, w.saturating_sub(5 + 26 + TIME_COLS));
+            live.detail = match &self.ask {
+                // An ask has no time: its reason keeps the columns.
+                Some(a) if live.ask => ask_detail(a, w.saturating_sub(5)),
+                _ => fit(&live.detail, w.saturating_sub(5 + 26 + TIME_COLS)),
+            };
             self.gap_under_question(&mut lines);
             lines.0.push(step_line(self, &live, Some(w), p));
             lines.1.push(None);
@@ -1414,13 +1564,9 @@ impl PaneState {
         {
             // The quiet transcript draws no tool rows, so a running tool
             // is this one live row (gone when the call settles).
-            let (subject, _) = tool_subject(r);
             let live = LiveStep {
                 step: Step::Act,
-                detail: fit(
-                    &format!("{} · {subject}", govrun_tui::sanitize(&r.tool)),
-                    w.saturating_sub(5 + 26 + TIME_COLS),
-                ),
+                detail: fit(&quiet_detail(r), w.saturating_sub(5 + 26 + TIME_COLS)),
                 elapsed: r.started.map(|t| self.now().saturating_duration_since(t)),
                 ask: false,
             };
@@ -1514,6 +1660,7 @@ impl PaneState {
         self.running = true;
         self.state_word = "thinking".to_string();
         self.call_started = Some(now);
+        self.clear_progress();
         self.status = StatusLine::default();
         self.scroll = 0;
         self.scroll_grown.set(0);
@@ -1596,6 +1743,9 @@ impl PaneState {
         self.tool_calls = 0;
         self.repaired = 0;
         self.recorded = 0;
+        self.recorded_external = 0;
+        self.egress.clear();
+        self.shell_ran = false;
         self.input_tokens = 0;
         self.output_tokens = 0;
         self.cache_read_tokens = 0;
@@ -1639,6 +1789,7 @@ impl PaneState {
         self.queued.clear();
         self.dropped_rows.clear();
         self.call_started = None;
+        self.clear_progress();
         self.sensor = None;
         self.opening_note = None;
         self.start_effort = String::new();
@@ -1706,6 +1857,29 @@ impl PaneState {
     }
 
     /// A call's stamp, else empty.
+    /// One more call reached `host:port` (`named`: only named in it):
+    /// its row moves last with its count; a local one is marked so.
+    pub(crate) fn egress_seen(&mut self, host: &str, port: u16, named: bool) {
+        let host = govrun_tui::sanitize(host);
+        let local = govrun_core::config::is_local_host(&host);
+        let count = match self.egress.iter().position(|r| {
+            r.host == host && r.port == port && (r.named == named || (local && r.local))
+        }) {
+            Some(i) => self.egress.remove(i).count.saturating_add(1),
+            None => 1,
+        };
+        if self.egress.len() >= EGRESS_KEPT {
+            self.egress.remove(0);
+        }
+        self.egress.push(EgressRow {
+            host,
+            port,
+            named,
+            count,
+            local,
+        });
+    }
+
     pub fn call_stamp(&self, call_id: &str) -> &str {
         self.call_stamps.get(call_id).map_or("", String::as_str)
     }
@@ -1773,11 +1947,31 @@ impl PaneState {
             }
         }
         let tag = AskTag { owner, call };
+        // The ask is seen: the keys overlay and the model picker (a
+        // selection only, nothing unsaved) close over it.
+        if self.keys_open || self.picker.is_some() {
+            self.ask_guard = Some(self.now() + ASK_GUARD);
+        }
+        // No key answers it by accident: `goal met?` and an ask a
+        // scheduled turn raised while nobody may be watching. An ask that
+        // follows the user's own line takes its answer at once (a draft in
+        // the input already keeps Enter and the letters from answering).
+        if a.ask_id == crate::goal::GOAL_ASK || self.sched_turn {
+            self.ask_guard = Some(self.now() + ASK_GUARD);
+        }
+        // `what is missing?` follows your own `n`: it takes Enter or Esc
+        // at once (it answers nothing; it only skips or keeps your line).
+        if a.ask_id == crate::goal::MISSING_ASK {
+            self.ask_guard = None;
+        }
+        self.keys_open = false;
+        self.overlay_seed = None;
+        self.picker = None;
         self.open_sec(Sec::Inbox);
         if self.ask.is_none() {
+            self.ask_at = default_at(&a);
             self.ask = Some(a);
             self.ask_tag = Some(tag);
-            self.ask_at = 0;
             self.state_word = "waiting for you".to_string();
         } else {
             self.asks_waiting.push_back((tag, a));
@@ -1809,9 +2003,9 @@ impl PaneState {
         if self.ask.is_none()
             && let Some((t, a)) = self.asks_waiting.pop_front()
         {
+            self.ask_at = default_at(&a);
             self.ask = Some(a);
             self.ask_tag = Some(t);
-            self.ask_at = 0;
             self.state_word = "waiting for you".to_string();
         }
         if n > 0 {
@@ -1844,6 +2038,9 @@ impl PaneState {
     pub fn in_flight(&self) -> bool {
         self.running
             && (self.call_started.is_some()
+                || self.preparing.is_some()
+                || self.compacting
+                || self.rate_limit.is_some()
                 || self.sensor.is_some()
                 || self
                     .items
@@ -2035,13 +2232,13 @@ impl PaneState {
     /// An ask pending shows the ask instead.
     pub fn thinking_tail(&self) -> (String, Option<Duration>) {
         if let Some(a) = &self.ask {
-            return (
-                format!("ask · {}", govrun_tui::sanitize(&ask_subject(a))),
-                None,
-            );
+            return (ask_detail(a, usize::MAX), None);
         }
         if let Some(l) = &self.limit_wait {
             return (govrun_tui::sanitize(l), None);
+        }
+        if let Some(l) = self.rate_limit_line() {
+            return (l, None);
         }
         let Some(t) = self.call_started else {
             return ("thinking".to_string(), None);
@@ -2094,6 +2291,12 @@ impl PaneState {
     pub fn wait_word(&self) -> String {
         if let Some(l) = &self.limit_wait {
             govrun_tui::sanitize(l)
+        } else if let Some(l) = self.rate_limit_line() {
+            l
+        } else if self.compacting {
+            "compacting context".to_string()
+        } else if let Some((tool, _)) = &self.preparing {
+            format!("preparing {tool}")
         } else if self.call_started.is_some() {
             "thinking".to_string()
         } else if let Some((cmd, t)) = &self.sensor {
@@ -2117,7 +2320,7 @@ impl PaneState {
         if let Some(a) = &self.ask {
             return Some(LiveStep {
                 step: Step::Act,
-                detail: format!("ask · {}", govrun_tui::sanitize(&ask_subject(a))),
+                detail: ask_detail(a, usize::MAX),
                 elapsed: None,
                 ask: true,
             });
@@ -2135,6 +2338,16 @@ impl PaneState {
         };
         if let Some(l) = &self.limit_wait {
             return live(Step::Think, govrun_tui::sanitize(l), None);
+        }
+        if let Some(l) = self.rate_limit_line() {
+            return live(Step::Think, l, None);
+        }
+        if self.compacting {
+            return live(Step::Perceive, "compacting context".to_string(), None);
+        }
+        if let Some((tool, t)) = &self.preparing {
+            let elapsed = now.saturating_duration_since(*t);
+            return live(Step::Think, format!("preparing {tool}"), Some(elapsed));
         }
         if let Some(t) = self.call_started {
             let elapsed = now.saturating_duration_since(t);
@@ -2167,6 +2380,7 @@ impl PaneState {
             });
         if let Some(r) = running {
             let tool = govrun_tui::sanitize(&r.tool);
+            let label = tool_label(&r.tool);
             let (subject, _) = tool_subject(r);
             let by_you = self
                 .items
@@ -2181,8 +2395,10 @@ impl PaneState {
                 format!("running {subject} · by you")
             } else if matches!(base_tool(&tool), "write" | "edit" | "patch") {
                 format!("writing {subject}")
+            } else if subject.is_empty() && mcp_parts(&r.tool).is_some() {
+                format!("running {label}")
             } else {
-                format!("running {tool} · {subject}")
+                format!("running {label} · {subject}")
             };
             return live(Step::Act, detail, None);
         }
@@ -2347,6 +2563,8 @@ impl PaneState {
                 }
                 // The first token ends the `thinking` line.
                 self.call_started = None;
+                self.preparing = None;
+                self.rate_limit = None;
                 match self.items.last_mut() {
                     Some(Item::Assistant(t)) => t.push_str(&s),
                     _ => self.items.push(Item::Assistant(s)),
@@ -2358,7 +2576,7 @@ impl PaneState {
                 let at = self.stamp();
                 self.call_stamps.entry(v.call_id.clone()).or_insert(at);
                 // The tool name comes from the model: no control bytes.
-                self.state_word = format!("running {}", govrun_tui::sanitize(&v.tool));
+                self.state_word = format!("running {}", tool_label(&v.tool));
                 self.row_round.insert(self.items.len(), self.model_round);
                 if let Some(t) = v.shown.as_deref().filter(|t| !t.trim().is_empty()) {
                     self.shown_out.insert(v.call_id.clone(), t.to_string());
@@ -2382,6 +2600,8 @@ impl PaneState {
                 }));
                 // The model's call ended in a tool call.
                 self.call_started = None;
+                self.preparing = None;
+                self.rate_limit = None;
                 // A stale offset (left while the transcript still fit)
                 // is clamped, so the new row shows; a reader scrolled up
                 // stays where they are.
@@ -2399,8 +2619,43 @@ impl PaneState {
                     self.items.iter().rev().any(
                         |i| matches!(i, Item::Tool(r) if r.call_id == call.call_id && r.asked),
                     );
+                if !matches!(verdict.as_str(), "not run" | "blocked")
+                    && call.tool.rsplit(" · ").next() == Some("bash")
+                {
+                    self.shell_ran = true;
+                }
+                // A local page a call named (`browser_navigate` to
+                // `http://127.0.0.1:8766/`): listed as local, display only.
+                // The same MCP server's later calls that name no page act
+                // on that one (a browser's clicks and snapshots) and count
+                // on its row.
+                if !matches!(verdict.as_str(), "not run" | "blocked") {
+                    let named = local_dests(&call.subject);
+                    let server = mcp_parts(&call.tool).map(|(s, _)| s);
+                    // A call naming any other address moves the page off.
+                    if let Some(server) = &server
+                        && call.subject.contains("://")
+                    {
+                        match named.last() {
+                            Some(last) => self.mcp_pages.insert(server.clone(), last.clone()),
+                            None => self.mcp_pages.remove(server),
+                        };
+                    }
+                    if !call.subject.contains("://")
+                        && let Some((host, port)) =
+                            server.as_ref().and_then(|s| self.mcp_pages.get(s).cloned())
+                    {
+                        self.egress_seen(&host, port, true);
+                    }
+                    for (host, port) in named {
+                        self.egress_seen(&host, port, true);
+                    }
+                }
                 if verdict != "not run" || asked {
                     self.recorded += 1;
+                    if mcp_parts(&call.tool).is_some() {
+                        self.recorded_external += 1;
+                    }
                 }
                 // A call that needs a look opens TOOL CALLS in the drawer.
                 if matches!(verdict.as_str(), "blocked" | "error") || verdict.starts_with("would") {
@@ -2498,12 +2753,19 @@ impl PaneState {
                 // that reports no usage leaves no stale `thinking`.
                 if !s.context_estimated {
                     self.call_started = None;
+                    // The call ended: no wait or call being written
+                    // outlives it.
+                    self.preparing = None;
+                    self.rate_limit = None;
                 }
                 self.status = s;
                 // The decision slot is the harness's: every status carries it.
                 self.status.decision = self.decision.clone();
             }
             PaneEvent::Context(l) => self.context_line = l,
+            PaneEvent::Egress { host, port, named } => {
+                self.egress_seen(&host, port, named);
+            }
             PaneEvent::Ask(a) => self.push_ask(a),
             // An automatic compaction's note becomes its card (`auto ·`).
             PaneEvent::Note(NoteKind::Compaction, t)
@@ -2563,6 +2825,7 @@ impl PaneState {
                 self.status = StatusLine::default();
                 self.running = false;
                 self.call_started = None;
+                self.clear_progress();
                 self.sensor = None;
                 self.clear_steer_hint();
                 self.drop_asks(|t, _| t.owner == "root");
@@ -2720,6 +2983,32 @@ impl PaneState {
             PaneEvent::CallStarted => {
                 if self.running {
                     self.call_started = Some(now);
+                    self.preparing = None;
+                    self.compacting = false;
+                    self.rate_limit = None;
+                }
+            }
+            // The name only: the call's input is not shown before the
+            // gate has seen it.
+            PaneEvent::ToolPreparing(tool) => {
+                if self.running {
+                    // The model's output began: the `thinking` line ends.
+                    self.call_started = None;
+                    self.rate_limit = None;
+                    // Each call written restarts the time; the label is
+                    // capped at 40 columns.
+                    self.preparing = Some((fit(&tool_label(&tool), 40), now));
+                }
+            }
+            PaneEvent::Compacting(on) => {
+                self.compacting = on && self.running;
+                if self.compacting {
+                    self.call_started = None;
+                }
+            }
+            PaneEvent::RateLimited { retry, of, wait } => {
+                if self.running {
+                    self.rate_limit = Some((retry, of, now + wait));
                 }
             }
             PaneEvent::Idle
@@ -2780,10 +3069,40 @@ impl PaneState {
                 self.items.push(Item::Note(NoteKind::Error, s.clone()));
                 self.running = false;
                 self.call_started = None;
+                self.clear_progress();
                 self.state_word = "failed".to_string();
                 self.fatal = Some(s);
             }
         }
+    }
+
+    /// `Some(is_question)` while an ask is open.
+    pub fn ask_kind(&self) -> Option<bool> {
+        self.ask.as_ref().map(govrun_agent::question::is_question)
+    }
+
+    /// The live progress words a turn's end or a new turn leaves behind:
+    /// a call being written, a compaction, a rate-limit wait.
+    fn clear_progress(&mut self) {
+        self.preparing = None;
+        self.compacting = false;
+        self.rate_limit = None;
+    }
+
+    /// `rate limited, retrying in 10s · retry 1 of 3` while a rate-limit
+    /// wait runs.
+    pub fn rate_limit_line(&self) -> Option<String> {
+        let (retry, of, at) = self.rate_limit?;
+        let left = at.saturating_duration_since(self.now());
+        let secs = left.as_millis().div_ceil(1000);
+        let when = if secs == 0 {
+            "now".to_string()
+        } else {
+            format!("in {secs}s")
+        };
+        Some(format!(
+            "rate limited, retrying {when} · retry {retry} of {of}"
+        ))
     }
 
     /// The steering hint is stale once its line went in or the turn ended.
@@ -3068,6 +3387,26 @@ impl PaneState {
             self.hint = None;
             return PaneAction::None;
         }
+        // An ask that just closed an overlay: a key meant for the overlay
+        // never answers it.
+        if self.ask.is_some()
+            && self.list.is_none()
+            && self.ask_guard.is_some_and(|t| self.now() < t)
+        {
+            let answers = match k.code {
+                KeyCode::Enter | KeyCode::Esc | KeyCode::Up | KeyCode::Down => true,
+                KeyCode::Char(c) => {
+                    self.input.is_empty() && (c.is_ascii_digit() || "ynspajk".contains(c))
+                }
+                _ => false,
+            };
+            if answers {
+                // The guard slides: a held key keeps it up, so the ask
+                // answers only after a quiet moment.
+                self.ask_guard = Some(self.now() + ASK_GUARD);
+                return PaneAction::None;
+            }
+        }
         // While a list is open its keys go to the list; the ask waits.
         // The drawer and the keys overlay keep their arrows and Enter.
         let overlay = self.drawer_focus || self.keys_open || self.picker.is_some();
@@ -3110,10 +3449,13 @@ impl PaneState {
                 _ => {}
             }
         }
-        // (A question has no `y` or `n`: those letters are text.)
+        // (A question has no `y` or `n`: those letters are text.) The keys
+        // overlay and the picker keep their letters.
         if let Some(ask) = &self.ask
             && !govrun_agent::question::is_question(ask)
             && self.list.is_none()
+            && !self.keys_open
+            && self.picker.is_none()
             && self.input.is_empty()
             && k.modifiers.difference(KeyModifiers::SHIFT).is_empty()
         {
@@ -4736,6 +5078,12 @@ impl PaneState {
             }
         }
         let in_drawer = self.drawer && hits.drawer.is_some_and(inside);
+        // A click outside the drawer (the transcript, the input) gives
+        // the keys back to the input.
+        if self.drawer_focus && !in_drawer && matches!(m.kind, MouseEventKind::Down(_)) {
+            self.version += 1;
+            self.drawer_focus = false;
+        }
         match m.kind {
             MouseEventKind::ScrollUp if in_drawer => {
                 self.drawer_scroll = self.drawer_scroll.saturating_sub(3);
@@ -5024,6 +5372,15 @@ impl PaneState {
             return PaneAction::None;
         }
         let text = self.input.trim().to_string();
+        // `cd <folder>` alone, a folder that exists: the user means
+        // `/cd`, which moves the session (the model cannot).
+        // Mid-turn the line steers the model as any other.
+        let text = if self.running {
+            text
+        } else {
+            let home = govrun_core::paths::user_home();
+            crate::cd::bare_cd(&text, self.files_root.as_deref(), home.as_deref()).unwrap_or(text)
+        };
         // `!` alone runs nothing: the hint says what it does.
         if text == "!" {
             self.hint = Some(govrun_agent::user_run::RUN_HINT.to_string());
@@ -5558,6 +5915,12 @@ impl PaneState {
         let Some((v, at)) = self.cmd_pick() else {
             return;
         };
+        // A form row (`<what to achieve>`) inserts nothing: the cursor
+        // stays after the space for the text.
+        if v.rows[at.unwrap_or(0)].is_hint() {
+            self.cmd_set(v.head);
+            return;
+        }
         let (mut text, more) = Self::cmd_text(&v, at.unwrap_or(0));
         if v.kind == crate::cmdlist::Kind::Commands || more {
             text.push(' ');
@@ -5571,6 +5934,10 @@ impl PaneState {
         let Some((v, Some(at))) = self.cmd_pick() else {
             return self.enter();
         };
+        if v.rows[at].is_hint() {
+            self.cmd_set(v.head);
+            return PaneAction::None;
+        }
         let (text, mut more) = Self::cmd_text(&v, at);
         // The word typed out in full (`/decide delegate`, `/mode
         // enforce`) runs as typed unless it still needs an argument.
@@ -6030,6 +6397,199 @@ fn base_tool(tool: &str) -> &str {
     tool.rsplit(" · ").next().unwrap_or(tool)
 }
 
+/// An external (MCP) call's server and tool, escaped for the screen,
+/// from a row's tool name (`mcp__github__create_issue`, a subagent's
+/// owner before it dropped); `None` for a built-in tool.
+pub(crate) fn mcp_parts(tool: &str) -> Option<(String, String)> {
+    let (server, name) = govrun_core::ext::mcp_tool_parts(base_tool(tool))?;
+    Some((shown(server), shown(name)))
+}
+
+/// The quiet transcript's live row for a running tool: `bash · ls`; an
+/// MCP call `mcp github · create_issue`, ` · <subject>` only when it has
+/// one.
+pub(crate) fn quiet_detail(r: &ToolRow) -> String {
+    let (subject, _) = tool_subject(r);
+    if subject.is_empty() && mcp_parts(&r.tool).is_some() {
+        tool_label(&r.tool)
+    } else {
+        format!("{} · {subject}", tool_label(&r.tool))
+    }
+}
+
+/// An MCP call's label and `text` (its subject or summary) without the
+/// call's own name (`explore-1 · mcp__github__x`, `mcp__github__x`,
+/// `github.x`), escaped; `None` for a built-in tool.
+pub(crate) fn mcp_named(tool: &str, text: &str) -> Option<(String, String)> {
+    let (server, name) = govrun_core::ext::mcp_tool_parts(base_tool(tool))?;
+    let mut t = shown(text);
+    for lead in [
+        shown(tool),
+        shown(base_tool(tool)),
+        shown(&format!("{server}.{name}")),
+    ] {
+        t = strip_mcp_lead(&t, &lead);
+    }
+    Some((tool_label(tool), t))
+}
+
+/// An ask named in `width` columns: `<tool> · <subject> · <reason>`
+/// (`tool` `None`: the subject alone names it), empty parts left out.
+/// An MCP call's server gives way first, then the subject, then the
+/// tool; the gate's reason is cut last.
+pub(crate) fn ask_text(tool: Option<&str>, subject: &str, reason: &str, width: usize) -> String {
+    let sep = " · ";
+    let join = |label: &str, subject: &str| {
+        [label, subject, reason]
+            .into_iter()
+            .filter(|p| !p.is_empty())
+            .collect::<Vec<_>>()
+            .join(sep)
+    };
+    let label = tool.map(tool_label).unwrap_or_default();
+    let whole = join(&label, subject);
+    if whole.width() <= width {
+        return whole;
+    }
+    let part = |t: &str| {
+        if t.is_empty() {
+            0
+        } else {
+            t.width() + sep.width()
+        }
+    };
+    let (sw, rw) = (part(subject), part(reason));
+    // The server.
+    if let Some(t) = tool
+        && let Some(least) = label_least(t)
+        && width.saturating_sub(sw + rw) >= least
+    {
+        return join(&fit_label(t, width - sw - rw), subject);
+    }
+    // The subject, the tool kept at its least.
+    let short = tool.map_or(String::new(), |t| {
+        fit_label(t, label_least(t).unwrap_or(label.width()))
+    });
+    if !subject.is_empty() {
+        let room = width.saturating_sub(part(&short) + rw);
+        if room >= 1 {
+            return join(&short, &fit(subject, room));
+        }
+    }
+    // The tool.
+    if let Some(t) = tool
+        && width > rw
+    {
+        return join(&fit_label(t, width - rw), "");
+    }
+    // The reason, last.
+    if reason.is_empty() {
+        fit(&label, width)
+    } else {
+        fit(reason, width)
+    }
+}
+
+/// The call on the compact ask row in `width` columns. The call comes
+/// first here: the reason shows only when everything fits, since the
+/// live line above the row already carries it.
+pub(crate) fn ask_row_text(tool: &str, subject: &str, reason: &str, width: usize) -> String {
+    let whole = ask_text(Some(tool), subject, reason, usize::MAX);
+    if whole.width() <= width {
+        whole
+    } else {
+        ask_text(Some(tool), subject, "", width)
+    }
+}
+
+/// The live line of a waiting ask in `width` columns: `ask · bash · rm
+/// -rf build · policy rule 2: deletes`, the gate's reason (when the ask
+/// carries one) cut last; a question is named by its text.
+pub(crate) fn ask_detail(a: &AskView, width: usize) -> String {
+    let lead = "ask · ";
+    let reason = a
+        .reason
+        .as_deref()
+        .filter(|r| !r.trim().is_empty() && !govrun_agent::question::is_question(a))
+        .map(shown)
+        .unwrap_or_default();
+    let room = width.saturating_sub(lead.width());
+    let text = match mcp_named(&a.tool, &ask_subject(a)) {
+        Some((_, subject)) => ask_text(Some(&a.tool), &subject, &reason, room),
+        None => ask_text(None, &govrun_tui::sanitize(&ask_subject(a)), &reason, room),
+    };
+    format!("{lead}{text}")
+}
+
+/// `text` without `lead` and the ` · ` after it (`github.create_issue ·
+/// 12 bytes` is `12 bytes`); `text` itself when it opens otherwise.
+pub(crate) fn strip_mcp_lead(text: &str, lead: &str) -> String {
+    match text.strip_prefix(lead) {
+        Some(rest) if rest.is_empty() || rest.trim() == "·" => String::new(),
+        Some(rest) => match rest.strip_prefix(" · ") {
+            Some(rest) => rest.trim().to_string(),
+            None => text.to_string(),
+        },
+        None => text.to_string(),
+    }
+}
+
+/// A subagent's owner before a tool name, with its separator
+/// (`explore-1 · `), escaped; empty for the main agent.
+fn owner_lead(tool: &str) -> String {
+    match tool.rsplit_once(" · ") {
+        Some((owner, _)) => format!("{} · ", govrun_tui::sanitize(owner)),
+        None => String::new(),
+    }
+}
+
+/// A tool's name as every screen shows it: an MCP call as `mcp <server>
+/// · <tool>` (a subagent's owner kept before it), a built-in tool as
+/// named; control and bidi characters replaced.
+pub(crate) fn tool_label(tool: &str) -> String {
+    match mcp_parts(tool) {
+        Some((server, name)) => format!(
+            "{}{}",
+            owner_lead(tool),
+            govrun_core::ext::mcp_label(&server, &name)
+        ),
+        None => govrun_tui::sanitize(tool),
+    }
+}
+
+/// [`tool_label`] cut to `width` columns. An MCP call's server gives way
+/// first (`mcp github-e… · create_issue`, then `mcp … · create_issue`),
+/// its tool only when nothing else is left.
+pub(crate) fn fit_label(tool: &str, width: usize) -> String {
+    let Some((server, name)) = mcp_parts(tool) else {
+        return fit(&tool_label(tool), width);
+    };
+    let lead = owner_lead(tool);
+    let whole = format!("{lead}{}", govrun_core::ext::mcp_label(&server, &name));
+    if whole.width() <= width {
+        return whole;
+    }
+    let dots = govrun_tui::glyph("…", "~");
+    // `mcp `, ` · ` and the tool: the columns the server leaves.
+    let fixed = lead.width() + "mcp ".width() + " · ".width();
+    if fixed + 1 + name.width() <= width {
+        let server = fit(&server, width - fixed - name.width());
+        return format!("{lead}{}", govrun_core::ext::mcp_label(&server, &name));
+    }
+    if fixed + 2 <= width {
+        let name = fit(&name, width - fixed - 1);
+        return format!("{lead}{}", govrun_core::ext::mcp_label(dots, &name));
+    }
+    fit(&whole, width)
+}
+
+/// [`fit_label`]'s least width for an MCP call: the server elided, the
+/// tool whole (`mcp … · create_issue`); `None` for a built-in tool.
+pub(crate) fn label_least(tool: &str) -> Option<usize> {
+    let (_, name) = mcp_parts(tool)?;
+    Some(owner_lead(tool).width() + "mcp … · ".width() + name.width())
+}
+
 /// The command in a bash outcome summary (`bash ls → exit 0, …`).
 fn bash_command(outcome: &str) -> Option<String> {
     let first = outcome.lines().next()?;
@@ -6094,6 +6654,12 @@ pub(crate) fn tool_subject(r: &ToolRow) -> (String, Option<String>) {
         .or_else(|| intent.strip_prefix(&format!("{} · ", base_tool(&tool))))
         .map(str::to_string)
         .unwrap_or(intent);
+    // An MCP call's intent opens with `<server>.<tool>`, which its label
+    // already says (`mcp github · create_issue`).
+    let intent = match govrun_core::ext::mcp_tool_parts(base_tool(&r.tool)) {
+        Some((server, name)) => strip_mcp_lead(&intent, &shown(&format!("{server}.{name}"))),
+        None => intent,
+    };
     // The intent can open with the tool's own name (`read main.rs`); the
     // row already says it (`read · main.rs`). A command keeps its words.
     let base = base_tool(&tool);
@@ -6118,6 +6684,13 @@ pub(crate) fn tool_subject(r: &ToolRow) -> (String, Option<String>) {
             .or_else(|| sub.strip_prefix(&format!("{} · ", base_tool(&tool))))
             .map(str::to_string)
             .unwrap_or(sub);
+        // An MCP call's subject opens with its model-facing name, which
+        // its label already says (`mcp__github__create_issue · `).
+        let sub = if mcp_parts(&r.tool).is_some() {
+            strip_mcp_lead(&sub, base_tool(&tool))
+        } else {
+            sub
+        };
         let shape =
             (!intent.is_empty() && intent != sub && !r.summary.trim_start().starts_with('{'))
                 .then_some(intent);
@@ -6290,6 +6863,7 @@ pub fn verdict_word(verdict: &str, enforced: bool) -> String {
         "allow (user)" => "allowed by you".to_string(),
         "allow (auto)" => "allowed · auto".to_string(),
         "allow (decision)" => "allowed · decision model".to_string(),
+        "allow (kept)" => govrun_govern::KEPT_SCRIPT_RULE.to_string(),
         // The gate's own word (the audit and `govrun agents` say it).
         "would deny" => "would block".to_string(),
         other => other.to_string(),
@@ -6587,7 +7161,20 @@ pub(crate) fn approval_line_keys(
             .map(str::to_string)
             .unwrap_or(summary),
     );
-    let tool = shown(&a.tool);
+    // An MCP call (a subagent's too): its label, and no repeat of its
+    // name or `server.tool`.
+    let (tool, summary) = match mcp_named(&a.tool, &summary) {
+        Some(named) => named,
+        None => (shown(&a.tool), summary),
+    };
+    let mcp = mcp_parts(&a.tool).is_some();
+    let named = |tool: &str, summary: &str| {
+        if mcp && summary.is_empty() {
+            tool.to_string()
+        } else {
+            format!("{tool} · {summary}")
+        }
+    };
     let keys = ask_keys(width, connected, keep);
     // The decision model's reading, when it was asked: `jev: risk low 0.94`.
     let note = a.decision.as_ref().map(|d| shown(&d.text()));
@@ -6597,29 +7184,39 @@ pub(crate) fn approval_line_keys(
         .then(|| govrun_tui::theme::decision_tag(p.0));
     if width < FULL_COLS {
         // Compact: the keys first, so a narrow tile never cuts them off.
+        // The reading's narrow form (`jev low 0.94`) and its tag.
+        let reading = a
+            .decision
+            .as_ref()
+            .map(|d| format!(" · {}", shown(&d.short_text())));
+        let tag = tag.map(|t| format!(" {t}"));
+        // Then the call, and the reason when there is room for both.
+        let room = usize::from(width).saturating_sub(
+            "? ".width()
+                + keys.width()
+                + reading.as_ref().map_or(0, |r| r.width())
+                + tag.as_ref().map_or(0, |t| t.width()),
+        );
+        let raw = if mcp { a.tool.clone() } else { tool.clone() };
         let mut v = vec![
             Span::styled("? ", p.bold(WARNING)),
             Span::styled(keys, p.fg(WARNING)),
-            Span::styled(format!("{tool} · {summary}"), p.fg(TEXT)),
+            Span::styled(ask_row_text(&raw, &summary, &reason, room), p.fg(TEXT)),
         ];
-        // The reading's narrow form (`jev low 0.94`).
-        if let Some(d) = &a.decision {
-            v.push(Span::styled(
-                format!(" · {}", shown(&d.short_text())),
-                p.fg(SECONDARY),
-            ));
+        if let Some(r) = reading {
+            v.push(Span::styled(r, p.fg(SECONDARY)));
         }
         if let Some(t) = tag {
-            v.push(Span::styled(
-                format!(" {t}"),
-                p.fg(govrun_tui::theme::AMBER),
-            ));
+            v.push(Span::styled(t, p.fg(govrun_tui::theme::AMBER)));
         }
         return Line::from(v);
     }
     let mut v = vec![
         Span::styled("? ", p.bold(WARNING)),
-        Span::styled(format!("{tool} · {summary} · {reason} · "), p.fg(TEXT)),
+        Span::styled(
+            format!("{} · {reason} · ", named(&tool, &summary)),
+            p.fg(TEXT),
+        ),
     ];
     if let Some(n) = note {
         v.push(Span::styled(n, p.fg(SECONDARY)));
@@ -7487,7 +8084,12 @@ fn fold_line(
         let Some(Item::Tool(r)) = s.items.get(n) else {
             continue;
         };
-        let name = r.tool.clone();
+        // An MCP call counts per server and tool, by its label.
+        let name = if mcp_parts(&r.tool).is_some() {
+            tool_label(&r.tool)
+        } else {
+            r.tool.clone()
+        };
         match counts.iter_mut().find(|(t, _)| *t == name) {
             Some(c) => c.1 += 1,
             None => counts.push((name, 1)),
@@ -7804,6 +8406,75 @@ pub(crate) fn tool_line_tag(
     p: Pal,
     wait: Option<WaitCtx>,
 ) -> Line<'static> {
+    tool_line_lead(r, tag, enforced, selected, w, p, wait, None)
+}
+
+/// The leading `_` segment every tool of one MCP server shares among
+/// `tools` (`browser_` for `browser_click` and `browser_snapshot`), by
+/// the server as [`mcp_parts`] shows it: known only once two different
+/// tools of the server were seen, and only when each keeps a rest.
+pub(crate) fn mcp_shared_leads<'a>(
+    tools: impl Iterator<Item = &'a str>,
+) -> std::collections::HashMap<String, String> {
+    let mut by: std::collections::HashMap<String, Vec<String>> = Default::default();
+    for t in tools {
+        if let Some((server, name)) = mcp_parts(t) {
+            let names = by.entry(server).or_default();
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+    }
+    by.into_iter()
+        .filter_map(|(server, names)| {
+            if names.len() < 2 {
+                return None;
+            }
+            let (head, _) = names[0].split_once('_')?;
+            let lead = format!("{head}_");
+            names
+                .iter()
+                .all(|n| n.len() > lead.len() && n.starts_with(&lead))
+                .then_some((server, lead))
+        })
+        .collect()
+}
+
+/// An MCP call's label when even `mcp … · <tool>` does not fit: `mcp ·
+/// <tool>`, the server gone and the tool's `lead` (shared with the
+/// server's other tools) dropped: `mcp · click`.
+fn compact_label(tool: &str, lead: Option<&str>) -> Option<String> {
+    let (_, name) = mcp_parts(tool)?;
+    let name = lead
+        .and_then(|l| name.strip_prefix(l))
+        .filter(|n| !n.is_empty())
+        .map_or(name.clone(), str::to_string);
+    Some(format!("{}mcp · {name}", owner_lead(tool)))
+}
+
+/// A settled call's state word in its short form, for a row too narrow
+/// for the long one: `allowed` is `ok`, `recorded` is `rec`.
+fn short_state(state: &str) -> &str {
+    match state {
+        "allowed" => "ok",
+        "recorded" => "rec",
+        other => other,
+    }
+}
+
+/// [`tool_line_tag`], an MCP call's tool named without `lead` (see
+/// [`mcp_shared_leads`]) when the row is too narrow for `mcp … · <tool>`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn tool_line_lead(
+    r: &ToolRow,
+    tag: Option<&str>,
+    enforced: bool,
+    selected: bool,
+    w: usize,
+    p: Pal,
+    wait: Option<WaitCtx>,
+    lead: Option<&str>,
+) -> Line<'static> {
     let (glyph, word, style) = match r.verdict.as_deref() {
         None if r.waiting => (GLYPH_WAITING, "waiting for you".to_string(), p.fg(WARNING)),
         None => (GLYPH_WAITING, "running".to_string(), p.fg(MUTED)),
@@ -7822,10 +8493,11 @@ pub(crate) fn tool_line_tag(
             (GLYPH_RAN, word, style)
         }
     };
-    let word = match tag {
+    let mut word = match tag {
         Some(t) if r.verdict.is_some() && !word.ends_with(t) => format!("{word} · {t}"),
         _ => word,
     };
+    let mcp_lead = lead;
     let lead = if selected {
         govrun_tui::glyph(GLYPH_SELECTED, ">")
     } else {
@@ -7833,31 +8505,61 @@ pub(crate) fn tool_line_tag(
     };
     // The command for bash, else the intent (which can repeat the tool
     // name, `bash · read`); a fetch names its host, never credentials.
-    let tool = govrun_tui::sanitize(&r.tool);
+    let tool = tool_label(&r.tool);
     let (subject, _) = tool_subject(r);
-    let subject = if base_tool(&tool) == "fetch" {
+    let subject = if base_tool(&r.tool) == "fetch" {
         fetch_host(&subject)
+    } else if base_tool(&r.tool) == govrun_agent::goal_tool::GOAL_DONE_TOOL {
+        // The agent's evidence is prose: it is on the transcript and in
+        // the `goal met?` ask; the row says only what the call is.
+        "claimed".to_string()
     } else {
         subject
     };
     let sep = " · ";
     // The state word (`blocked`, `not run`, `running`) is never cut: a
-    // long tool name (an MCP server's) gives way first, to about a third
-    // of the row.
-    let state = word.split(" · ").next().unwrap_or(&word).to_string();
-    let least = 2
-        + tool.width()
-        + if subject.is_empty() {
+    // long tool name gives way first. A built-in one is cut to about a
+    // third of the row; an MCP call's server goes first, then the
+    // target down to one column, and its tool only after both.
+    let mut state = word.split(" · ").next().unwrap_or(&word).to_string();
+    let mut want = subject.width().min(TARGET_MIN_COLS);
+    let others = |want: usize, state: &str| {
+        2 + if subject.is_empty() {
             0
         } else {
-            sep.width() + subject.width().min(TARGET_MIN_COLS)
-        }
-        + sep.width()
-        + state.width();
-    let tool = if least > w {
-        fit(&tool, (w / 3).max(4))
-    } else {
+            sep.width() + want
+        } + sep.width()
+            + state.width()
+    };
+    let tool = if others(want, &state) + tool.width() <= w {
         tool
+    } else if let Some(least) = label_least(&r.tool) {
+        let room = w.saturating_sub(others(want, &state));
+        if least > room && !subject.is_empty() {
+            want = want.saturating_sub(least - room).max(1);
+        }
+        let room = w.saturating_sub(others(want, &state));
+        match compact_label(&r.tool, mcp_lead).filter(|_| least > room) {
+            // A row waiting for your answer names its server: the tool's
+            // name gives way at its end instead.
+            Some(_) if r.waiting => fit(&tool_label(&r.tool), room),
+            // Even `mcp … · <tool>` does not fit: the server goes, then
+            // the tool's shared lead, then the state word shortens; the
+            // tool is cut at its end only after all of them.
+            Some(compact) => {
+                if r.verdict.is_some() {
+                    let short = short_state(&state).to_string();
+                    if short != state {
+                        word = format!("{short}{}", &word[state.len()..]);
+                        state = short;
+                    }
+                }
+                fit(&compact, w.saturating_sub(others(want, &state)))
+            }
+            None => fit_label(&r.tool, w.saturating_sub(others(want, &state))),
+        }
+    } else {
+        fit(&tool, (w / 3).max(4))
     };
     let head = format!("{lead} {tool}");
     let mut tail = word;
@@ -7882,7 +8584,6 @@ pub(crate) fn tool_line_tag(
             + tag_w
             + slot(time)
     };
-    let want = subject.width().min(TARGET_MIN_COLS);
     // The time gives way first, then a long verdict (a blocked call's
     // reason) before the target shrinks under its least.
     if time.is_some() && fixed(&tail, &time) + want > w {
@@ -8087,11 +8788,20 @@ pub(crate) fn change_counts(r: &ToolRow) -> Option<(usize, usize)> {
 
 /// The tool name a row shows: lower case, without a subagent's owner.
 pub(crate) fn row_tool(r: &ToolRow) -> String {
+    if let Some((server, name)) = mcp_parts(&r.tool) {
+        return govrun_core::ext::mcp_label(&server, &name);
+    }
     let t = govrun_tui::sanitize(base_tool(&r.tool)).to_lowercase();
     match t.as_str() {
         "fetch" => "web".to_string(),
         _ => t,
     }
+}
+
+/// The row an ask opens on: `goal met?` on no (yes takes a move or `y`),
+/// every other ask on yes.
+fn default_at(a: &AskView) -> usize {
+    usize::from(a.ask_id == crate::goal::GOAL_ASK)
 }
 
 /// What a row names: the command (first line), the path, the pattern or
@@ -8117,7 +8827,7 @@ pub(crate) fn result_text(s: &PaneState, r: &ToolRow) -> Option<String> {
             .lines()
             .map(str::trim)
             .find(|l| !l.is_empty())
-            .map(|l| l.strip_prefix("error: ").unwrap_or(l).to_string())?,
+            .map(|l| govrun_agent::turn::plain_error(l.strip_prefix("error: ").unwrap_or(l)))?,
         Some("blocked") | Some("not run") => return None,
         Some(v) if v.starts_with("would") => return None,
         // The call's result; for an edit or write, what the diff could not
@@ -8162,7 +8872,6 @@ pub(crate) fn live_row_line(
     } else {
         dot_glyph(dot, p.0)
     };
-    let name = fit(&row_tool(r), (w / 3).max(4));
     let base = base_tool(&r.tool);
     let target = row_target(r);
     let counts = change_counts(r)
@@ -8190,6 +8899,19 @@ pub(crate) fn live_row_line(
     .map(|t| format!(" {t}"))
     .collect();
     let word = format!("{word}{marks}");
+    // A built-in name is cut to a third of the row. An MCP call takes
+    // what the target's least and the state word leave, its server
+    // giving way before its tool.
+    let name = match mcp_parts(&r.tool) {
+        Some(_) => {
+            let state = word.split(" · ").next().unwrap_or(&word).width();
+            let want =
+                target.width().min(TARGET_MIN_COLS) + counts.as_ref().map_or(0, |c| c.width());
+            let room = w.saturating_sub(2 + 2 + want + 2 + state);
+            fit_label(base_tool(&r.tool), room.max((w / 3).max(4)))
+        }
+        None => fit(&row_tool(r), (w / 3).max(4)),
+    };
     let mut full = word.clone();
     if let Some(t) = &time {
         full.push(' ');
@@ -8757,7 +9479,10 @@ mod tests {
             let (ask_y, ask) = if w >= FULL_COLS {
                 row_with(&r, "? bash · rm -rf build · policy: ask")
             } else {
-                row_with(&r, "? y allow · n deny · bash · rm -rf build")
+                // The reason, cut last, follows the call.
+                let (y, l) = row_with(&r, "? y allow · n deny · bash · rm -rf");
+                assert!(l.contains(" · policy: ask"), "{l}");
+                (y, l)
             };
             if w >= 100 {
                 assert!(ask.contains("policy: ask · y allow · n deny"), "{ask}");
@@ -8790,6 +9515,7 @@ mod tests {
         assert!(!ctx.contains("compacts"), "{ctx}");
         row_with(&r, "● bash  ls");
         row_with(&r, "spend $0.12");
+        // The call stays whole; the reason joins it only when both fit.
         row_with(&r, "? y allow · n deny · bash · rm -rf build");
         assert!(!r.iter().any(|l| l.contains("widen the pane")));
     }
@@ -9106,6 +9832,37 @@ mod tests {
         assert_eq!(
             w.on_key(key(KeyCode::Enter)),
             PaneAction::Slash("/transcript quiet".into())
+        );
+    }
+
+    #[test]
+    fn the_free_text_row_never_puts_its_placeholder_in_the_input() {
+        let mut s = sug_pane();
+        type_text(&mut s, "/goal ");
+        assert_eq!(sug_items(&s), vec!["<what to achieve>", "off"]);
+        // Tab on the form row: nothing inserted, the cursor after the space.
+        s.on_key(key(KeyCode::Tab));
+        assert_eq!(s.input, "/goal ");
+        // Picked with ↓ and Enter: the same, nothing runs.
+        s.on_key(key(KeyCode::Down));
+        assert_eq!(s.on_key(key(KeyCode::Enter)), PaneAction::None);
+        assert_eq!(s.input, "/goal ");
+        assert!(!s.input.contains('<'));
+        // `off` is still the next row and runs.
+        s.on_key(key(KeyCode::Down));
+        s.on_key(key(KeyCode::Down));
+        assert_eq!(
+            s.on_key(key(KeyCode::Enter)),
+            PaneAction::Slash("/goal off".into())
+        );
+        // Typed text then Enter sends the command as typed.
+        let mut t = sug_pane();
+        type_text(&mut t, "/budget ");
+        t.on_key(key(KeyCode::Tab));
+        type_text(&mut t, "5");
+        assert_eq!(
+            t.on_key(key(KeyCode::Enter)),
+            PaneAction::Slash("/budget 5".into())
         );
     }
 
@@ -11056,6 +11813,379 @@ mod tests {
         );
     }
 
+    fn tool_rows(s: &PaneState) -> Vec<usize> {
+        (0..s.items.len())
+            .filter(|&n| matches!(s.items.get(n), Some(Item::Tool(_))))
+            .collect()
+    }
+
+    fn spans_text(l: &Line<'_>) -> String {
+        l.spans.iter().map(|x| x.content.as_ref()).collect()
+    }
+
+    #[test]
+    fn an_mcp_call_reads_mcp_server_tool_on_every_screen() {
+        // Fancy glyphs whatever the shell's terminal.
+        govrun_tui::glyphs::force(Some(false));
+        let mcp = "mcp__github__create_issue";
+        let mut s = full(false);
+        // While it runs: the state word and the live step.
+        s.apply(PaneEvent::ToolStarted(view(
+            "m0",
+            mcp,
+            "github.create_issue",
+        )));
+        assert_eq!(s.state_word, "running mcp github · create_issue");
+        assert_eq!(
+            live(&s),
+            (Step::Act, "running mcp github · create_issue".into(), false)
+        );
+        s.apply(PaneEvent::ToolFinished {
+            call: view("m0", mcp, "github.create_issue"),
+            summary: "github.create_issue · 12 bytes".into(),
+            verdict: "allow".into(),
+        });
+        call(&mut s, "b", "bash", "bash · ls", "allow");
+        call(&mut s, "m1", mcp, "github.create_issue", "allow");
+        call(
+            &mut s,
+            "m2",
+            "mcp__github__delete_repo",
+            "github.delete_repo",
+            "allow",
+        );
+        // The governance row: the label, no repeated `server.tool`.
+        let idx = tool_rows(&s);
+        let Some(Item::Tool(r)) = s.items.get(idx[0]) else {
+            panic!("no row");
+        };
+        let t = spans_text(&tool_line(r, false, false, 120, Pal(false)));
+        assert!(t.contains(" mcp github · create_issue · recorded"), "{t:?}");
+        assert!(
+            !t.contains("mcp__") && !t.contains("github.create_issue"),
+            "{t:?}"
+        );
+        // The rows transcript.
+        let r = rows(&draw(&s, 120, 40));
+        assert!(
+            r.iter().any(|l| l.contains("mcp github · create_issue")),
+            "{r:#?}"
+        );
+        assert!(
+            !r.iter()
+                .any(|l| l.contains("mcp__") || l.contains("github.create_issue")),
+            "{r:#?}"
+        );
+        // A fold groups per server and tool.
+        let fold = spans_text(&fold_line(&s, &idx, false, false, 200, Pal(false)));
+        assert!(
+            fold.contains("mcp github · create_issue ×2")
+                && fold.contains("mcp github · delete_repo ×1")
+                && fold.contains("bash ×1"),
+            "{fold:?}"
+        );
+        // The header counts the external calls among the recorded ones.
+        let d: Vec<String> = crate::full::drawer_lines(&s, 70, 60, Pal(false))
+            .0
+            .iter()
+            .map(spans_text)
+            .collect();
+        assert!(
+            d.iter()
+                .any(|l| l.starts_with("▾ Tool Calls (4 · 3 external)")
+                    || l.starts_with("▸ Tool Calls (4 · 3 external)")),
+            "{d:#?}"
+        );
+    }
+
+    #[test]
+    fn an_mcp_label_keeps_the_tool_and_lets_the_server_give_way() {
+        govrun_tui::glyphs::force(Some(false));
+        assert_eq!(tool_label("bash"), "bash");
+        assert_eq!(
+            tool_label("mcp__github__create_issue"),
+            "mcp github · create_issue"
+        );
+        assert_eq!(
+            tool_label("explore-1 · mcp__github__create_issue"),
+            "explore-1 · mcp github · create_issue"
+        );
+        let long = "mcp__github-enterprise-server__create_issue";
+        assert_eq!(
+            fit_label(long, 80),
+            "mcp github-enterprise-server · create_issue"
+        );
+        assert_eq!(fit_label(long, 26), "mcp github… · create_issue");
+        assert_eq!(fit_label(long, 20), "mcp … · create_issue");
+        assert_eq!(fit_label(long, 14), "mcp … · creat…");
+        for w in 1..50 {
+            assert!(fit_label(long, w).width() <= w, "{w}");
+        }
+    }
+
+    #[test]
+    fn an_mcp_name_is_escaped_in_its_label() {
+        govrun_tui::glyphs::force(Some(false));
+        let evil = "mcp__ev\u{202e}il\u{200b}__q\u{1b}[2J";
+        let mut s = full(false);
+        call(&mut s, "x", evil, "", "allow");
+        let idx = tool_rows(&s);
+        let Some(Item::Tool(r)) = s.items.get(idx[0]) else {
+            panic!("no row");
+        };
+        for t in [
+            tool_label(evil),
+            spans_text(&tool_line(r, false, false, 120, Pal(false))),
+        ] {
+            assert!(
+                t.contains("mcp ev\u{FFFD}il[U+200B] · q\u{FFFD}[2J"),
+                "{t:?}"
+            );
+            assert!(
+                !t.contains('\u{202e}') && !t.contains('\u{200b}') && !t.contains('\u{1b}'),
+                "{t:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_mcp_ask_names_the_server_and_the_tool() {
+        let a = AskView {
+            ask_id: "a1".into(),
+            tool: "mcp__github__delete_repo".into(),
+            summary: "github.delete_repo".into(),
+            subject: "mcp__github__delete_repo · ".into(),
+            reason: Some("policy: ask".into()),
+            decision: None,
+        };
+        for w in [200u16, 60] {
+            let t = spans_text(&approval_line(&a, w, false, Pal(false)));
+            assert!(t.contains("mcp github · delete_repo"), "{w}: {t:?}");
+            assert!(
+                !t.contains("mcp__")
+                    && !t.contains("github.delete_repo")
+                    && !t.contains("·  ·")
+                    && !t.contains("· ·"),
+                "{w}: {t:?}"
+            );
+        }
+    }
+
+    fn mcp_ask(tool: &str, reason: Option<&str>) -> AskView {
+        let base = tool.rsplit(" · ").next().unwrap_or(tool);
+        let (server, name) = govrun_core::ext::mcp_tool_parts(base).unwrap();
+        AskView {
+            ask_id: "a1".into(),
+            tool: tool.into(),
+            summary: format!("{server}.{name}"),
+            subject: format!("{base} · "),
+            reason: reason.map(str::to_string),
+            decision: None,
+        }
+    }
+
+    #[test]
+    fn a_subagent_mcp_ask_reads_its_owner_and_label_everywhere() {
+        let tool = "explore-1 · mcp__github__delete_repo";
+        let a = mcp_ask(tool, Some("policy: ask"));
+        let clean = |t: &str| {
+            !t.contains("mcp__") && !t.contains("github.delete_repo") && !t.contains("· ·")
+        };
+        // The ask card, wide and compact.
+        for w in [200u16, 80] {
+            let t = spans_text(&approval_line(&a, w, false, Pal(false)));
+            assert!(
+                t.contains("explore-1 · mcp github · delete_repo · policy: ask"),
+                "{w}: {t:?}"
+            );
+            assert!(clean(&t), "{w}: {t:?}");
+        }
+        // The drawer's inbox row and its answered line.
+        assert_eq!(
+            crate::full::ask_row(&a),
+            "explore-1 · mcp github · delete_repo"
+        );
+        let s = full(false);
+        let r = Resolved {
+            tool: tool.into(),
+            summary: "mcp__github__delete_repo · ".into(),
+            call: None,
+            allowed: true,
+            scored: false,
+            rule: None,
+        };
+        assert_eq!(
+            crate::full::resolved_line(&s, &r),
+            "explore-1 · mcp github · delete_repo · asked → allowed by you"
+        );
+        // The live step while it waits.
+        let mut s = full(false);
+        s.apply(PaneEvent::Ask(a.clone()));
+        let (_, detail, _) = live(&s);
+        assert_eq!(
+            detail,
+            "ask · explore-1 · mcp github · delete_repo · policy: ask"
+        );
+        assert_eq!(s.thinking_tail().0, detail);
+    }
+
+    #[test]
+    fn a_subagent_mcp_row_does_not_repeat_its_model_facing_name() {
+        govrun_tui::glyphs::force(Some(false));
+        let mut s = full(false);
+        call(
+            &mut s,
+            "x",
+            "explore-1 · mcp__github__x",
+            "github.x",
+            "allow",
+        );
+        let n = tool_rows(&s)[0];
+        if let Some(Item::Tool(r)) = s.items.get_mut(n) {
+            r.subject = "mcp__github__x · ".into();
+        }
+        let Some(Item::Tool(r)) = s.items.get(n) else {
+            panic!("no row");
+        };
+        let t = spans_text(&tool_line(r, false, false, 120, Pal(false)));
+        assert!(
+            t.contains(" explore-1 · mcp github · x · recorded"),
+            "{t:?}"
+        );
+        assert!(!t.contains("mcp__github__x"), "{t:?}");
+    }
+
+    #[test]
+    fn the_ask_line_keeps_its_reason_and_the_row_keeps_its_call() {
+        govrun_tui::glyphs::force(Some(false));
+        let tool = "mcp__playwright-enterprise__browser_evaluate_script";
+        let a = mcp_ask(tool, Some("policy: ask"));
+        for w in [40usize, 60, 80] {
+            // The live ask line.
+            let mut s = full(false);
+            s.apply(PaneEvent::ToolStarted(view(
+                "c1",
+                tool,
+                "playwright-enterprise.browser_evaluate_script",
+            )));
+            s.apply(PaneEvent::Ask(a.clone()));
+            let r = rows(&draw(&s, w as u16, 30));
+            assert!(r.iter().all(|l| l.width() <= w), "{w}: {r:#?}");
+            assert!(
+                r.iter()
+                    .any(|l| l.contains("ask · mcp ") && l.contains("policy: ask")),
+                "{w}: {r:#?}"
+            );
+            assert!(!r.iter().any(|l| l.contains("mcp__")), "{w}: {r:#?}");
+            // The ask card's compact form: the keys, then the call. The
+            // reason is on the live line above, so the call wins the row.
+            let t = spans_text(&approval_line(&a, w as u16, false, Pal(false)));
+            assert!(t.width() <= w, "{w}: {t:?}");
+            assert!(
+                t.contains("y allow · n deny") && t.contains("browser_ev"),
+                "{w}: {t:?}"
+            );
+            if w >= 80 {
+                assert!(t.contains("browser_evaluate_script"), "{w}: {t:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_compact_ask_row_names_the_call_before_the_reason() {
+        // Room for all three: the reason shows.
+        assert_eq!(
+            ask_row_text("bash", "echo built", "shell asks", 40),
+            "bash · echo built · shell asks"
+        );
+        // Not enough room: the call stays whole, the reason goes (the
+        // live line above the row still carries it).
+        assert_eq!(
+            ask_row_text("bash", "echo built", "shell asks", 20),
+            "bash · echo built"
+        );
+        // Tighter still: the call is cut, never swapped for the reason.
+        let t = ask_row_text("bash", "echo built", "shell asks", 12);
+        assert!(t.starts_with("bash · echo"), "{t:?}");
+        assert!(!t.contains("shell"), "{t:?}");
+    }
+
+    #[test]
+    fn the_quiet_live_row_names_a_running_tool() {
+        govrun_tui::glyphs::force(Some(false));
+        let row = |tool: &str, summary: &str| ToolRow {
+            call_id: "c1".into(),
+            tool: tool.into(),
+            summary: summary.into(),
+            verdict: None,
+            outcome: String::new(),
+            expanded: false,
+            bytes: 0,
+            subject: String::new(),
+            asked: false,
+            scored: false,
+            waiting: false,
+            started: None,
+            took: None,
+            change: None,
+            image: false,
+        };
+        // A built-in tool reads as it always did, separator and all.
+        assert_eq!(quiet_detail(&row("bash", "")), "bash · ");
+        assert_eq!(quiet_detail(&row("bash", "bash · ls")), "bash · ls");
+        let mcp = "mcp__github__create_issue";
+        assert_eq!(
+            quiet_detail(&row(mcp, "github.create_issue")),
+            "mcp github · create_issue"
+        );
+        assert_eq!(
+            quiet_detail(&row(mcp, "github.create_issue · #42")),
+            "mcp github · create_issue · #42"
+        );
+        // On screen, in the quiet transcript.
+        let mut s = full(false);
+        s.transcript_rows = false;
+        s.apply(PaneEvent::ToolStarted(view(
+            "c1",
+            mcp,
+            "github.create_issue · #42",
+        )));
+        let r = rows(&draw(&s, 120, 30));
+        assert!(
+            r.iter()
+                .any(|l| l.contains("mcp github · create_issue · #42")),
+            "{r:#?}"
+        );
+    }
+
+    #[test]
+    fn a_long_mcp_tool_is_whole_on_a_wide_rows_transcript() {
+        govrun_tui::glyphs::force(Some(false));
+        let long = "mcp__github-enterprise-server__create_pull_request_review_comment";
+        let mut s = full(false);
+        call(
+            &mut s,
+            "a",
+            long,
+            "github-enterprise-server.create_pull_request_review_comment",
+            "allow",
+        );
+        call(
+            &mut s,
+            "b",
+            "bash",
+            "bash · cargo test --workspace --all-targets --locked --no-fail-fast",
+            "allow",
+        );
+        let r = rows(&draw(&s, 120, 40));
+        assert!(
+            r.iter()
+                .any(|l| l.contains("mcp ") && l.contains("create_pull_request_review_comment")),
+            "{r:#?}"
+        );
+        assert!(r.iter().all(|l| l.width() <= 120), "{r:#?}");
+    }
+
     #[test]
     fn the_gate_word_is_the_one_word_on_the_row_the_timeline_and_the_drawer() {
         let mut s = full(false);
@@ -12051,6 +13181,57 @@ mod tests {
     }
 
     #[test]
+    fn a_narrow_row_waiting_for_your_answer_keeps_its_server() {
+        govrun_tui::glyphs::force(Some(false));
+        let mut r = row("mcp__playwright__browser_click", None);
+        r.waiting = true;
+        let t = line_text(&tool_line_lead(
+            &r,
+            None,
+            true,
+            false,
+            40,
+            Pal(false),
+            None,
+            Some("browser_"),
+        ));
+        assert!(t.contains("mcp playwright"), "{t:?}");
+        assert!(t.width() <= 40, "{t:?}");
+    }
+
+    #[test]
+    fn a_local_destination_is_read_as_a_browser_reads_the_url() {
+        assert!(local_dests("http://evil.com\\@127.0.0.1:8766/").is_empty());
+        assert_eq!(
+            local_dests("http://me@127.0.0.1:8766/x"),
+            [("127.0.0.1".to_string(), 8766)]
+        );
+        assert!(local_dests("http://127.0.0.1.evil.com/").is_empty());
+    }
+
+    #[test]
+    fn an_errored_rows_line_never_shows_error_type_prefixes() {
+        let s = fresh();
+        let mut r = row("mcp__playwright__browser_wait_for", Some("error"));
+        // As older sessions logged it.
+        r.outcome = "error: Io: io: interrupted: the MCP call was cancelled".into();
+        assert_eq!(
+            result_text(&s, &r).as_deref(),
+            Some("stopped by you · the MCP call was cancelled")
+        );
+        r.outcome = "error: Io: io: permission denied".into();
+        assert_eq!(result_text(&s, &r).as_deref(), Some("permission denied"));
+        r.outcome = "error: stopped by you · the MCP call was cancelled".into();
+        assert_eq!(
+            result_text(&s, &r).as_deref(),
+            Some("stopped by you · the MCP call was cancelled")
+        );
+        // Other errors read as before.
+        r.outcome = "error: Timeout: timed out".into();
+        assert_eq!(result_text(&s, &r).as_deref(), Some("Timeout: timed out"));
+    }
+
+    #[test]
     fn each_state_has_its_dot_colour_and_glyph() {
         govrun_tui::glyphs::force(Some(false));
         let mut waiting = row("bash", None);
@@ -12908,5 +14089,529 @@ mod tests {
                 "{rows:#?}"
             );
         }
+    }
+
+    fn bash_ask(id: &str) -> AskView {
+        AskView {
+            ask_id: id.into(),
+            tool: "bash".into(),
+            summary: "rm -rf build".into(),
+            subject: "bash · rm -rf build".into(),
+            reason: None,
+            decision: None,
+        }
+    }
+
+    fn goal_ask() -> AskView {
+        AskView {
+            ask_id: crate::goal::GOAL_ASK.into(),
+            tool: "goal".into(),
+            summary: "goal met? play until the game ends".into(),
+            subject: String::new(),
+            reason: Some("the agent says: it started".into()),
+            decision: None,
+        }
+    }
+
+    #[test]
+    fn goal_met_is_never_answered_yes_by_a_stray_key() {
+        let mut s = PaneState::new(info(false, true));
+        let t0 = Instant::now();
+        s.now_override = Some(t0);
+        s.apply(PaneEvent::Ask(goal_ask()));
+        // At once: the guard holds every answering key.
+        assert_eq!(s.on_key(key(KeyCode::Enter)), PaneAction::None);
+        // After it: Enter on the default is no, never yes.
+        s.now_override = Some(t0 + ASK_GUARD * 2);
+        assert_eq!(
+            s.on_key(key(KeyCode::Enter)),
+            PaneAction::Answer {
+                ask_id: crate::goal::GOAL_ASK.into(),
+                allow: false,
+            }
+        );
+        // Yes takes moving to it, or `y`.
+        let mut s = PaneState::new(info(false, true));
+        s.now_override = Some(t0);
+        s.apply(PaneEvent::Ask(goal_ask()));
+        s.now_override = Some(t0 + ASK_GUARD * 2);
+        s.on_key(key(KeyCode::Up));
+        assert_eq!(
+            s.on_key(key(KeyCode::Enter)),
+            PaneAction::Answer {
+                ask_id: crate::goal::GOAL_ASK.into(),
+                allow: true,
+            }
+        );
+    }
+
+    #[test]
+    fn an_ask_in_a_scheduled_turn_is_guarded_and_one_after_your_own_line_is_not() {
+        let t0 = Instant::now();
+        let mut s = PaneState::new(info(false, true));
+        s.now_override = Some(t0);
+        s.sched_turn = true;
+        s.begin_turn("look at the board");
+        s.apply(PaneEvent::ToolStarted(view("c1", "bash", "rm -rf build")));
+        s.apply(PaneEvent::Ask(bash_ask("a1")));
+        assert_eq!(s.on_key(key(KeyCode::Char('y'))), PaneAction::None);
+        // An ask that answers the user's own line, a moment after they
+        // typed it, takes its answer at once: only the asks nobody saw
+        // coming are guarded.
+        let mut s = PaneState::new(info(false, true));
+        s.now_override = Some(t0);
+        s.begin_turn("go");
+        s.on_key(key(KeyCode::Char('h')));
+        s.on_key(key(KeyCode::Backspace));
+        s.now_override = Some(t0 + Duration::from_millis(100));
+        s.apply(PaneEvent::ToolStarted(view("c1", "bash", "rm -rf build")));
+        s.apply(PaneEvent::Ask(bash_ask("a1")));
+        s.now_override = Some(t0 + Duration::from_millis(200));
+        assert_eq!(
+            s.on_key(key(KeyCode::Char('y'))),
+            PaneAction::Answer {
+                ask_id: "a1".into(),
+                allow: true,
+            }
+        );
+        // A quiet moment before it: no guard.
+        let mut s = PaneState::new(info(false, true));
+        s.now_override = Some(t0);
+        s.begin_turn("go");
+        s.on_key(key(KeyCode::Char('h')));
+        s.on_key(key(KeyCode::Backspace));
+        s.now_override = Some(t0 + Duration::from_secs(5));
+        s.apply(PaneEvent::ToolStarted(view("c1", "bash", "rm -rf build")));
+        s.apply(PaneEvent::Ask(bash_ask("a1")));
+        assert_eq!(
+            s.on_key(key(KeyCode::Char('n'))),
+            PaneAction::Answer {
+                ask_id: "a1".into(),
+                allow: false,
+            }
+        );
+    }
+
+    #[test]
+    fn a_tool_call_being_written_shows_preparing_with_its_time_until_it_starts() {
+        let t0 = Instant::now();
+        let mut s = PaneState::new(info(false, true));
+        s.begin_turn_at("fix it", t0);
+        s.apply_at(PaneEvent::CallStarted, t0);
+        s.apply_at(PaneEvent::Text("Let me edit the file.".into()), t0);
+        s.apply_at(
+            PaneEvent::ToolPreparing("ed\u{1b}[2Jit".into()),
+            t0 + Duration::from_secs(1),
+        );
+        s.now_override = Some(t0 + Duration::from_secs(8));
+        let live = s.live_step(false).expect("a live step");
+        assert!(live.detail.starts_with("preparing ed"), "{}", live.detail);
+        assert!(!live.detail.contains('\u{1b}'), "{:?}", live.detail);
+        assert_eq!(live.elapsed, Some(Duration::from_secs(7)));
+        assert!(s.in_flight(), "the dots move while it is written");
+        assert!(s.wait_word().starts_with("preparing "), "{}", s.wait_word());
+        let r = rows(&draw(&s, 80, 20));
+        assert!(r.iter().any(|l| l.contains("preparing ed")), "{r:#?}");
+        // The call starts: its row takes over.
+        s.apply_at(
+            PaneEvent::ToolStarted(view("c1", "edit", "src/x.rs")),
+            t0 + Duration::from_secs(9),
+        );
+        assert!(
+            s.live_step(false)
+                .is_none_or(|l| !l.detail.starts_with("preparing")),
+            "{:?}",
+            s.live_step(false)
+        );
+        assert!(!s.wait_word().starts_with("preparing"));
+    }
+
+    #[test]
+    fn preparing_ends_with_the_turn_a_failure_or_a_stop() {
+        let t0 = Instant::now();
+        let mut s = PaneState::new(info(false, true));
+        s.begin_turn_at("fix it", t0);
+        s.apply_at(PaneEvent::ToolPreparing("bash".into()), t0);
+        assert!(s.wait_word().starts_with("preparing"));
+        s.apply(PaneEvent::TurnDone {
+            stop: "stopped by you".into(),
+            totals: Totals::default(),
+        });
+        assert!(!s.wait_word().starts_with("preparing"), "{}", s.wait_word());
+        assert!(s.live_step(false).is_none());
+        // A new turn starts clean.
+        s.begin_turn_at("again", t0);
+        assert!(!s.wait_word().starts_with("preparing"));
+        s.apply_at(PaneEvent::ToolPreparing("bash".into()), t0);
+        s.apply(PaneEvent::Fatal("provider error".into()));
+        assert!(!s.wait_word().starts_with("preparing"));
+    }
+
+    #[test]
+    fn a_click_outside_the_drawer_gives_the_keys_back_to_the_input() {
+        let mut s = PaneState::new(info(false, true));
+        s.open_drawer();
+        s.drawer_focus = true;
+        {
+            let mut h = s.hits.borrow_mut();
+            h.transcript = Rect::new(0, 0, 60, 18);
+            h.drawer = Some(Rect::new(60, 0, 20, 20));
+        }
+        // A click in the drawer keeps them there.
+        s.on_mouse(mouse_at(left(), 65, 5));
+        assert!(s.drawer_focus);
+        // In the transcript.
+        s.on_mouse(mouse_at(left(), 5, 5));
+        assert!(!s.drawer_focus);
+        // In the input, below the transcript.
+        s.drawer_focus = true;
+        s.on_mouse(mouse_at(left(), 5, 19));
+        assert!(!s.drawer_focus);
+    }
+
+    #[test]
+    fn the_focused_drawer_says_how_to_leave_it() {
+        let mut s = PaneState::new(info(false, true));
+        s.open_drawer();
+        let head = |s: &PaneState| {
+            let (lines, _) = crate::full::drawer_lines(s, 60, 30, Pal(false));
+            lines[0].to_string()
+        };
+        assert!(
+            !head(&s).contains(crate::full::DRAWER_FOCUS_HINT),
+            "{}",
+            head(&s)
+        );
+        s.drawer_focus = true;
+        assert!(
+            head(&s).contains(crate::full::DRAWER_FOCUS_HINT),
+            "{}",
+            head(&s)
+        );
+    }
+
+    #[test]
+    fn an_ask_with_a_draft_in_the_input_says_how_to_answer_it() {
+        let mut s = PaneState::new(info(false, true));
+        s.begin_turn("go");
+        s.apply(PaneEvent::ToolStarted(view("c1", "bash", "rm -rf build")));
+        s.apply(PaneEvent::Ask(bash_ask("a1")));
+        // With a draft, the letters type into it, never answer.
+        s.input = "please ".into();
+        for c in "yes and".chars() {
+            let a = s.on_key(key(KeyCode::Char(c)));
+            assert!(!matches!(a, PaneAction::Answer { .. }), "{a:?}");
+        }
+        assert_eq!(s.input, "please yes and");
+        assert!(s.ask.is_some());
+        // The ask's row says how, the footer is the input's.
+        let r = rows(&draw(&s, 100, 30));
+        assert!(
+            r.iter().any(|l| l.contains(ASK_DRAFT_HINT.trim())),
+            "{r:#?}"
+        );
+        assert!(!r.iter().any(|l| l.contains("↑/↓ and Enter")), "{r:#?}");
+    }
+
+    #[test]
+    fn an_arriving_ask_closes_the_keys_overlay_and_the_model_picker() {
+        let mut s = PaneState::new(info(false, true));
+        s.begin_turn("go");
+        s.keys_open = true;
+        s.apply(PaneEvent::ToolStarted(view("c1", "bash", "rm -rf build")));
+        s.apply(PaneEvent::Ask(bash_ask("a1")));
+        assert!(!s.keys_open, "the keys overlay closes");
+        let mut s = PaneState::new(info(false, true));
+        s.begin_turn("go");
+        s.picker = Some(Picker::new("claude-sonnet-5"));
+        let t0 = Instant::now();
+        s.now_override = Some(t0);
+        s.apply(PaneEvent::ToolStarted(view("c1", "bash", "rm -rf build")));
+        s.apply(PaneEvent::Ask(bash_ask("a1")));
+        assert!(s.picker.is_none(), "the picker closes");
+        let r = rows(&draw(&s, 100, 30));
+        assert!(r.iter().any(|l| l.contains("rm -rf build")), "{r:#?}");
+        s.now_override = Some(t0 + ASK_GUARD);
+        assert_eq!(
+            s.on_key(key(KeyCode::Char('n'))),
+            PaneAction::Answer {
+                ask_id: "a1".into(),
+                allow: false,
+            }
+        );
+    }
+
+    #[test]
+    fn a_bare_cd_line_runs_as_the_cd_command_and_anything_more_goes_to_the_model() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("src")).unwrap();
+        std::fs::create_dir(dir.path().join("my dir")).unwrap();
+        let mut s = PaneState::new(info(false, true));
+        s.files_root = Some(dir.path().to_path_buf());
+        for (line, sent) in [
+            ("cd", PaneAction::Slash("/cd".into())),
+            ("cd src", PaneAction::Slash("/cd src".into())),
+            ("  cd src/  ", PaneAction::Slash("/cd src/".into())),
+            ("cd \"my dir\"", PaneAction::Slash("/cd \"my dir\"".into())),
+            ("cd 'my dir'", PaneAction::Slash("/cd 'my dir'".into())),
+            (
+                "cd into src and run tests",
+                PaneAction::Submit("cd into src and run tests".into()),
+            ),
+            ("cd src && ls", PaneAction::Submit("cd src && ls".into())),
+            ("cd nope", PaneAction::Submit("cd nope".into())),
+            ("cd my dir", PaneAction::Submit("cd my dir".into())),
+            ("cdsrc", PaneAction::Submit("cdsrc".into())),
+        ] {
+            assert_eq!(type_line(&mut s, line), sent, "{line}");
+        }
+    }
+
+    #[test]
+    fn compaction_names_itself_on_the_state_line_while_it_runs() {
+        let t0 = Instant::now();
+        let mut s = PaneState::new(info(false, true));
+        s.begin_turn_at("go", t0);
+        s.apply_at(PaneEvent::Compacting(true), t0);
+        assert!(s.wait_word().starts_with("compacting"), "{}", s.wait_word());
+        let live = s.live_step(false).unwrap();
+        assert_eq!(live.detail, "compacting context");
+        assert!(s.in_flight());
+        s.apply_at(PaneEvent::Compacting(false), t0);
+        assert!(!s.wait_word().starts_with("compacting"));
+        // A turn cut mid-compaction never leaves it on.
+        s.apply_at(PaneEvent::Compacting(true), t0);
+        s.apply(PaneEvent::TurnDone {
+            stop: "stopped by you".into(),
+            totals: Totals::default(),
+        });
+        s.begin_turn_at("again", t0);
+        assert!(!s.wait_word().starts_with("compacting"));
+    }
+
+    #[test]
+    fn a_rate_limit_wait_counts_down_on_the_state_line() {
+        let t0 = Instant::now();
+        let mut s = PaneState::new(info(false, true));
+        s.begin_turn_at("go", t0);
+        s.apply_at(PaneEvent::CallStarted, t0);
+        s.apply_at(
+            PaneEvent::RateLimited {
+                retry: 1,
+                of: 3,
+                wait: Duration::from_secs(12),
+            },
+            t0,
+        );
+        s.now_override = Some(t0 + Duration::from_secs(2));
+        assert_eq!(
+            s.wait_word(),
+            "rate limited, retrying in 10s · retry 1 of 3"
+        );
+        assert_eq!(
+            s.live_step(false).unwrap().detail,
+            "rate limited, retrying in 10s · retry 1 of 3"
+        );
+        let r = rows(&draw(&s, 100, 20));
+        assert!(r.iter().any(|l| l.contains("rate limited")), "{r:#?}");
+        // The retry's first token ends it.
+        s.apply_at(PaneEvent::Text("Hi".into()), t0 + Duration::from_secs(13));
+        assert!(!s.wait_word().starts_with("rate limited"));
+    }
+
+    #[test]
+    fn a_held_key_never_answers_the_ask_that_closed_its_overlay() {
+        let t0 = Instant::now();
+        let mut s = PaneState::new(info(false, true));
+        s.begin_turn("go");
+        s.picker = Some(Picker::new("claude-sonnet-5"));
+        s.now_override = Some(t0);
+        s.apply(PaneEvent::ToolStarted(view("c1", "bash", "rm -rf build")));
+        s.apply(PaneEvent::Ask(bash_ask("a1")));
+        // Enter held down: a press every 100 ms for two seconds.
+        for i in 0..20u64 {
+            s.now_override = Some(t0 + Duration::from_millis(100 * i));
+            let a = s.on_key(key(KeyCode::Enter));
+            assert!(!matches!(a, PaneAction::Answer { .. }), "{i}: {a:?}");
+        }
+        // Released, then a deliberate press after a quiet moment.
+        s.now_override = Some(t0 + Duration::from_millis(1900) + ASK_GUARD);
+        assert!(matches!(
+            s.on_key(key(KeyCode::Enter)),
+            PaneAction::Answer { .. }
+        ));
+    }
+
+    #[test]
+    fn a_key_meant_for_a_closed_overlay_never_answers_the_ask_that_closed_it() {
+        let t0 = Instant::now();
+        let mut s = PaneState::new(info(false, true));
+        s.begin_turn("go");
+        s.picker = Some(Picker::new("claude-sonnet-5"));
+        s.now_override = Some(t0);
+        s.apply(PaneEvent::ToolStarted(view("c1", "bash", "rm -rf build")));
+        s.apply(PaneEvent::Ask(bash_ask("a1")));
+        for k in [
+            KeyCode::Enter,
+            KeyCode::Char('y'),
+            KeyCode::Char('n'),
+            KeyCode::Char('s'),
+            KeyCode::Down,
+        ] {
+            let a = s.on_key(key(k));
+            assert!(!matches!(a, PaneAction::Answer { .. }), "{k:?}: {a:?}");
+        }
+        assert_eq!(s.ask_at, 0, "the arrow was held too");
+        assert!(s.input.is_empty());
+        s.now_override = Some(t0 + ASK_GUARD);
+        assert_eq!(
+            s.on_key(key(KeyCode::Enter)),
+            PaneAction::Answer {
+                ask_id: "a1".into(),
+                allow: true,
+            }
+        );
+        // An ask that arrives with no overlay open takes keys at once.
+        let mut s = PaneState::new(info(false, true));
+        s.begin_turn("go");
+        s.now_override = Some(t0);
+        s.apply(PaneEvent::ToolStarted(view("c1", "bash", "rm -rf build")));
+        s.apply(PaneEvent::Ask(bash_ask("a1")));
+        assert!(matches!(
+            s.on_key(key(KeyCode::Char('y'))),
+            PaneAction::Answer { .. }
+        ));
+    }
+
+    #[test]
+    fn letters_belong_to_an_overlay_opened_over_a_waiting_ask() {
+        for open in ["keys", "picker"] {
+            let mut s = PaneState::new(info(false, true));
+            s.begin_turn("go");
+            s.apply(PaneEvent::ToolStarted(view("c1", "bash", "rm -rf build")));
+            s.apply(PaneEvent::Ask(bash_ask("a1")));
+            for c in ['y', 'n', 's', 'p'] {
+                if open == "keys" {
+                    s.keys_open = true;
+                } else {
+                    s.picker = Some(Picker::new("claude-sonnet-5"));
+                }
+                s.input.clear();
+                let a = s.on_key(key(KeyCode::Char(c)));
+                assert!(
+                    !matches!(a, PaneAction::Answer { .. } | PaneAction::Remember { .. }),
+                    "{open} {c}: {a:?}"
+                );
+                assert!(s.ask.is_some());
+            }
+        }
+    }
+
+    #[test]
+    fn a_rate_limit_or_preparing_line_ends_when_the_call_does() {
+        let t0 = Instant::now();
+        let mut s = PaneState::new(info(false, true));
+        s.begin_turn_at("go", t0);
+        s.apply_at(PaneEvent::CallStarted, t0);
+        let wait = PaneEvent::RateLimited {
+            retry: 1,
+            of: 3,
+            wait: Duration::from_secs(2),
+        };
+        s.apply_at(wait.clone(), t0);
+        s.now_override = Some(t0 + Duration::from_secs(3));
+        assert_eq!(
+            s.wait_word(),
+            "rate limited, retrying now · retry 1 of 3",
+            "never `in 0s`"
+        );
+        // The retried call measured, with no text: thinking is back.
+        s.apply_at(
+            PaneEvent::Status(StatusLine {
+                context_estimated: false,
+                ..StatusLine::default()
+            }),
+            t0 + Duration::from_secs(3),
+        );
+        assert!(
+            !s.wait_word().starts_with("rate limited"),
+            "{}",
+            s.wait_word()
+        );
+        // A new call ends a wait too.
+        s.apply_at(wait, t0);
+        s.apply_at(PaneEvent::CallStarted, t0 + Duration::from_secs(3));
+        assert_eq!(s.wait_word(), "thinking");
+        // A call written but never started (denied, malformed, cut).
+        s.apply_at(PaneEvent::ToolPreparing("bash".into()), t0);
+        s.apply_at(
+            PaneEvent::Status(StatusLine {
+                context_estimated: false,
+                ..StatusLine::default()
+            }),
+            t0,
+        );
+        assert!(!s.wait_word().starts_with("preparing"), "{}", s.wait_word());
+    }
+
+    #[test]
+    fn the_preparing_label_is_capped_and_a_second_tool_restarts_its_time() {
+        let t0 = Instant::now();
+        let mut s = PaneState::new(info(false, true));
+        s.begin_turn_at("go", t0);
+        s.apply_at(PaneEvent::ToolPreparing("x".repeat(200)), t0);
+        let w = s.wait_word();
+        assert!(w.width() <= "preparing ".len() + 40, "{w}");
+        s.apply_at(
+            PaneEvent::ToolPreparing("edit".into()),
+            t0 + Duration::from_secs(5),
+        );
+        s.now_override = Some(t0 + Duration::from_secs(6));
+        assert_eq!(
+            s.live_step(false).unwrap().elapsed,
+            Some(Duration::from_secs(1))
+        );
+    }
+
+    #[test]
+    fn a_cd_line_mid_turn_steers_the_model_as_before() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("src")).unwrap();
+        std::fs::create_dir(dir.path().join("it's")).unwrap();
+        let mut s = PaneState::new(info(false, true));
+        s.files_root = Some(dir.path().to_path_buf());
+        s.begin_turn("go");
+        let a = type_line(&mut s, "cd src");
+        assert_eq!(a, PaneAction::None);
+        assert_eq!(s.queued, vec!["cd src".to_string()]);
+        // Quotes in an unquoted argument are not a path.
+        let mut s = PaneState::new(info(false, true));
+        s.files_root = Some(dir.path().to_path_buf());
+        assert_eq!(
+            type_line(&mut s, "cd it's"),
+            PaneAction::Submit("cd it's".into())
+        );
+    }
+}
+
+#[cfg(test)]
+mod mcp_view_tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn a_busy_slot_keeps_the_last_known_local_server_state() {
+        let v = McpView::new(Arc::new(Mutex::new(
+            crate::extensions::Extensions::default(),
+        )));
+        // Free: read now (no server runs).
+        assert!(!v.local_running());
+        // Known running, then the slot is held: still running.
+        v.1.store(true, std::sync::atomic::Ordering::Relaxed);
+        let held = v.0.lock().unwrap();
+        assert!(v.local_running());
+        drop(held);
+        // Free again: read now.
+        assert!(!v.local_running());
     }
 }
