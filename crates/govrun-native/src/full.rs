@@ -2299,6 +2299,9 @@ pub(crate) fn drawer_lines(
             Sec::Decisions => {
                 let n = s.decisions.len();
                 let mut v = vec![s.decision.clone().unwrap_or_else(|| "off".to_string())];
+                if s.decision_review {
+                    v.push(crate::REVIEW_ON.to_string());
+                }
                 v.push(crate::pane::plural(n as u32, "call", "calls"));
                 v.join(" · ")
             }
@@ -8672,6 +8675,36 @@ mod tests {
         let r = rows(&draw(&s, 120, 40));
         assert_eq!(head_of(&r[0]), "◆ GovRun 0.1.0 · harness by SecureVector");
         assert!(!drawer_text(&s).iter().any(|l| l.contains("Decisions")));
+    }
+
+    #[test]
+    fn the_decisions_header_says_review_is_on() {
+        govrun_tui::glyphs::force(Some(false));
+        let mut s = PaneState::new(info(false));
+        s.decision = Some("jev-latest".into());
+        s.decision_review = true;
+        for _ in 0..3 {
+            s.push_decision(crate::pane::DecisionRow {
+                purpose: "agent".into(),
+                answer: "yes".into(),
+                confidence: Some(0.9),
+                latency_ms: 12,
+                cost_micro: 4,
+            });
+        }
+        assert!(
+            drawer_text(&s)
+                .iter()
+                .any(|l| l.contains("Decisions (jev-latest · review on · 3 calls)")),
+            "{:#?}",
+            drawer_text(&s)
+        );
+        s.decision_review = false;
+        assert!(
+            drawer_text(&s)
+                .iter()
+                .any(|l| l.contains("Decisions (jev-latest · 3 calls)"))
+        );
     }
 
     #[test]

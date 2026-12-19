@@ -176,6 +176,11 @@ pub enum AskOrigin {
     /// The safety floor's `secret-read` ask on a credential file inside
     /// the workspace: `s` keeps that one file readable for the session.
     SecretGrant,
+    /// Under auto-approve, the floor's ask before running a script this
+    /// session wrote, as the whole command line: `s` keeps the user's
+    /// answer while the file (its path and bytes), the folder and the
+    /// command line stay exactly the same; `p` is not offered.
+    ScriptGrant,
     /// A write or a `cd` outside the workspace: the floor's
     /// `write-outside` or `cd-outside` ask, or a file tool's write there.
     /// `s` opens the folder for the session; never posted to the phone.
@@ -595,7 +600,76 @@ pub struct SessionPermissions {
     /// floor ask: the floor does not ask about them again. Never handed to
     /// a child.
     secret_files: Arc<Mutex<Vec<PathBuf>>>,
+    /// Session-written scripts `s` kept on their floor ask, each with its
+    /// exact command line, folder and bytes. Never handed to a child.
+    scripts: Arc<Mutex<Vec<(KeptScript, u64)>>>,
+    /// Bumped each time the session changes a file (see
+    /// [`Self::files_changed`]): a grant holds only within its count.
+    script_gen: Arc<std::sync::atomic::AtomicU64>,
 }
+
+/// A run of a session-written script the user kept with `s`: it runs
+/// again without asking only while all of this is exactly the same.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptScript {
+    /// The whole command line, as the agent sent it.
+    pub command: String,
+    /// The folder the command starts in, resolved.
+    pub folder: PathBuf,
+    /// The script file it runs, resolved.
+    pub file: PathBuf,
+    /// The SHA-256 of the file's bytes.
+    pub sha256: String,
+}
+
+/// Whether a background job of the session runs (see
+/// [`Gate::with_jobs_running`]).
+pub type JobsRunning = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// The tool names of `kind` that leave script grants standing (reading,
+/// waiting, notes, questions); every other call drops them.
+pub fn script_grant_keepers(kind: ToolKind) -> &'static [&'static str] {
+    // No catch-all arm: a new kind must be placed here (and drops unless
+    // a name is listed).
+    match kind {
+        ToolKind::Read => &["read"],
+        ToolKind::Grep => &["grep"],
+        ToolKind::Glob => &["glob"],
+        ToolKind::Todo => &["todo", "wait", "note", "goal_done", "schedule_done"],
+        ToolKind::AskUser => &["ask_user"],
+        ToolKind::Decide => &["decide"],
+        ToolKind::Edit
+        | ToolKind::Write
+        | ToolKind::Patch
+        | ToolKind::Bash
+        | ToolKind::Fetch
+        | ToolKind::Job
+        | ToolKind::Lsp
+        | ToolKind::Test
+        | ToolKind::Mcp
+        | ToolKind::Search
+        | ToolKind::Remember => &[],
+    }
+}
+
+impl KeptScript {
+    /// The same command line, folder and file (bytes aside).
+    pub fn same_run(&self, other: &KeptScript) -> bool {
+        self.command == other.command && self.folder == other.folder && self.file == other.file
+    }
+}
+
+/// The ask's reason after a grant for the run was dropped.
+pub const SCRIPT_CHANGED: &str = "asks again: files changed since you kept it";
+
+/// The largest script `s` can keep (bytes); a larger one asks every time.
+pub const KEPT_SCRIPT_MAX_BYTES: u64 = 4 * 1024 * 1024;
+
+/// The reason on a kept script's run.
+pub const KEPT_SCRIPT_REASON: &str = "kept by you this session";
+
+/// The verdict row of a kept script's run.
+pub const KEPT_SCRIPT_RULE: &str = "allowed · kept by you this session";
 
 /// One session grant for a shell shape: every call of the class
 /// (`scope` none) or only calls whose targets the scope covers.
@@ -721,6 +795,53 @@ impl SessionPermissions {
         }
         v.push(file);
         true
+    }
+
+    /// Keeps the user's answer for one session-written script run, until
+    /// the session next changes a file; false in a child.
+    pub fn keep_script(&self, k: KeptScript) -> bool {
+        if self.child {
+            return false;
+        }
+        let now = self.script_gen.load(std::sync::atomic::Ordering::SeqCst);
+        let mut v = lock(&self.scripts);
+        v.retain(|(x, _)| !x.same_run(&k));
+        v.push((k, now));
+        true
+    }
+
+    /// Whether this exact run was kept and the session changed no file
+    /// since (see [`Self::keep_script`]).
+    pub fn script_kept(&self, k: &KeptScript) -> bool {
+        let now = self.script_gen.load(std::sync::atomic::Ordering::SeqCst);
+        !self.child && lock(&self.scripts).iter().any(|(x, g)| x == k && *g == now)
+    }
+
+    /// Whether a grant names this run (command line, folder, file), held
+    /// or dropped, so its bytes are worth hashing.
+    pub fn script_named(&self, run: &KeptScript) -> bool {
+        !self.child && lock(&self.scripts).iter().any(|(x, _)| x.same_run(run))
+    }
+
+    /// A kept script ran: every other script grant is dropped, its own
+    /// stays.
+    pub fn files_changed_except(&self, k: &KeptScript) {
+        let now = self
+            .script_gen
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
+        let mut v = lock(&self.scripts);
+        for (x, g) in v.iter_mut() {
+            if x == k && *g + 1 == now {
+                *g = now;
+            }
+        }
+    }
+
+    /// The session changed a file: every script grant is dropped.
+    pub fn files_changed(&self) {
+        self.script_gen
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// The credential files kept for the session (see
@@ -1274,6 +1395,56 @@ pub fn runs_written_script(
     None
 }
 
+/// The run `s` may keep on a written-script ask, its bytes not read yet
+/// (`sha256` empty): `None` unless the command is one simple command
+/// (nothing before or after it can move the folder or run another file)
+/// whose script `word` resolves, from the folder the call starts in, to a
+/// file.
+fn script_run(command: &str, intent: &Intent, word: &str) -> Option<KeptScript> {
+    if shell_segments(command).len() != 1 {
+        return None;
+    }
+    let folder = std::fs::canonicalize(intent.paths.first()?).ok()?;
+    let p = Path::new(word);
+    let file = if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        folder.join(p)
+    };
+    let file = std::fs::canonicalize(file).ok()?;
+    Some(KeptScript {
+        command: command.to_string(),
+        folder,
+        file,
+        sha256: String::new(),
+    })
+}
+
+/// `run` with the SHA-256 of its file: opened once, a regular file of at
+/// most [`KEPT_SCRIPT_MAX_BYTES`] by the open handle, read no further than
+/// that. `None` for anything else.
+fn script_hashed(mut run: KeptScript) -> Option<KeptScript> {
+    use std::io::Read;
+    // A FIFO or a device is never opened (an open could wait forever).
+    if !std::fs::metadata(&run.file).ok()?.is_file() {
+        return None;
+    }
+    let f = std::fs::File::open(&run.file).ok()?;
+    let meta = f.metadata().ok()?;
+    if !meta.is_file() || meta.len() > KEPT_SCRIPT_MAX_BYTES {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    f.take(KEPT_SCRIPT_MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > KEPT_SCRIPT_MAX_BYTES {
+        return None;
+    }
+    run.sha256 = govrun_core::fsutil::sha256_hex(&bytes);
+    Some(run)
+}
+
 /// A call auto-approve never answers: a shell shape in
 /// [`NEVER_AUTO_SHAPES`].
 fn never_auto(intent: &Intent) -> bool {
@@ -1421,6 +1592,12 @@ struct State {
     /// The workspace credential file a pending `secret-read` ask names,
     /// per ask id, for `s` (see [`Gate::keep_secret_read`]).
     secret_targets: HashMap<String, PathBuf>,
+    /// The script run a pending written-script ask names, per ask id, for
+    /// `s` (see [`Gate::keep_script`]).
+    script_targets: HashMap<String, KeptScript>,
+    /// Calls that run a kept script (allowed by the grant, or the ask `s`
+    /// answered): their own writes do not drop the grants.
+    kept_calls: HashMap<String, KeptScript>,
     /// Text `after_tool` hooks added, per call id.
     hook_output: HashMap<String, String>,
     /// Pending asks a decision model may be asked about (a policy rule's
@@ -1447,6 +1624,8 @@ type SharedFolders = Arc<std::sync::RwLock<Vec<PathBuf>>>;
 /// The gate. `Send + Sync`; app calls block, so the async loop calls the
 /// gate through `spawn_blocking`.
 pub struct Gate {
+    /// Whether a background job of the session runs (kept scripts wait).
+    jobs_running: Option<JobsRunning>,
     policy: Policy,
     mode: Mode,
     workspace: PathBuf,
@@ -1521,6 +1700,7 @@ impl Gate {
             session: SessionPermissions::default(),
             rules_now: Mutex::new(None),
             decision: DecisionRouting::default(),
+            jobs_running: None,
             repo_confirmed: AtomicBool::new(false),
         }
         .with_auto_approve_from_policy()
@@ -1614,6 +1794,14 @@ impl Gate {
     /// Shares the session's decision routing (the harness's slot) with
     /// this gate. The repository's `[decision] delegate = false` is set on
     /// it from this gate's policy.
+    /// Tells the gate whether a background job or a child agent of this
+    /// session runs: a kept script is not honoured meanwhile (either could
+    /// change files).
+    pub fn with_jobs_running(mut self, probe: JobsRunning) -> Gate {
+        self.jobs_running = Some(probe);
+        self
+    }
+
     pub fn with_decision(mut self, routing: DecisionRouting) -> Gate {
         routing.set_repo_forbids(self.policy.decision_delegate_forbidden);
         self.decision = routing;
@@ -1794,6 +1982,31 @@ impl Gate {
             severity: govrun_core::Severity::Medium,
             rule: FLOOR_RULE.to_string(),
             what: format!("secret-read kept · {} · this session only", file.display()),
+            where_to: None,
+        });
+        Some(file)
+    }
+
+    /// `s` on the pending written-script ask `ask_id`: keeps the user's
+    /// answer for that exact run (command line, folder, file and bytes)
+    /// for the session, and names the file; `None` when the ask names no
+    /// such run (it asks every time). The caller then answers allow.
+    pub fn keep_script(&self, ask_id: &str) -> Option<PathBuf> {
+        let k = {
+            let mut st = lock(&self.state);
+            let k = st.script_targets.get(ask_id).cloned()?;
+            st.kept_calls.insert(ask_id.to_string(), k.clone());
+            k
+        };
+        let file = k.file.clone();
+        self.session.keep_script(k);
+        self.emit(EventKind::Flag {
+            severity: govrun_core::Severity::Medium,
+            rule: FLOOR_RULE.to_string(),
+            what: format!(
+                "script kept · {} · while the command and the file are unchanged and nothing but reading has happened since",
+                file.display()
+            ),
             where_to: None,
         });
         Some(file)
@@ -2848,16 +3061,64 @@ impl Gate {
                 let st = lock(&self.state);
                 st.files.union(&st.shell_files).cloned().collect()
             };
-            let roots: Vec<PathBuf> = [self.workspace.clone()]
+            // The folder the call starts in first: a relative script name
+            // is read from there, then from the workspace.
+            let roots: Vec<PathBuf> = intent
+                .paths
+                .first()
+                .cloned()
                 .into_iter()
+                .chain([self.workspace.clone()])
                 .chain(self.workspace_canon.clone())
                 .collect();
             if let Some(script) = runs_written_script(cmd, &written, &roots) {
-                let hit = Hit::new(
-                    Category::OpaqueCommand,
-                    &format!("runs {script}, a file this session wrote"),
-                );
-                return self.floor_decision(call_id, intent, hit);
+                let run = script_run(cmd, intent, &script);
+                // Hashed only when a grant names this run.
+                let named = run.as_ref().is_some_and(|r| self.session.script_named(r));
+                let job = self.jobs_running.as_ref().is_some_and(|f| f());
+                if named
+                    && let Some(k) = run.clone().and_then(script_hashed)
+                    && verdict == VerdictKind::Allow
+                    && !job
+                    && self.session.script_kept(&k)
+                {
+                    // Kept by the user's `s`, nothing changed and nothing
+                    // else asks: allowed, as their answer.
+                    self.emit(EventKind::Verdict {
+                        tool: tool.to_string(),
+                        verdict: VerdictKind::Allow,
+                        rule: Some(KEPT_SCRIPT_RULE.to_string()),
+                        reason: None,
+                    });
+                    let mut st = lock(&self.state);
+                    st.calls.insert(call_id.to_string(), None);
+                    st.kept_calls.insert(call_id.to_string(), k.clone());
+                    return GateDecision {
+                        verdict: VerdictKind::Allow,
+                        source: Source::Session,
+                        reason: Some(KEPT_SCRIPT_REASON.to_string()),
+                        enforced: true,
+                        effect: Effect::Proceed,
+                    };
+                }
+                // Otherwise the person answers, as before: a grant never
+                // answers another rule's ask.
+                let mut why = format!("runs {script}, a file this session wrote");
+                if named && !job {
+                    why.push_str(&format!(" · {SCRIPT_CHANGED}"));
+                }
+                let hit = Hit::new(Category::OpaqueCommand, &why);
+                let d = self.floor_decision(call_id, intent, hit);
+                if let Effect::Pause { ask_id } = &d.effect
+                    && let Some(k) = run.and_then(script_hashed)
+                {
+                    let mut st = lock(&self.state);
+                    if let Some(info) = st.ask_info.get_mut(ask_id) {
+                        info.origin = AskOrigin::ScriptGrant;
+                    }
+                    st.script_targets.insert(ask_id.clone(), k);
+                }
+                return d;
             }
         }
         // The floor's ask, or the MCP no-rule ask, answered by
@@ -3080,6 +3341,22 @@ impl Gate {
         self.after_with_command(call_id, intent, outcome, exit, None)
     }
 
+    /// [`Gate::after_with_command`] for tool `name` (the call's own name:
+    /// a subagent tool shows as a read), with its error when it failed.
+    #[allow(clippy::too_many_arguments)]
+    pub fn after_as(
+        &self,
+        name: &str,
+        call_id: &str,
+        intent: &Intent,
+        outcome: &ToolOutcome,
+        exit: Option<i32>,
+        command: Option<&str>,
+        error: Option<&str>,
+    ) -> Vec<Flag> {
+        self.record_after_as(Some(name), call_id, intent, outcome, exit, command, error)
+    }
+
     /// [`Gate::after`] with the raw bash command the model wrote.
     pub fn after_with_command(
         &self,
@@ -3117,7 +3394,31 @@ impl Gate {
         command: Option<&str>,
         error: Option<&str>,
     ) -> Vec<Flag> {
+        self.record_after_as(None, call_id, intent, outcome, exit, command, error)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn record_after_as(
+        &self,
+        name: Option<&str>,
+        call_id: &str,
+        intent: &Intent,
+        outcome: &ToolOutcome,
+        exit: Option<i32>,
+        command: Option<&str>,
+        error: Option<&str>,
+    ) -> Vec<Flag> {
         let tool = intent.kind.name();
+        // Script grants survive reading only: every other call (a write,
+        // a shell command, an MCP call, a subagent, a fetch, a kind added
+        // later) drops them all. A kept script's own run drops the others.
+        let kept_run = lock(&self.state).kept_calls.remove(call_id);
+        let reads = script_grant_keepers(intent.kind).contains(&name.unwrap_or(tool));
+        match kept_run {
+            Some(k) => self.session.files_changed_except(&k),
+            None if !reads => self.session.files_changed(),
+            None => {}
+        }
         // What the shell wrote inside the workspace joins the written
         // files (redirects, `tee`, `cp`, an `mv` of a written file).
         if intent.shape.is_some()
@@ -3198,6 +3499,7 @@ impl Gate {
             intent.kind,
             ToolKind::Edit | ToolKind::Write | ToolKind::Patch
         );
+
         let (added, removed) = if is_change {
             line_delta(&outcome.summary)
         } else {
@@ -3696,6 +3998,20 @@ impl Gate {
             severity: govrun_core::Severity::Low,
             rule: QUEUE_RULE.to_string(),
             what: format!("user · session · queue · {what}"),
+            where_to: None,
+        });
+    }
+
+    /// Records `/decide review on|off`: a `decide` flag reading `user ·
+    /// session · review · on`.
+    pub fn review_flag(&self, on: bool) {
+        self.emit(EventKind::Flag {
+            severity: govrun_core::Severity::Low,
+            rule: decide::REVIEW_RULE.to_string(),
+            what: format!(
+                "user · session · review · {}",
+                if on { "on" } else { "off" }
+            ),
             where_to: None,
         });
     }

@@ -42,6 +42,7 @@ fn request() -> Request {
         system: vec![SystemBlock {
             text: "You are GovRun.".into(),
             cache: true,
+            tail: false,
         }],
         messages: vec![
             Message::user_text("read it"),
@@ -905,4 +906,71 @@ fn tool_arguments_over_the_cap_across_lines_are_refused() {
     body += "{\"model\":\"m\",\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"done\":true,\"done_reason\":\"stop\"}\n";
     let e = assemble_ndjson(&body, &mut govrun_provider::VecSink::default()).unwrap_err();
     assert!(e.to_string().contains("tool arguments over"), "{e}");
+}
+
+/// Records the rate-limit waits the provider announces.
+#[derive(Default)]
+struct WaitSink {
+    waits: Vec<(u32, u32)>,
+}
+
+impl govrun_provider::StreamSink for WaitSink {
+    fn event(&mut self, _e: govrun_provider::StreamEvent) {}
+    fn retrying(&mut self, retry: u32, of: u32, _wait: std::time::Duration) {
+        self.waits.push((retry, of));
+    }
+}
+
+#[tokio::test]
+async fn a_rate_limit_wait_is_announced_before_each_retry() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .respond_with(ResponseTemplate::new(429).set_body_string("{\"error\":\"busy\"}"))
+        .up_to_n_times(2)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(STREAM))
+        .with_priority(2)
+        .mount(&server)
+        .await;
+    let p = OllamaProvider::new(cfg(&server), runtime_model("qwen3:8b", 40960, "x"), true)
+        .unwrap()
+        .with_retry(RetryPolicy {
+            max_retries: 3,
+            base: Duration::from_millis(1),
+            max_wait: Duration::from_millis(2),
+        });
+    let mut sink = WaitSink::default();
+    p.complete(&request(), &mut sink).await.unwrap();
+    assert_eq!(sink.waits, vec![(1, 3), (2, 3)]);
+    assert_eq!(server.received_requests().await.unwrap().len(), 3);
+    // A server error is retried without the rate-limit line.
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .respond_with(ResponseTemplate::new(503))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(STREAM))
+        .with_priority(2)
+        .mount(&server)
+        .await;
+    let p = OllamaProvider::new(cfg(&server), runtime_model("qwen3:8b", 40960, "x"), true)
+        .unwrap()
+        .with_retry(RetryPolicy {
+            max_retries: 3,
+            base: Duration::from_millis(1),
+            max_wait: Duration::from_millis(2),
+        });
+    let mut sink = WaitSink::default();
+    p.complete(&request(), &mut sink).await.unwrap();
+    assert!(sink.waits.is_empty(), "{:?}", sink.waits);
 }

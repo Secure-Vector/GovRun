@@ -30,6 +30,8 @@ const DECISION_HOST: &str = "api.typesafe.ai";
 struct Seen {
     tools: Vec<Vec<String>>,
     text: Vec<String>,
+    /// Per call, the system blocks' text.
+    system: Vec<Vec<String>>,
 }
 
 /// An LLM that, when `tool_input` is set, calls `decide` with it on the
@@ -38,6 +40,11 @@ struct Scripted {
     info: ModelInfo,
     seen: Arc<Mutex<Seen>>,
     tool_input: Arc<Mutex<Option<Value>>>,
+    /// How many `decide` calls the first call of a turn makes (1 unless a
+    /// test says otherwise).
+    repeat: Arc<AtomicUsize>,
+    /// Other tool calls made beside them, after them.
+    extra: Arc<Mutex<Vec<(String, Value)>>>,
 }
 
 #[async_trait::async_trait]
@@ -56,6 +63,8 @@ impl Provider for Scripted {
             s.tools
                 .push(req.tools.iter().map(|t| t.name.clone()).collect());
             s.text.push(serde_json::to_string(&req.messages).unwrap());
+            s.system
+                .push(req.system.iter().map(|b| b.text.clone()).collect());
         }
         let usage = Usage {
             input: 100,
@@ -72,13 +81,33 @@ impl Provider for Scripted {
         let call = self.tool_input.lock().unwrap().clone();
         if let (Some(input), false) = (call, after_tool) {
             sink.event(StreamEvent::Done(usage));
+            let n = self.repeat.load(Ordering::SeqCst);
+            // Several calls: each its own question, so none repeats.
+            let mut blocks: Vec<Block> = (1..=n)
+                .map(|i| {
+                    let mut input = input.clone();
+                    if n > 1
+                        && let Some(q) = input.get("question").and_then(|q| q.as_str())
+                    {
+                        input["question"] = json!(format!("{q} ({i})"));
+                    }
+                    Block::ToolUse {
+                        id: format!("c{i}"),
+                        name: "decide".into(),
+                        input,
+                    }
+                })
+                .collect();
+            for (i, (name, input)) in self.extra.lock().unwrap().iter().enumerate() {
+                blocks.push(Block::ToolUse {
+                    id: format!("x{i}"),
+                    name: name.clone(),
+                    input: input.clone(),
+                });
+            }
             return Ok(Response {
                 usage_reported: true,
-                blocks: vec![Block::ToolUse {
-                    id: "c1".into(),
-                    name: "decide".into(),
-                    input,
-                }],
+                blocks,
                 stop: StopReason::ToolUse,
                 usage,
                 model: self.info.id.clone(),
@@ -181,6 +210,8 @@ struct Rig {
     fail: Arc<Mutex<Option<ProviderError>>>,
     seen: Arc<Mutex<Seen>>,
     tool_input: Arc<Mutex<Option<Value>>>,
+    repeat: Arc<AtomicUsize>,
+    extra: Arc<Mutex<Vec<(String, Value)>>>,
 }
 
 fn harness(policy: Option<&str>, user_text: &str, enforce: bool) -> (Harness, Rig) {
@@ -212,11 +243,16 @@ fn harness_as(
     let fail: Arc<Mutex<Option<ProviderError>>> = Arc::new(Mutex::new(None));
     let (c, r, f, fl) = (calls.clone(), reqs.clone(), refuse.clone(), fail.clone());
     let (s, t) = (seen.clone(), tool_input.clone());
+    let repeat = Arc::new(AtomicUsize::new(1));
+    let extra: Arc<Mutex<Vec<(String, Value)>>> = Arc::default();
+    let (rp, ex) = (repeat.clone(), extra.clone());
     let providers: ProviderFactory = Arc::new(move |info: &ModelInfo| {
         Ok(Arc::new(Scripted {
             info: info.clone(),
             seen: s.clone(),
             tool_input: t.clone(),
+            repeat: rp.clone(),
+            extra: ex.clone(),
         }) as Arc<dyn Provider>)
     });
     let setup = Setup {
@@ -271,6 +307,8 @@ fn harness_as(
             fail,
             seen,
             tool_input,
+            repeat,
+            extra,
         },
     )
 }
@@ -1108,4 +1146,245 @@ fn slash_on_card_401(h: &mut Harness) {
     slash(h, "/decide q? | yes/no");
     assert_eq!(h.decision_routing().unavailable(), Some(401));
     h.pane.open_decide_card(card.expect("the card"));
+}
+
+// ---- `/decide review` ---------------------------------------------------
+
+const REVIEW_BLOCK: &str = govrun_agent::render::REVIEW;
+
+fn flags(h: Harness, r: &Rig, rule_name: &str) -> Vec<String> {
+    let task = h.task_id;
+    let _ = h.finish(govrun_native::Finish::Completed);
+    r.audit
+        .read_task(task)
+        .unwrap()
+        .iter()
+        .filter_map(|e| match &e.kind {
+            EventKind::Flag { rule, what, .. } if rule == rule_name => Some(what.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn decide_review_is_off_by_default_needs_a_model_and_is_saved() {
+    // No decision model: `on` is refused with one line.
+    let (mut h, r) = harness(None, "", false);
+    slash(&mut h, "/decide review");
+    assert!(has(&h, "review off"), "{:#?}", lines(&h));
+    slash(&mut h, "/decide review on");
+    assert!(
+        has(
+            &h,
+            "review needs a decision model · /decide model picks one"
+        ),
+        "{:#?}",
+        lines(&h)
+    );
+    assert!(!h.decision_routing().review());
+    assert!(!read_user(&r).contains("review"), "{}", read_user(&r));
+    drop(h);
+
+    // A model picked: still off until asked.
+    let (mut h, r) = harness(None, &format!("{USER_MODEL}checkpoint = false\n"), false);
+    assert!(!h.decision_routing().review());
+    slash(&mut h, "/decide review on");
+    assert!(h.decision_routing().review());
+    assert!(has(&h, "review on"), "{:#?}", lines(&h));
+    assert!(read_user(&r).contains("review = true"), "{}", read_user(&r));
+    assert_eq!(
+        h.pane.decision_mode.as_deref(),
+        Some("review on"),
+        "the status area says so"
+    );
+    slash(&mut h, "/decide review maybe");
+    assert!(has(&h, "/decide review maybe · use on or off"));
+    slash(&mut h, "/decide review off");
+    assert!(!h.decision_routing().review());
+    assert!(
+        read_user(&r).contains("review = false"),
+        "{}",
+        read_user(&r)
+    );
+    assert_eq!(h.pane.decision_mode, None);
+    let rows = flags(h, &r, "decide");
+    assert_eq!(
+        rows,
+        vec![
+            "user · session · review · on".to_string(),
+            "user · session · review · off".to_string()
+        ]
+    );
+
+    // Saved on: the next session starts with it on.
+    let (h, _r) = harness(
+        None,
+        &format!("{USER_MODEL}checkpoint = false\nreview = true\n"),
+        false,
+    );
+    assert!(h.decision_routing().review());
+}
+
+#[test]
+fn review_off_sends_todays_requests_and_on_adds_the_one_block() {
+    let user = format!("{USER_MODEL}checkpoint = false\n");
+    // Never on.
+    let (mut h, r) = harness(None, &user, false);
+    turn(&mut h, "hello");
+    let never = r.seen.lock().unwrap().system[0].clone();
+    assert!(never.iter().all(|b| b != REVIEW_BLOCK));
+    // On: the block, after the conduct block.
+    slash(&mut h, "/decide review on");
+    turn(&mut h, "hello");
+    let on = r.seen.lock().unwrap().system[1].clone();
+    assert_eq!(on.len(), never.len() + 1, "{on:#?}");
+    assert_eq!(on[0], never[0], "the first cached block does not move");
+    let at = on
+        .iter()
+        .position(|b| b == REVIEW_BLOCK)
+        .expect("the block");
+    let conduct = on
+        .iter()
+        .position(|b| b == govrun_govern::floor::CONDUCT)
+        .unwrap();
+    assert!(conduct < at, "after the conduct block");
+    let mut without = on.clone();
+    without.remove(at);
+    assert_eq!(without, never, "only the one block is added");
+    // Off again: the same blocks as never on, byte for byte.
+    slash(&mut h, "/decide review off");
+    turn(&mut h, "hello");
+    let off = r.seen.lock().unwrap().system[2].clone();
+    assert_eq!(off, never);
+}
+
+#[test]
+fn review_never_offers_decide_or_the_block_without_a_callable_model() {
+    let (mut h, r) = harness(
+        None,
+        &format!("{USER_MODEL}checkpoint = false\nreview = true\n"),
+        false,
+    );
+    turn(&mut h, "hello");
+    {
+        let seen = r.seen.lock().unwrap();
+        assert!(seen.tools[0].iter().any(|t| t == "decide"));
+        assert!(seen.system[0].iter().any(|b| b == REVIEW_BLOCK));
+    }
+    // A refused key: the model cannot be called; review stays on but
+    // offers nothing.
+    *r.fail.lock().unwrap() = Some(refused_401());
+    slash(&mut h, "/decide test");
+    assert_eq!(h.decision_routing().unavailable(), Some(401));
+    turn(&mut h, "hello again");
+    let seen = r.seen.lock().unwrap();
+    let last = seen.tools.len() - 1;
+    assert!(!seen.tools[last].iter().any(|t| t == "decide"));
+    assert!(seen.system[last].iter().all(|b| b != REVIEW_BLOCK));
+}
+
+#[test]
+fn review_answers_at_most_12_agent_decide_calls_a_turn() {
+    let (mut h, r) = harness(
+        None,
+        &format!("{USER_MODEL}checkpoint = false\nreview = true\n"),
+        false,
+    );
+    r.repeat.store(13, Ordering::SeqCst);
+    *r.tool_input.lock().unwrap() = Some(json!({"question": "safe?", "kind": "yes_no"}));
+    turn(&mut h, "go");
+    assert_eq!(r.calls.load(Ordering::SeqCst), 12, "the 13th is not sent");
+    {
+        let seen = r.seen.lock().unwrap();
+        let result = seen.text.last().unwrap();
+        assert!(
+            result.contains(r#"{\"answer\":null,\"error\":\"review limit reached this turn\"}"#),
+            "{result}"
+        );
+    }
+    // A new turn starts the count over.
+    turn(&mut h, "again");
+    assert_eq!(r.calls.load(Ordering::SeqCst), 24);
+    drop(h);
+
+    // Review off: no cap, as before.
+    let (mut h, r) = harness(None, &format!("{USER_MODEL}checkpoint = false\n"), false);
+    r.repeat.store(13, Ordering::SeqCst);
+    *r.tool_input.lock().unwrap() = Some(json!({"question": "safe?", "kind": "yes_no"}));
+    turn(&mut h, "go");
+    assert_eq!(r.calls.load(Ordering::SeqCst), 13);
+}
+
+#[test]
+fn with_review_on_a_failed_decide_is_no_answer_and_the_turn_goes_on() {
+    let (mut h, r) = harness(
+        None,
+        &format!("{USER_MODEL}checkpoint = false\nreview = true\n"),
+        false,
+    );
+    *r.fail.lock().unwrap() = Some(ProviderError::Overloaded);
+    *r.tool_input.lock().unwrap() = Some(json!({"question": "q?", "kind": "yes_no"}));
+    turn(&mut h, "go");
+    let seen = r.seen.lock().unwrap();
+    assert_eq!(seen.text.len(), 2, "the turn went on after the tool");
+    assert!(
+        seen.text[1].contains(r#"\"answer\":null"#),
+        "{}",
+        seen.text[1]
+    );
+    drop(seen);
+    assert!(has(&h, "decided: q → no answer"), "{:#?}", lines(&h));
+}
+
+#[test]
+fn a_yes_from_review_never_changes_a_gate_verdict() {
+    let yes = json!({"question": "is it safe to run?", "kind": "yes_no", "state": "echo"});
+    let user = format!("{USER_MODEL}checkpoint = false\nreview = true\n");
+    // A rule that denies bash, enforced: denied after a yes.
+    let deny = "[[tiers.rules]]\nmatch = { tool = \"bash\" }\nverdict = \"deny\"\nreason = \"no shell here\"\n";
+    let (mut h, r) = harness(Some(deny), &user, true);
+    *r.tool_input.lock().unwrap() = Some(yes.clone());
+    r.extra
+        .lock()
+        .unwrap()
+        .push(("bash".into(), json!({"command": "echo hi > made.txt"})));
+    turn(&mut h, "make the file");
+    assert!(
+        r.calls.load(Ordering::SeqCst) >= 1,
+        "the decision model said yes"
+    );
+    assert!(!r.ws.join("made.txt").exists(), "still denied");
+    {
+        let seen = r.seen.lock().unwrap();
+        assert!(seen.text.last().unwrap().contains("no shell here"));
+    }
+    drop(h);
+    // A rule that asks, enforced, auto-approve off: still asks after a yes.
+    let ask = "[[tiers.rules]]\nmatch = { tool = \"bash\" }\nverdict = \"ask\"\nreason = \"shell asks\"\n";
+    let (mut h, r) = harness(Some(ask), &user, true);
+    slash(&mut h, "/auto off");
+    *r.tool_input.lock().unwrap() = Some(yes);
+    r.extra
+        .lock()
+        .unwrap()
+        .push(("bash".into(), json!({"command": "echo hi > made.txt"})));
+    turn(&mut h, "make the file");
+    let ask = h.pane.ask.clone().expect("the bash call still asks");
+    assert!(ask.tool == "bash", "{ask:?}");
+    assert!(
+        !r.ws.join("made.txt").exists(),
+        "nothing ran before the answer"
+    );
+    h.answer(&ask.ask_id, false);
+    h.settle(WAIT);
+    assert!(!r.ws.join("made.txt").exists());
+}
+
+#[test]
+fn the_drawer_header_says_review_is_on() {
+    let (mut h, _r) = harness(None, &format!("{USER_MODEL}checkpoint = false\n"), false);
+    slash(&mut h, "/decide review on");
+    assert!(h.pane.decision_review, "the drawer reads it");
+    slash(&mut h, "/decide review off");
+    assert!(!h.pane.decision_review);
 }

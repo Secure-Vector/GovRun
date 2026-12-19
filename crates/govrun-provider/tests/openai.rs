@@ -78,10 +78,12 @@ fn conversation() -> Request {
             SystemBlock {
                 text: "You are GovRun.".into(),
                 cache: true,
+                tail: false,
             },
             SystemBlock {
                 text: "Rules.".into(),
                 cache: false,
+                tail: false,
             },
         ],
         messages: vec![
@@ -1066,4 +1068,60 @@ async fn a_silent_endpoint_is_unknown_not_rejected() {
         }
         other => panic!("{other:?}"),
     }
+}
+
+/// Records the rate-limit waits the provider announces.
+#[derive(Default)]
+struct WaitSink {
+    waits: Vec<(u32, u32)>,
+}
+
+impl govrun_provider::StreamSink for WaitSink {
+    fn event(&mut self, _e: govrun_provider::StreamEvent) {}
+    fn retrying(&mut self, retry: u32, of: u32, _wait: std::time::Duration) {
+        self.waits.push((retry, of));
+    }
+}
+
+#[tokio::test]
+async fn a_rate_limit_wait_is_announced_before_each_retry() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "0"))
+        .up_to_n_times(2)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .respond_with(sse(FIXTURE))
+        .with_priority(2)
+        .mount(&server)
+        .await;
+    let mut sink = WaitSink::default();
+    provider(&server)
+        .complete(&conversation(), &mut sink)
+        .await
+        .unwrap();
+    assert_eq!(sink.waits, vec![(1, 2), (2, 2)]);
+    assert_eq!(server.received_requests().await.unwrap().len(), 3);
+    // A server error is retried without the rate-limit line.
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(503))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .respond_with(sse(FIXTURE))
+        .with_priority(2)
+        .mount(&server)
+        .await;
+    let mut sink = WaitSink::default();
+    provider(&server)
+        .complete(&conversation(), &mut sink)
+        .await
+        .unwrap();
+    assert!(sink.waits.is_empty(), "{:?}", sink.waits);
+    assert_eq!(server.received_requests().await.unwrap().len(), 2);
 }

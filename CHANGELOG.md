@@ -2,6 +2,13 @@
 
 ## 0.1.1
 
+### Decision model
+
+- `/decide review on` (off by default): the agent asks the decision model before a step it cannot undo, before it claims a goal is met, and when it is unsure between options. The answers are advice only and never change a gate verdict; at most 12 a turn; each one shows under Decisions and in the audit.
+- After you answer no to `goal met?`, you can type one line saying what is missing; it goes to the agent in your words.
+- `s` on the ask for a script this session wrote keeps your answer while the command and the file are unchanged and nothing but reading has happened since.
+- Rate-limit waits count down on the state line for OpenAI, OpenAI-compatible, Ollama and Bedrock models too.
+
 ### Scheduled tasks and goals
 
 - Waiting and looking again is never called stuck: a wait, or the same look after time spent waiting, does not count as a repeated call. A real loop (the same call three times with no wait between) still stops.

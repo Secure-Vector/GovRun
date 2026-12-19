@@ -182,7 +182,21 @@ struct Routing {
     unavailable: Option<u16>,
     /// Calls in a row that got no answer.
     misses: u8,
+    /// `/decide review on`: the agent is told to check with the decision
+    /// model before steps it cannot undo (advice only).
+    review: bool,
+    /// The agent's `decide` calls this turn while review is on.
+    review_calls: u32,
 }
+
+/// With review on, the agent's `decide` calls answered in one turn.
+pub const REVIEW_CALLS_MAX: u32 = 12;
+
+/// The rule of the Flag row `/decide review on|off` writes.
+pub const REVIEW_RULE: &str = "decide";
+
+/// Why a `decide` call past [`REVIEW_CALLS_MAX`] gets no answer.
+pub const REVIEW_LIMIT: &str = "review limit reached this turn";
 
 /// The session's decision model and what it may do, shared by the harness
 /// (which changes it) and every gate it builds (which reads it).
@@ -347,6 +361,47 @@ impl DecisionRouting {
             r.unavailable = Some(*status);
         });
         first.then(|| unavailable_line(*status))
+    }
+
+    /// Turns review on or off (`/decide review`, `[decision] review`).
+    pub fn set_review(&self, on: bool) {
+        self.write(|r| r.review = on);
+    }
+
+    /// Whether review is on (whatever the model's state).
+    pub fn review(&self) -> bool {
+        self.read(|r| r.review)
+    }
+
+    /// The model review asks: `None` while review is off or the agent's
+    /// `decide` tool is not offered.
+    pub fn review_model(&self) -> Option<Arc<dyn DecisionModel>> {
+        if !self.review() {
+            return None;
+        }
+        self.tool_model()
+    }
+
+    /// A turn starts: the count of its `decide` calls starts over.
+    pub fn review_turn_started(&self) {
+        self.write(|r| r.review_calls = 0);
+    }
+
+    /// Counts one agent `decide` call; false when review is on and the
+    /// turn already had [`REVIEW_CALLS_MAX`]. Review off: no cap.
+    pub fn take_review_call(&self) -> bool {
+        let mut ok = true;
+        self.write(|r| {
+            if !r.review {
+                return;
+            }
+            if r.review_calls >= REVIEW_CALLS_MAX {
+                ok = false;
+            } else {
+                r.review_calls += 1;
+            }
+        });
+        ok
     }
 
     /// The model the turn-end checkpoint asks, when it is on.
@@ -1074,5 +1129,24 @@ mod tests {
         }
         assert_ne!(k(r"C:\ws\tool.py.bak"), want);
         assert_ne!(k(r"D:\ws\tool.py"), want);
+    }
+
+    #[test]
+    fn review_is_off_by_default_and_caps_the_agent_calls_of_a_turn() {
+        let r = DecisionRouting::new();
+        assert!(!r.review());
+        // Off: no cap, as before.
+        for _ in 0..(REVIEW_CALLS_MAX + 3) {
+            assert!(r.take_review_call());
+        }
+        r.set_review(true);
+        r.review_turn_started();
+        for _ in 0..REVIEW_CALLS_MAX {
+            assert!(r.take_review_call());
+        }
+        assert!(!r.take_review_call(), "the 13th call of a turn is refused");
+        r.review_turn_started();
+        assert!(r.take_review_call(), "a new turn starts the count over");
+        assert_eq!(REVIEW_LIMIT, "review limit reached this turn");
     }
 }

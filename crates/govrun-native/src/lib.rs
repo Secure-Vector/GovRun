@@ -1555,7 +1555,9 @@ type ExtSlot = Arc<Mutex<extensions::Extensions>>;
 /// agent's last 3 lines and the names of the files the turn changed.
 /// Shown only (a muted line and the drawer's Decisions row); nothing acts
 /// on it. No call without a callable model or with `[decision]
-/// checkpoint = false`; a failure or a stop shows nothing.
+/// checkpoint = false`, unless `review` (review is on and the turn made a
+/// `goal_done` claim on a goal with no check: the verdict is shown, and
+/// who ends the goal does not change); a failure or a stop shows nothing.
 async fn checkpoint(
     gate: Arc<govrun_govern::Gate>,
     task: &str,
@@ -1563,9 +1565,14 @@ async fn checkpoint(
     ctx: &govrun_agent::DecideContext,
     tx: &observer::EventTx,
     cancel: &CancellationToken,
+    review: bool,
 ) {
     use govrun_govern::decided;
-    let Some(model) = gate.decision_routing().checkpoint_model() else {
+    let routing = gate.decision_routing();
+    let model = routing
+        .checkpoint_model()
+        .or_else(|| review.then(|| routing.review_model()).flatten());
+    let Some(model) = model else {
         return;
     };
     let mut task_text = task.to_string();
@@ -1620,6 +1627,19 @@ async fn checkpoint(
         decided::checkpoint_line(&resp),
     ));
 }
+
+/// The status area's and the drawer's words while review is on.
+pub const REVIEW_ON: &str = "review on";
+
+/// `/decide review` while it is on.
+pub const REVIEW_ON_LINE: &str = "review on · the agent asks the decision model before steps it cannot undo and before goal_done · its answers are advice only · /decide review off";
+
+/// `/decide review` while it is off.
+pub const REVIEW_OFF_LINE: &str =
+    "review off · /decide review on has the agent check risky steps with the decision model";
+
+/// `/decide review on` with no decision model.
+pub const REVIEW_NEEDS_MODEL: &str = "review needs a decision model · /decide model picks one";
 
 /// What `/decide` says with no decision model.
 pub const DECIDE_NO_MODEL: &str = "no decision model: /decide model picks one";
@@ -1797,14 +1817,22 @@ async fn run_worker(w: Worker) -> Agent {
                     // harness waits for it (`Waiting` .. `Idle`) before it
                     // leaves, so an unattended run's receipt has it.
                     let gate = agent.gate_handle();
+                    // Review on: a `goal_done` claim on a goal with no
+                    // check is put to the decision model even with the
+                    // checkpoint off.
+                    let review = gate.decision_routing().review_model().is_some()
+                        && rebuild
+                            .goal
+                            .lock()
+                            .is_ok_and(|b| b.offered && b.done.is_some());
                     if report.stop != govrun_agent::StopCause::Interrupted
-                        && gate.decision_routing().checkpoint_model().is_some()
+                        && (review || gate.decision_routing().checkpoint_model().is_some())
                     {
                         let _ = tx.send(PaneEvent::Waiting);
                         let (t, cancel) = (tx.clone(), token.clone());
                         let turn_text = text.clone();
                         tokio::spawn(async move {
-                            checkpoint(gate, &task, &turn_text, &ctx, &t, &cancel).await;
+                            checkpoint(gate, &task, &turn_text, &ctx, &t, &cancel, review).await;
                             let _ = t.send(PaneEvent::Idle);
                         });
                     }
@@ -4121,6 +4149,8 @@ impl Harness {
             || self.add_dir_answer(ask_id, allow)
             || self.cd_answer(ask_id, allow)
             || self.goal_answer(ask_id, allow)
+            // `what is missing?` answered y or n (the phone): skipped.
+            || self.goal_missing_reply(ask_id, &govrun_tools::tools::ask_user::Reply::Skipped)
             || self.attach_answer(ask_id, allow)
         {
             return;
@@ -4158,6 +4188,9 @@ impl Harness {
     pub fn reply_question(&mut self, ask_id: &str, reply: govrun_tools::tools::ask_user::Reply) {
         use govrun_tools::tools::ask_user::{Reply, SKIPPED_WORD};
         self.last_activity = std::time::Instant::now();
+        if self.goal_missing_reply(ask_id, &reply) {
+            return;
+        }
         let view = self
             .pane
             .ask
@@ -4383,6 +4416,21 @@ impl Harness {
                                     file.display()
                                 ),
                             );
+                        }
+                        None => self.pane.hint = Some(remember::FLOOR_EVERY_TIME.to_string()),
+                    }
+                }
+                Ok(remember::SessionPlan::Script) => {
+                    // A keypress here, never the phone (a floor ask): the
+                    // user's answer for that exact run, while it waits.
+                    if !self.ask_pending(ask_id) {
+                        say(self, remember::ASK_GONE.to_string());
+                        return;
+                    }
+                    match gate.keep_script(ask_id) {
+                        Some(file) => {
+                            self.answer(ask_id, true);
+                            say(self, remember::script_kept_line(&file));
                         }
                         None => self.pane.hint = Some(remember::FLOOR_EVERY_TIME.to_string()),
                     }
@@ -5910,6 +5958,13 @@ impl Harness {
                 None
             }
             PaneAction::Reply { ask_id, reply } => {
+                // A `/command` typed at `what is missing?` runs as itself.
+                if let govrun_tools::tools::ask_user::Reply::Text(t) = &reply
+                    && ask_id == goal::MISSING_ASK
+                    && t.trim_start().starts_with('/')
+                {
+                    return self.goal_missing_slash(t.trim());
+                }
                 self.reply_question(&ask_id, reply);
                 None
             }
@@ -6296,6 +6351,8 @@ impl Harness {
         self.routing
             .set_checkpoint(setup::decision_checkpoint(user.as_deref()));
         self.routing.set_tool(setup::decision_tool(user.as_deref()));
+        self.routing
+            .set_review(setup::decision_review(user.as_deref()));
         // A new pick or key: calls may go out again.
         self.routing.set_available();
         self.routing.set_model(Some(client));
@@ -6336,6 +6393,15 @@ impl Harness {
             }
             _ => None,
         };
+        // Review on with a model picked: said in the status area and the
+        // drawer's Decisions header.
+        self.pane.decision_review = self.pane.decision.is_some() && self.routing.review();
+        if self.pane.decision_review {
+            self.pane.decision_mode = Some(match self.pane.decision_mode.take() {
+                Some(m) => format!("{m} · {REVIEW_ON}"),
+                None => REVIEW_ON.to_string(),
+            });
+        }
         self.pane.mark_changed();
     }
 
@@ -6465,7 +6531,55 @@ impl Harness {
                 ),
             },
             DecisionArg::Confirm => self.confirm_decision(),
+            DecisionArg::Review(word) => self.review_cmd(word.as_deref()),
         }
+    }
+
+    /// `/decide review [on|off]`: prints the state, or sets it for the
+    /// session and saves it (`[decision] review`, user config only). On
+    /// needs a decision model. Each change writes a `decide` Flag row.
+    fn review_cmd(&mut self, word: Option<&str>) {
+        let on = match word {
+            None => {
+                let line = if self.routing.review() && self.pane.decision.is_some() {
+                    REVIEW_ON_LINE.to_string()
+                } else {
+                    REVIEW_OFF_LINE.to_string()
+                };
+                self.pane.apply(PaneEvent::Info(line));
+                return;
+            }
+            Some("on") => true,
+            Some("off") => false,
+            Some(other) => {
+                self.pane.apply(PaneEvent::Info(format!(
+                    "/decide review {} · use on or off",
+                    pane::shown(other)
+                )));
+                return;
+            }
+        };
+        if on && self.pane.decision.is_none() {
+            self.pane
+                .apply(PaneEvent::Info(REVIEW_NEEDS_MODEL.to_string()));
+            return;
+        }
+        let changed = self.routing.review() != on;
+        self.routing.set_review(on);
+        let saved = setup::save_decision_review(&self.decision_places(), on);
+        if changed && let Ok(g) = self.gate.lock() {
+            g.review_flag(on);
+        }
+        self.routing_changed();
+        let mut line = if on {
+            REVIEW_ON_LINE.to_string()
+        } else {
+            REVIEW_OFF_LINE.to_string()
+        };
+        if let Err(e) = saved {
+            line.push_str(&format!(" · not saved: {e}"));
+        }
+        self.pane.apply(PaneEvent::Info(line));
     }
 
     /// `/decide confirm`: the decision model the repository's policy

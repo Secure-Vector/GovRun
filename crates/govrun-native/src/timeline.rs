@@ -448,6 +448,9 @@ fn sub_row(t: &StepTool) -> Option<(String, Color, &'static str)> {
         Some("allow (user)") => Some(("Approved by you".to_string(), MUTED, "")),
         Some("allow (auto)") => Some(("Approved by auto-approve".to_string(), MUTED, "")),
         Some("allow (decision)") => Some(("Approved by the decision model".to_string(), MUTED, "")),
+        Some("allow (kept)") => {
+            Some(("Approved by you · kept this session".to_string(), MUTED, ""))
+        }
         Some(v) if v.starts_with("would") => {
             // The verdict word the gate gave: `Would ask`, `Would block`.
             let word = crate::pane::verdict_word(v, false);

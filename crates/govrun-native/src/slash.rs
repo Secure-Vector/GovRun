@@ -289,6 +289,9 @@ pub enum VoiceArg {
     Off,
 }
 
+/// `/help decide`'s second line: what `/decide review` does.
+pub const DECIDE_REVIEW_HELP: &str = "  /decide review on|off · the agent asks the decision model before steps it cannot undo · advice only, off by default";
+
 /// The palette's, `?`'s and the `/decide` card's line for `/decide`.
 pub const DECIDE_LINE: &str = "ask a decision model (Jev or GPT-6 Luna) one question; it answers with a choice, yes/no or a score, never text";
 
@@ -309,6 +312,9 @@ pub enum DecisionArg {
     /// `/decide confirm`: lets a decision model the repository's policy
     /// named be asked, for this repository.
     Confirm,
+    /// `/decide review [on|off]`: the agent checks with the decision model
+    /// before steps it cannot undo; alone it prints the state.
+    Review(Option<String>),
 }
 
 /// `/decide model|test|off|delegate|confirm …`: the slot's words, when
@@ -339,6 +345,7 @@ fn decision_words(arg: &str) -> Option<DecisionArg> {
         ("test", None) => DecisionArg::Test,
         ("confirm", None) => DecisionArg::Confirm,
         ("delegate", rest) => DecisionArg::Delegate(rest),
+        ("review", rest) => DecisionArg::Review(rest),
         _ => return None,
     })
 }
@@ -1173,6 +1180,14 @@ pub const ARGS: &[(&str, &[ArgWord])] = &[
             ("off", "", "no decision model"),
             ("delegate", "", "what it may do with asks"),
             ("confirm", "", "allow the model the policy names"),
+            ("review", "", "the agent asks it before risky steps"),
+        ],
+    ),
+    (
+        "/decide review",
+        &[
+            ("on", "", "the agent checks with it first"),
+            ("off", "", "no review (the default)"),
         ],
     ),
     (
@@ -1666,6 +1681,9 @@ pub fn help_reply(arg: Option<&str>, width: usize) -> (bool, Vec<String>) {
     match arg.map(str::trim) {
         None | Some("") => (true, Vec::new()),
         Some(a) if a.eq_ignore_ascii_case("all") => (false, compact_help(width)),
+        Some(a) if a.trim_start_matches('/').eq_ignore_ascii_case("decide") => {
+            (false, vec![help_for(a), DECIDE_REVIEW_HELP.to_string()])
+        }
         Some(a)
             if matches!(
                 a.trim_start_matches('/').to_ascii_lowercase().as_str(),
@@ -2105,6 +2123,29 @@ mod tests {
         assert_eq!(
             parse("/decide delegate"),
             Ok(Slash::Decision(DecisionArg::Delegate(None)))
+        );
+        assert_eq!(
+            parse("/decide review"),
+            Ok(Slash::Decision(DecisionArg::Review(None)))
+        );
+        assert_eq!(
+            parse("/decide review on"),
+            Ok(Slash::Decision(DecisionArg::Review(Some("on".into()))))
+        );
+    }
+
+    #[test]
+    fn help_decide_names_review() {
+        let (first, lines) = help_reply(Some("decide"), 100);
+        assert!(!first);
+        assert_eq!(lines[0], help_for("decide"));
+        assert!(
+            lines.iter().any(|l| l.contains("/decide review on|off")),
+            "{lines:#?}"
+        );
+        assert!(
+            ARGS.iter()
+                .any(|(h, w)| *h == "/decide" && w.iter().any(|a| a.0 == "review"))
         );
     }
 

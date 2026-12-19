@@ -4513,3 +4513,75 @@ fn a_session_reads_the_user_config_it_was_given_and_never_another() {
         "a server named only in another file started"
     );
 }
+
+/// `s` on the ask before running a script this session wrote keeps the
+/// user's answer for that exact run: the next run of the same unchanged
+/// file with the same command line does not ask; an edited file asks
+/// again. Never auto-approval: the row says it was kept by you.
+#[test]
+fn s_keeps_an_unchanged_session_written_script_for_the_session() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let r = rig();
+    let file = r.ws.join("t.py");
+    let run = || tool("b", "bash", json!({ "command": "python3 t.py" }));
+    let script = vec![
+        tool(
+            "w1",
+            "write",
+            json!({ "path": file.to_str().unwrap(), "content": "print(1)\n" }),
+        ),
+        run(),
+        text("Ran."),
+        run(),
+        text("Ran again."),
+        tool(
+            "w2",
+            "write",
+            json!({ "path": file.to_str().unwrap(), "content": "print(2)\n" }),
+        ),
+        run(),
+        text("Edited."),
+    ];
+    let mut s = setup(&r, script, true, true);
+    s.args.auto = true;
+    let mut h = govrun_native::prepare(s).unwrap();
+    let wait = std::time::Duration::from_secs(10);
+    h.submit("write and run it");
+    h.settle(wait);
+    let ask = h.pane.ask.clone().expect("the written script asks");
+    let a = h
+        .pane
+        .on_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE));
+    h.act(a);
+    h.settle(wait);
+    assert!(h.pane.ask.is_none(), "s answered it");
+    assert!(
+        infos(&h.pane.items)
+            .iter()
+            .any(|l| l
+                .contains("while the command and the file are unchanged and nothing but reading")),
+        "{:#?}",
+        infos(&h.pane.items)
+    );
+    // The same run again: no ask.
+    h.submit("run it again");
+    h.settle(wait);
+    assert!(h.pane.ask.is_none(), "kept: no ask");
+    // Edited: asks again.
+    h.submit("edit and run it");
+    h.settle(wait);
+    let again = h.pane.ask.clone().expect("an edited script asks again");
+    assert_ne!(again.ask_id, ask.ask_id);
+    h.answer(&again.ask_id, false);
+    h.settle(wait);
+    let task = h.task_id;
+    let _ = h.finish(govrun_native::Finish::Completed);
+    let events = r.audit.read_task(task).unwrap();
+    let asks = events
+        .iter()
+        .filter(|e| matches!(e.kind, EventKind::Ask { .. }))
+        .count();
+    assert_eq!(asks, 2, "the first run and the edited run");
+    assert!(events.iter().any(|e| matches!(&e.kind,
+        EventKind::Verdict { rule: Some(r), .. } if r == "allowed · kept by you this session")));
+}

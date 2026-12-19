@@ -138,6 +138,11 @@ impl Message {
 pub struct SystemBlock {
     pub text: String,
     pub cache: bool,
+    /// A short block sent after everything else that never moves a cache
+    /// breakpoint (uncached; the breakpoints are placed as if it were not
+    /// there).
+    #[serde(default)]
+    pub tail: bool,
 }
 
 /// A tool the model may call.

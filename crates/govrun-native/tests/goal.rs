@@ -466,6 +466,8 @@ fn your_no_sends_the_goal_on_and_an_ongoing_goal_never_ends_on_a_claim() {
     assert_eq!(ask.summary, "goal met? play chess with me till checkmate");
     h.answer(&ask.ask_id, false);
     h.settle(WAIT);
+    // `what is missing?` follows the no: Esc skips it.
+    key(&mut h, crossterm::event::KeyCode::Esc);
     assert_ne!(state(&h), Some(State::Met));
     let seen = r.seen.lock().unwrap().clone();
     let next = seen
@@ -867,6 +869,8 @@ fn a_goal_without_a_check_waits_for_the_other_side_and_ends_only_on_your_yes() {
     std::fs::write(&board, "checkmate\n").unwrap();
     h.answer(&ask.ask_id, false);
     h.settle(WAIT);
+    // `what is missing?` follows the no: Enter alone skips it.
+    key(&mut h, crossterm::event::KeyCode::Enter);
     let ask = h
         .pane
         .ask
@@ -1151,5 +1155,208 @@ fn a_goal_turn_that_ended_while_waiting_is_not_a_failure_and_never_stuck() {
         seen.iter()
             .all(|m| !m.contains("goal_done not called") || !m.contains("still waiting")),
         "{seen:#?}"
+    );
+}
+
+#[test]
+fn with_review_on_a_claim_is_put_to_the_decision_model_and_you_still_decide() {
+    // The checkpoint is off: today you confirm the claim. Review on: the
+    // decision model's verdict is shown first; the goal still ends only on
+    // your yes.
+    let r = rig(&format!("{USER_MODEL}checkpoint = false\nreview = true\n"));
+    *r.levels.lock().unwrap() = VecDeque::from(vec!["done".to_string()]);
+    let mut h = harness(&r, vec![goal_done("g1"), text("Claimed.")], false);
+    slash(&mut h, "/goal tidy the README");
+    assert!(
+        has(&h, "checkpoint: done against the task → done"),
+        "the verdict is shown: {:#?}",
+        lines(&h)
+    );
+    let ask = h.pane.ask.clone().expect("goal met? is still asked");
+    assert_eq!(ask.summary, "goal met? tidy the README");
+    assert_eq!(
+        state(&h),
+        Some(State::Running),
+        "a top verdict ends nothing"
+    );
+    h.answer(&ask.ask_id, true);
+    h.settle(WAIT);
+    assert!(has(&h, "goal met · confirmed by you"), "{:#?}", lines(&h));
+
+    // Review off, checkpoint off: no verdict, as today.
+    let r = rig(&format!("{USER_MODEL}checkpoint = false\n"));
+    let mut h = harness(&r, vec![goal_done("g1"), text("Claimed.")], false);
+    slash(&mut h, "/goal tidy the README");
+    assert!(!has(&h, "checkpoint:"), "{:#?}", lines(&h));
+    assert!(h.pane.ask.is_some());
+}
+
+// ---- after `no`: what is missing ----------------------------------------
+
+fn key(h: &mut Harness, code: crossterm::event::KeyCode) {
+    let a = h.pane.on_key(crossterm::event::KeyEvent::new(
+        code,
+        crossterm::event::KeyModifiers::NONE,
+    ));
+    h.act(a);
+    h.settle(WAIT);
+}
+
+fn type_text(h: &mut Harness, text: &str) {
+    for c in text.chars() {
+        let a = h.pane.on_key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Char(c),
+            crossterm::event::KeyModifiers::NONE,
+        ));
+        h.act(a);
+    }
+}
+
+/// A goal with no check, its claim answered `no`: the missing prompt.
+fn said_no(r: &Rig) -> Harness {
+    let mut h = harness(
+        r,
+        vec![goal_done("g1"), text("Claimed."), text("Working on it.")],
+        false,
+    );
+    slash(&mut h, "/goal tidy the README");
+    let ask = h.pane.ask.clone().expect("goal met? is asked");
+    h.answer(&ask.ask_id, false);
+    h.settle(WAIT);
+    h
+}
+
+fn continue_message(r: &Rig) -> String {
+    let seen = r.seen.lock().unwrap().clone();
+    seen.iter()
+        .find(|m| m.contains("not met · you said it is not met yet · continue"))
+        .cloned()
+        .unwrap_or_else(|| panic!("{seen:#?}"))
+}
+
+#[test]
+fn after_no_the_line_you_type_goes_into_the_continue_message() {
+    let r = rig("");
+    let mut h = said_no(&r);
+    let ask = h.pane.ask.clone().expect("the missing prompt");
+    assert_eq!(ask.summary, "what is missing?");
+    let calls = r.seen.lock().unwrap().len();
+    h.settle(Duration::from_millis(300));
+    assert_eq!(
+        r.seen.lock().unwrap().len(),
+        calls,
+        "nothing runs while it waits"
+    );
+    type_text(&mut h, "the install section still names the old flag");
+    key(&mut h, crossterm::event::KeyCode::Enter);
+    assert!(h.pane.ask.is_none());
+    let next = continue_message(&r);
+    assert!(
+        next.contains("the install section still names the old flag"),
+        "{next}"
+    );
+    assert!(next.contains("The user says what is missing:"), "{next}");
+    assert_ne!(state(&h), Some(State::Met), "your words never end it");
+}
+
+#[test]
+fn after_no_enter_alone_skips_and_the_goal_goes_on_as_today() {
+    let r = rig("");
+    let mut h = said_no(&r);
+    assert_eq!(
+        h.pane.ask.as_ref().map(|a| a.summary.as_str()),
+        Some("what is missing?")
+    );
+    key(&mut h, crossterm::event::KeyCode::Enter);
+    assert!(h.pane.ask.is_none());
+    let next = continue_message(&r);
+    assert!(!next.contains("what is missing"), "{next}");
+    assert!(!next.contains("The user says"), "{next}");
+}
+
+#[test]
+fn after_no_esc_skips_and_a_long_line_is_capped_and_cleaned() {
+    let r = rig("");
+    let mut h = said_no(&r);
+    key(&mut h, crossterm::event::KeyCode::Esc);
+    assert!(h.pane.ask.is_none());
+    let next = continue_message(&r);
+    assert!(!next.contains("The user says"), "{next}");
+    drop(h);
+
+    // Capped at 300 characters, control characters dropped.
+    let r = rig("");
+    let mut h = said_no(&r);
+    let long = format!("{}\u{7}{}", "x".repeat(200), "y".repeat(200));
+    type_text(&mut h, &long);
+    key(&mut h, crossterm::event::KeyCode::Enter);
+    let next = continue_message(&r);
+    let line = next
+        .split("\\n")
+        .find(|l| l.contains("The user says"))
+        .unwrap_or_else(|| panic!("{next}"));
+    assert!(
+        !line.contains('\u{7}') && !line.contains("\\u0007"),
+        "{line}"
+    );
+    assert!(line.matches('y').count() < 200, "{line}");
+    assert!(line.contains(&"x".repeat(200)), "{line}");
+}
+
+#[test]
+fn a_new_turn_ends_the_missing_prompt_and_is_never_taken_as_the_reason() {
+    let r = rig("");
+    let mut h = said_no(&r);
+    assert!(h.pane.ask.is_some());
+    // A turn starts some other way (a queued line, the phone): the prompt
+    // ends, and that line is a message, not the reason.
+    h.submit("also bump the version");
+    h.settle(WAIT);
+    assert!(
+        h.pane
+            .ask
+            .as_ref()
+            .is_none_or(|a| a.summary != "what is missing?"),
+        "the prompt is gone"
+    );
+    let seen = r.seen.lock().unwrap().clone();
+    assert!(
+        seen.iter().all(|m| !m.contains("The user says")),
+        "{seen:#?}"
+    );
+}
+
+#[test]
+fn a_slash_line_at_the_missing_prompt_runs_as_the_command() {
+    // `/goal off`: the prompt ends and the goal stops; nothing is sent.
+    let r = rig("");
+    let mut h = said_no(&r);
+    let calls = r.seen.lock().unwrap().len();
+    type_text(&mut h, "/goal off");
+    key(&mut h, crossterm::event::KeyCode::Enter);
+    assert!(h.pane.ask.is_none(), "the prompt is gone");
+    assert_ne!(state(&h), Some(State::Running), "{:#?}", lines(&h));
+    assert_eq!(r.seen.lock().unwrap().len(), calls, "no continue message");
+    drop(h);
+
+    // `/clear`: runs as the command, never reaches the agent as words.
+    let r = rig("");
+    let mut h = said_no(&r);
+    type_text(&mut h, "/clear");
+    key(&mut h, crossterm::event::KeyCode::Enter);
+    assert!(
+        h.pane
+            .ask
+            .as_ref()
+            .is_none_or(|a| a.summary != "what is missing?")
+    );
+    let seen = r.seen.lock().unwrap().clone();
+    assert!(seen.iter().all(|m| !m.contains("/clear")), "{seen:#?}");
+    assert!(
+        !lines(&h)
+            .iter()
+            .any(|l| l.contains("\"what is missing?\" → /clear")),
+        "{:#?}",
+        lines(&h)
     );
 }

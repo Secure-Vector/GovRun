@@ -162,6 +162,10 @@ impl Tool for DecideTool {
             };
             return Ok(failed(&reason));
         };
+        // Review on: a turn's calls are capped; the rest get no answer.
+        if !self.routing.take_review_call() {
+            return Ok(failed(govrun_govern::decide::REVIEW_LIMIT));
+        }
         let scope = crate::scope::current();
         let (state, cut) = decided::capped_state(&input.state);
         let levels = match &form {

@@ -307,6 +307,8 @@ impl Agent {
         user_input: &str,
         cancel: CancellationToken,
     ) -> Result<TurnReport, AgentError> {
+        // Review's count of `decide` calls starts over with each turn.
+        self.gate.decision_routing().review_turn_started();
         // `wait`'s count of waits in a row starts over with each turn.
         if let Some(b) = &self.goal_board
             && let Ok(mut b) = b.lock()
@@ -691,11 +693,16 @@ impl Agent {
             crate::images::SEND_BLOCKS_MAX,
         );
         let vision = self.takes_images();
-        let delegation = self.toolbox.names().iter().any(|n| n == "agent");
+        let names = self.toolbox.names();
+        let delegation = names.iter().any(|n| n == "agent");
+        // Review's block: only while review is on and `decide` is offered
+        // (a decision model can be called).
+        let review = self.gate.decision_routing().review()
+            && names.iter().any(|n| n == crate::decide_tool::DECIDE_TOOL);
         let mut req = {
             let a = self.ledger.assemble();
             Request {
-                system: render::system_for(&a, vision, delegation),
+                system: render::system_full(&a, vision, delegation, review),
                 messages: render::messages_with(&a, vision),
                 tools: {
                     let mut specs = self.toolbox.specs();
@@ -3619,14 +3626,17 @@ impl Agent {
     ) -> Vec<Flag> {
         let gate = self.gate.clone();
         let (id, i, o) = (call.id.clone(), intent.clone(), outcome.clone());
+        let name = call.name.clone();
         let command = call
             .input
             .get("command")
             .and_then(|c| c.as_str())
             .map(str::to_string);
+        // By the call's own name: a subagent tool shows as a read, and only
+        // the built-in reads keep a kept script's grant.
         tokio::task::spawn_blocking(move || match error {
-            Some(e) => gate.after_with_error(&id, &i, &o, command.as_deref(), &e),
-            None => gate.after_with_command(&id, &i, &o, exit, command.as_deref()),
+            Some(e) => gate.after_as(&name, &id, &i, &o, None, command.as_deref(), Some(&e)),
+            None => gate.after_as(&name, &id, &i, &o, exit, command.as_deref(), None),
         })
         .await
         .unwrap_or_default()
@@ -4453,6 +4463,12 @@ fn verdict_word(d: &GateDecision) -> &'static str {
         (VerdictKind::Allow, _, Source::Auto) => "allow (auto)",
         // The session's decision model answered the ask.
         (VerdictKind::Allow, _, Source::Decision) => "allow (decision)",
+        // A session-written script run the user kept with `s`.
+        (VerdictKind::Allow, _, Source::Session)
+            if d.reason.as_deref() == Some(govrun_govern::KEPT_SCRIPT_REASON) =>
+        {
+            "allow (kept)"
+        }
         (VerdictKind::Allow, _, _) => "allow",
         (VerdictKind::Deny, false, _) => "would deny",
         (VerdictKind::Ask, false, _) => "would ask",

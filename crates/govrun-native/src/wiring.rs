@@ -1093,6 +1093,9 @@ pub fn build(input: BuildInput) -> Result<Built, String> {
         None,
     );
 
+    // The session's team, once built below: the gate reads whether a
+    // child runs.
+    let team_slot: Arc<std::sync::OnceLock<govrun_team::Team>> = Arc::default();
     let gate = Gate::new(
         policy.clone(),
         mode,
@@ -1107,7 +1110,16 @@ pub fn build(input: BuildInput) -> Result<Built, String> {
     };
     let gate = gate
         .with_auto_approve(auto_approve_for(&input, &policy))
-        .with_decision(input.decision.clone());
+        .with_decision(input.decision.clone())
+        .with_jobs_running({
+            // A kept script waits while a background job or a child agent
+            // (subagent or team member, foreground or background) runs.
+            let jobs = input.jobs.clone();
+            let team = team_slot.clone();
+            std::sync::Arc::new(move || {
+                jobs.running() > 0 || team.get().is_some_and(|t| t.running() > 0)
+            })
+        });
     // Hooks (children get the same) and MCP servers (the first agent
     // only): the user's, and the repository's once approved.
     let (hooks, mut extensions) = crate::extensions::load(
@@ -1313,6 +1325,7 @@ pub fn build(input: BuildInput) -> Result<Built, String> {
                 factory,
                 child_runner(ws, mode, input.permissions.clone(), input.limit_wait),
             );
+            let _ = team_slot.set(team.clone());
             (toolbox, Some(team))
         }
     };
@@ -1493,6 +1506,7 @@ impl ProviderSummarizer {
             system: vec![SystemBlock {
                 text: SUMMARY_INSTRUCTIONS.to_string(),
                 cache: false,
+                tail: false,
             }],
             messages: vec![Message::user_text(body)],
             tools: Vec::new(),

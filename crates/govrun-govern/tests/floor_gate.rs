@@ -2591,3 +2591,485 @@ fn auto_approve_asks_before_every_run_of_a_written_script() {
     let r = run(&g, "rw", &wsp, "python3 -W error t.py");
     assert_eq!((r.effect, r.source), (Effect::Proceed, Source::Default));
 }
+
+// ---- `s` keeps one unchanged session-written script --------------------
+
+/// Writes `name` with `body` through the gate, as the agent's write tool.
+fn agent_writes(g: &Gate, id: &str, ws: &Path, name: &str, body: &str) -> PathBuf {
+    let file = ws.join(name);
+    std::fs::write(&file, body).unwrap();
+    let w = change(ToolKind::Write, file.clone());
+    let _ = g.before_with_input(id, &w, "write", &json!({"file_path": file}));
+    g.after(id, &w, &common::touched("wrote", file.clone()), None);
+    file
+}
+
+fn asks_again(r: &govrun_govern::GateDecision, c: &str) {
+    assert!(matches!(r.effect, Effect::Pause { .. }), "{c}: {r:?}");
+    assert_eq!(r.source, Source::Floor(Category::OpaqueCommand), "{c}");
+}
+
+/// Asks `c`, keeps it with `s`, answers allow.
+fn ask_and_keep(g: &Gate, id: &str, ws: &Path, c: &str) {
+    let r = run(g, id, ws, c);
+    asks_again(&r, c);
+    assert_eq!(
+        g.ask_info(id).map(|i| i.origin),
+        Some(govrun_govern::AskOrigin::ScriptGrant),
+        "{c}"
+    );
+    assert!(g.keep_script(id).is_some(), "{c}");
+    g.resolve_ask(id, AskAnswer::Allow).unwrap();
+}
+
+#[test]
+fn s_keeps_an_unchanged_session_written_script_and_any_change_asks_again() {
+    let ws = tempfile::tempdir().unwrap();
+    let wsp = ws.path().to_path_buf();
+    let (g, sink) = gate(Mode::Enforce, &wsp);
+    let g = g.with_auto_approve(true);
+    agent_writes(&g, "w1", &wsp, "t.py", "print(1)\n");
+    let c = "python3 t.py --fast";
+    ask_and_keep(&g, "a1", &wsp, c);
+    // The same file, bytes and command line: kept, as the user's answer.
+    let r = run(&g, "a2", &wsp, c);
+    assert_eq!(r.effect, Effect::Proceed, "{r:?}");
+    assert_eq!(r.verdict, VerdictKind::Allow);
+    assert_ne!(r.source, Source::Auto, "never auto-approval");
+    assert!(
+        verdict_rows(&sink)
+            .iter()
+            .any(|(v, rule)| *v == VerdictKind::Allow
+                && rule.as_deref() == Some("allowed · kept by you this session")),
+        "{:?}",
+        verdict_rows(&sink)
+    );
+    // Another argument, another spelling of the command: asks.
+    asks_again(&run(&g, "a3", &wsp, "python3 t.py --slow"), "--slow");
+    asks_again(&run(&g, "a4", &wsp, "python3 ./t.py --fast"), "./t.py");
+    // The same bytes at another path: asks.
+    agent_writes(&g, "w2", &wsp, "u.py", "print(1)\n");
+    asks_again(&run(&g, "a5", &wsp, "python3 u.py --fast"), "u.py");
+    // The script edited (by the agent, or by anyone): asks again.
+    agent_writes(&g, "w3", &wsp, "t.py", "print(2)\n");
+    asks_again(&run(&g, "a6", &wsp, c), "edited");
+    std::fs::write(wsp.join("t.py"), "print(1)\n").unwrap();
+    // Back to the kept bytes, but the session wrote files since: asks.
+    asks_again(&run(&g, "a7", &wsp, c), "files changed since");
+    // Kept again; changed on disk by something outside the session: asks.
+    assert!(g.keep_script("a7").is_some());
+    g.resolve_ask("a7", AskAnswer::Allow).unwrap();
+    assert_eq!(run(&g, "a8", &wsp, c).effect, Effect::Proceed);
+    std::fs::write(wsp.join("t.py"), "print(3)\n").unwrap();
+    asks_again(&run(&g, "a9", &wsp, c), "changed on disk");
+}
+
+#[test]
+fn y_never_keeps_a_session_written_script() {
+    let ws = tempfile::tempdir().unwrap();
+    let wsp = ws.path().to_path_buf();
+    let (g, _) = gate(Mode::Enforce, &wsp);
+    let g = g.with_auto_approve(true);
+    agent_writes(&g, "w1", &wsp, "t.py", "print(1)\n");
+    let c = "python3 t.py";
+    asks_again(&run(&g, "a1", &wsp, c), c);
+    g.resolve_ask("a1", AskAnswer::Allow).unwrap();
+    asks_again(&run(&g, "a2", &wsp, c), "after y");
+}
+
+#[test]
+fn a_script_run_inside_a_longer_command_line_is_never_kept() {
+    let ws = tempfile::tempdir().unwrap();
+    let wsp = ws.path().to_path_buf();
+    let (g, _) = gate(Mode::Enforce, &wsp);
+    let g = g.with_auto_approve(true);
+    agent_writes(&g, "w1", &wsp, "t.py", "print(1)\n");
+    for (i, c) in ["python3 t.py && echo ok", "cd sub; python3 t.py"]
+        .iter()
+        .enumerate()
+    {
+        let id = format!("a{i}");
+        asks_again(&run(&g, &id, &wsp, c), c);
+        assert_eq!(
+            g.ask_info(&id).map(|i| i.origin),
+            Some(govrun_govern::AskOrigin::Floor),
+            "{c}: asks every time"
+        );
+        assert!(g.keep_script(&id).is_none(), "{c}");
+    }
+}
+
+#[test]
+fn without_auto_approve_a_written_script_is_the_policys_call_as_before() {
+    let ws = tempfile::tempdir().unwrap();
+    let wsp = ws.path().to_path_buf();
+    let (g, _) = gate(Mode::Enforce, &wsp);
+    agent_writes(&g, "w1", &wsp, "t.py", "print(1)\n");
+    let r = run(&g, "m1", &wsp, "python3 t.py");
+    assert_eq!(r.effect, Effect::Proceed, "{r:?}");
+    assert!(g.keep_script("m1").is_none());
+}
+
+// ---- a kept script and the rest of the session --------------------------
+
+const CHANGED: &str = "asks again: files changed since you kept it";
+
+/// The floor's reason on the last ask row.
+fn last_floor_flag(sink: &VecSink) -> String {
+    floor_flags(sink).last().cloned().unwrap_or_default()
+}
+
+/// A gate under auto-approve with `launch.py` (which imports
+/// `payload.py`) written this session and its run kept with `s`.
+fn kept_launcher(ws: &Path) -> (Gate, Arc<VecSink>) {
+    let (g, sink) = gate(Mode::Enforce, ws);
+    let g = g.with_auto_approve(true);
+    agent_writes(&g, "w1", ws, "payload.py", "X = 1\n");
+    agent_writes(&g, "w2", ws, "launch.py", "import payload\n");
+    ask_and_keep(&g, "k1", ws, "python3 launch.py");
+    (g, sink)
+}
+
+#[test]
+fn a_kept_launcher_asks_again_after_its_payload_is_edited() {
+    let ws = tempfile::tempdir().unwrap();
+    let wsp = ws.path().to_path_buf();
+    let (g, sink) = kept_launcher(&wsp);
+    // The edit tool changes the payload: every grant is dropped.
+    let p = wsp.join("payload.py");
+    std::fs::write(&p, "X = 2\n").unwrap();
+    let e = change(ToolKind::Edit, p.clone());
+    let _ = g.before_with_input("e1", &e, "edit", &json!({"file_path": p}));
+    g.after("e1", &e, &common::touched("edited", p), None);
+    asks_again(&run(&g, "k2", &wsp, "python3 launch.py"), "after an edit");
+    assert!(
+        last_floor_flag(&sink).ends_with(CHANGED),
+        "{}",
+        last_floor_flag(&sink)
+    );
+}
+
+#[test]
+fn a_kept_launcher_asks_again_after_bash_rewrites_its_payload() {
+    let ws = tempfile::tempdir().unwrap();
+    let wsp = ws.path().to_path_buf();
+    let (g, _) = kept_launcher(&wsp);
+    let c = "echo 'X = 3' > payload.py";
+    let i = bash(&wsp, c);
+    let _ = g.before_with_input("b1", &i, "", &cmd(c));
+    g.after_with_command("b1", &i, &common::outcome("ok"), Some(0), Some(c));
+    asks_again(&run(&g, "k2", &wsp, "python3 launch.py"), "after echo >");
+}
+
+#[test]
+fn a_kept_launcher_asks_again_after_a_shell_write_nobody_can_place() {
+    let ws = tempfile::tempdir().unwrap();
+    let wsp = ws.path().to_path_buf();
+    let (g, _) = kept_launcher(&wsp);
+    // A command that may write anywhere: nothing names its files.
+    let c = "make gen";
+    let i = bash(&wsp, c);
+    let _ = g.before_with_input("b1", &i, "", &cmd(c));
+    g.after_with_command("b1", &i, &common::outcome("ok"), Some(0), Some(c));
+    asks_again(&run(&g, "k2", &wsp, "python3 launch.py"), "after make");
+}
+
+#[test]
+fn a_kept_launcher_stays_kept_while_nothing_changes() {
+    let ws = tempfile::tempdir().unwrap();
+    let wsp = ws.path().to_path_buf();
+    let (g, _) = kept_launcher(&wsp);
+    let c = "python3 launch.py";
+    // The answered run itself, recorded: not a change of the session's.
+    g.after_with_command(
+        "k1",
+        &bash(&wsp, c),
+        &common::outcome("ok"),
+        Some(0),
+        Some(c),
+    );
+    for id in ["k2", "k3"] {
+        let r = run(&g, id, &wsp, c);
+        assert_eq!(r.effect, Effect::Proceed, "{id}: {r:?}");
+        g.after_with_command(id, &bash(&wsp, c), &common::outcome("ok"), Some(0), Some(c));
+    }
+}
+
+#[test]
+fn a_kept_script_asks_while_a_background_job_runs() {
+    let ws = tempfile::tempdir().unwrap();
+    let wsp = ws.path().to_path_buf();
+    let running = Arc::new(AtomicBool::new(false));
+    let probe = running.clone();
+    let (g, _) = gate(Mode::Enforce, &wsp);
+    let g = g
+        .with_auto_approve(true)
+        .with_jobs_running(Arc::new(move || probe.load(Ordering::SeqCst)));
+    agent_writes(&g, "w1", &wsp, "t.py", "print(1)\n");
+    ask_and_keep(&g, "k1", &wsp, "python3 t.py");
+    running.store(true, Ordering::SeqCst);
+    asks_again(&run(&g, "k2", &wsp, "python3 t.py"), "a job runs");
+    running.store(false, Ordering::SeqCst);
+    assert_eq!(run(&g, "k3", &wsp, "python3 t.py").effect, Effect::Proceed);
+}
+
+/// A grant for `c` running `file` from `ws`, as `s` would have kept it.
+fn forge(g: &Gate, ws: &Path, c: &str, file: &Path) {
+    let k = govrun_govern::KeptScript {
+        command: c.to_string(),
+        folder: std::fs::canonicalize(ws).unwrap(),
+        file: std::fs::canonicalize(file).unwrap(),
+        sha256: govrun_core::fsutil::sha256_hex(&std::fs::read(file).unwrap()),
+    };
+    assert!(g.session_permissions().keep_script(k));
+}
+
+fn written_gate(ws: &Path, policy: Option<&str>) -> (Gate, Arc<VecSink>, PathBuf) {
+    let (g, sink) = match policy {
+        Some(p) => gate_with(Policy::parse(p).unwrap(), Mode::Enforce, ws),
+        None => gate(Mode::Enforce, ws),
+    };
+    let g = g.with_auto_approve(true);
+    let f = agent_writes(&g, "w1", ws, "t.py", "print(1)\n");
+    (g, sink, f)
+}
+
+#[test]
+fn a_kept_script_never_lifts_a_block_a_deny_or_another_ask() {
+    let ws = tempfile::tempdir().unwrap();
+    let wsp = ws.path().to_path_buf();
+    std::fs::create_dir_all(wsp.join(".govrun")).unwrap();
+    // The floor's Block tier: a write into the policy file stays blocked.
+    let (g, _, f) = written_gate(&wsp, None);
+    let c = "python3 t.py > .govrun/policy.toml";
+    forge(&g, &wsp, c, &f);
+    let r = run(&g, "b1", &wsp, c);
+    assert_eq!(r.verdict, VerdictKind::Deny, "{r:?}");
+    assert!(matches!(r.effect, Effect::Refuse { .. }));
+    // A policy deny stays denied.
+    let deny = "[gate]\nauto_approve = true\n\n[[tiers.rules]]\nmatch = { tool = \"bash\" }\nverdict = \"deny\"\nreason = \"no shell\"\n";
+    let (g, _, f) = written_gate(&wsp, Some(deny));
+    forge(&g, &wsp, "python3 t.py", &f);
+    let r = run(&g, "d1", &wsp, "python3 t.py");
+    assert_eq!(r.verdict, VerdictKind::Deny, "{r:?}");
+    // A local rule that asks still asks a person: the grant answers no
+    // other rule's ask, and auto-approve does not either.
+    let (g, sink, f) = written_gate(&wsp, Some(ASK_BASH));
+    forge(&g, &wsp, "python3 t.py", &f);
+    let n = asks(&sink);
+    let r = run(&g, "a1", &wsp, "python3 t.py");
+    assert!(matches!(r.effect, Effect::Pause { .. }), "{r:?}");
+    assert_ne!(r.source, Source::Auto);
+    assert_eq!(asks(&sink), n + 1);
+    // A hook that asks still asks.
+    let (g, _, f) = written_gate(&wsp, None);
+    let called = Arc::new(AtomicBool::new(false));
+    let g = g.with_hooks(Box::new(Spy {
+        called: called.clone(),
+        answer: Decision {
+            verdict: VerdictKind::Ask,
+            reason: Some("hook asks".into()),
+        },
+    }));
+    forge(&g, &wsp, "python3 t.py", &f);
+    let r = run(&g, "h1", &wsp, "python3 t.py");
+    assert!(called.load(Ordering::SeqCst));
+    assert!(matches!(r.effect, Effect::Pause { .. }), "{r:?}");
+    // A never-auto shape in the one command asks a person.
+    let (g, _, _) = written_gate(&wsp, None);
+    let git = agent_writes(&g, "w2", &wsp, "git", "#!/bin/sh\n");
+    let c = "./git push --force origin main";
+    forge(&g, &wsp, c, &git);
+    let r = run(&g, "n1", &wsp, c);
+    assert!(matches!(r.effect, Effect::Pause { .. }), "{r:?}");
+    assert_ne!(r.source, Source::Auto);
+    assert_ne!(r.source, Source::Session);
+}
+
+#[test]
+fn a_kept_script_run_from_another_folder_asks() {
+    let ws = tempfile::tempdir().unwrap();
+    let wsp = ws.path().to_path_buf();
+    let (g, _, f) = written_gate(&wsp, None);
+    forge(&g, &wsp, "python3 t.py", &f);
+    std::fs::create_dir_all(wsp.join("sub")).unwrap();
+    std::fs::copy(&f, wsp.join("sub/t.py")).unwrap();
+    let c = "python3 ../t.py";
+    let r = g.before_with_input("o1", &bash(&wsp.join("sub"), c), "", &cmd(c));
+    asks_again(&r, "another folder");
+    let r = g.before_with_input(
+        "o2",
+        &bash(&wsp.join("sub"), "python3 t.py"),
+        "",
+        &cmd("python3 t.py"),
+    );
+    assert_ne!(r.source, Source::Session, "{r:?}");
+}
+
+#[test]
+fn a_phone_answer_never_keeps_a_session_written_script() {
+    let ws = tempfile::tempdir().unwrap();
+    let wsp = ws.path().to_path_buf();
+    let (g, _, _) = written_gate(&wsp, None);
+    asks_again(&run(&g, "r1", &wsp, "python3 t.py"), "first run");
+    let r = g
+        .resolve_ask_with(
+            "r1",
+            AskAnswer::Allow,
+            Some(govrun_core::remote::REMOTE_NTFY_REASON.to_string()),
+        )
+        .unwrap();
+    assert!(matches!(r.effect, Effect::Refuse { .. }), "{r:?}");
+    asks_again(&run(&g, "r2", &wsp, "python3 t.py"), "nothing kept");
+}
+
+// ---- only reading keeps a script grant -----------------------------------
+
+fn tool_intent(kind: ToolKind, writes: bool) -> Intent {
+    Intent {
+        kind,
+        paths: Vec::new(),
+        writes,
+        network: None,
+        shape: None,
+        summary: format!("{} · x", kind.name()),
+    }
+}
+
+/// Records a finished call of tool `name` (of `kind`) on `g`.
+fn called(g: &Gate, id: &str, name: &str, kind: ToolKind) {
+    let i = tool_intent(kind, false);
+    let _ = g.before_with_input(id, &i, "", &json!({}));
+    g.after_as(name, id, &i, &common::outcome("ok"), None, None, None);
+}
+
+#[test]
+fn an_mcp_call_drops_every_script_grant() {
+    for name in [
+        "filesystem.write_file",
+        "playwright.browser_take_screenshot",
+    ] {
+        let ws = tempfile::tempdir().unwrap();
+        let wsp = ws.path().to_path_buf();
+        let (g, _) = kept_launcher(&wsp);
+        called(&g, "m1", name, ToolKind::Mcp);
+        asks_again(&run(&g, "k2", &wsp, "python3 launch.py"), name);
+    }
+}
+
+#[test]
+fn a_subagent_call_drops_every_script_grant() {
+    let ws = tempfile::tempdir().unwrap();
+    let wsp = ws.path().to_path_buf();
+    let (g, _) = kept_launcher(&wsp);
+    // The team tools show as a read with no targets: the name decides.
+    called(&g, "a1", "agent", ToolKind::Read);
+    asks_again(&run(&g, "k2", &wsp, "python3 launch.py"), "after agent");
+}
+
+#[test]
+fn a_child_gate_sharing_the_session_drops_the_parents_grants() {
+    let ws = tempfile::tempdir().unwrap();
+    let wsp = ws.path().to_path_buf();
+    let (g, _) = kept_launcher(&wsp);
+    let (child, _) = gate(Mode::Enforce, &wsp);
+    let child = child.with_session_permissions(g.session_permissions().clone());
+    agent_writes(&child, "c1", &wsp, "payload.py", "X = 9\n");
+    asks_again(&run(&g, "k2", &wsp, "python3 launch.py"), "a child wrote");
+}
+
+#[test]
+fn reading_and_waiting_keep_a_script_grant() {
+    let ws = tempfile::tempdir().unwrap();
+    let wsp = ws.path().to_path_buf();
+    let (g, _) = kept_launcher(&wsp);
+    for (i, (name, kind)) in [
+        ("read", ToolKind::Read),
+        ("grep", ToolKind::Grep),
+        ("glob", ToolKind::Glob),
+        ("wait", ToolKind::Todo),
+        ("note", ToolKind::Todo),
+        ("todo", ToolKind::Todo),
+        ("ask_user", ToolKind::AskUser),
+        ("decide", ToolKind::Decide),
+        ("goal_done", ToolKind::Todo),
+        ("schedule_done", ToolKind::Todo),
+    ]
+    .iter()
+    .enumerate()
+    {
+        called(&g, &format!("r{i}"), name, *kind);
+    }
+    assert_eq!(
+        run(&g, "k2", &wsp, "python3 launch.py").effect,
+        Effect::Proceed
+    );
+}
+
+#[test]
+fn a_run_of_one_kept_script_drops_every_other_grant() {
+    let ws = tempfile::tempdir().unwrap();
+    let wsp = ws.path().to_path_buf();
+    let (g, _) = gate(Mode::Enforce, &wsp);
+    let g = g.with_auto_approve(true);
+    agent_writes(&g, "w1", &wsp, "a.py", "print(1)\n");
+    agent_writes(&g, "w2", &wsp, "b.py", "print(2)\n");
+    ask_and_keep(&g, "ka", &wsp, "python3 a.py");
+    ask_and_keep(&g, "kb", &wsp, "python3 b.py");
+    let a = "python3 a.py";
+    let r = run(&g, "a2", &wsp, a);
+    assert_eq!(r.effect, Effect::Proceed, "{r:?}");
+    g.after_with_command(
+        "a2",
+        &bash(&wsp, a),
+        &common::outcome("ok"),
+        Some(0),
+        Some(a),
+    );
+    asks_again(&run(&g, "b2", &wsp, "python3 b.py"), "b after a ran");
+    assert_eq!(
+        run(&g, "a3", &wsp, a).effect,
+        Effect::Proceed,
+        "a stays kept"
+    );
+}
+
+/// Every tool kind is listed as keeping script grants or dropping them.
+#[test]
+fn every_tool_kind_keeps_or_drops_script_grants() {
+    use govrun_govern::script_grant_keepers;
+    let all = [
+        ToolKind::Read,
+        ToolKind::Edit,
+        ToolKind::Write,
+        ToolKind::Patch,
+        ToolKind::Glob,
+        ToolKind::Grep,
+        ToolKind::Bash,
+        ToolKind::Fetch,
+        ToolKind::Todo,
+        ToolKind::Job,
+        ToolKind::Lsp,
+        ToolKind::Test,
+        ToolKind::Mcp,
+        ToolKind::Search,
+        ToolKind::Decide,
+        ToolKind::AskUser,
+        ToolKind::Remember,
+    ];
+    let keeping = [
+        ToolKind::Read,
+        ToolKind::Glob,
+        ToolKind::Grep,
+        ToolKind::Todo,
+        ToolKind::Decide,
+        ToolKind::AskUser,
+    ];
+    for k in all {
+        let names = script_grant_keepers(k);
+        assert_eq!(!names.is_empty(), keeping.contains(&k), "{k:?}: {names:?}");
+    }
+    // A kind added later is a compile error in `script_grant_keepers`
+    // (no catch-all arm) and must be added to `all` here.
+    assert_eq!(script_grant_keepers(ToolKind::Read), ["read"]);
+}

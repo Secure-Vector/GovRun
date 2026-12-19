@@ -31,6 +31,14 @@ use crate::{Cmd, Harness};
 /// The `goal met?` question's ask id (the harness's own; never a gate
 /// ask, so auto-approve and the phone never answer it).
 pub const GOAL_ASK: &str = "govrun:goal";
+/// The ask id of `what is missing?`, the one line after your `no`.
+pub const MISSING_ASK: &str = "govrun:goal-missing";
+/// The question `what is missing?` shows (the row adds `Enter skips`).
+pub const MISSING_QUESTION: &str = "what is missing?";
+/// The longest line `what is missing?` keeps, in characters.
+pub const MISSING_MAX: usize = 300;
+/// How your words reach the agent in the next continue message.
+pub const MISSING_PREFIX: &str = "The user says what is missing:";
 /// Why a goal goes on after you answered no.
 pub const YOU_SAID_NO: &str = "you said it is not met yet";
 /// Why a claim with nothing shown goes on (a goal whose turn changed no
@@ -466,6 +474,20 @@ pub fn check_sig(c: &GoalCheck) -> String {
     format!("{:?}:{:016x}", c.exit, h.finish())
 }
 
+/// Your `what is missing?` line as the agent gets it: secrets scrubbed,
+/// one line, control characters dropped, at most [`MISSING_MAX`]
+/// characters; `None` when nothing is left.
+pub fn missing_words(text: &str) -> Option<String> {
+    let clean: String = govrun_core::secrets::redact(text)
+        .0
+        .chars()
+        .filter(|c| !c.is_control() || c.is_whitespace())
+        .collect();
+    let one = clean.split_whitespace().collect::<Vec<_>>().join(" ");
+    let cut: String = one.chars().take(MISSING_MAX).collect();
+    (!cut.is_empty()).then_some(cut)
+}
+
 /// The next turn the harness sends: `goal: <text> · not met · <reason> ·
 /// continue`, then the end of the check's output, fenced as program
 /// output (data, never instructions), and where the rest was spilled.
@@ -650,6 +672,11 @@ pub struct Run {
     exiting: bool,
     /// `goal met?` waits for your answer (whether the turn changed files).
     confirming: Option<bool>,
+    /// `what is missing?` waits after your `no` (whether the turn changed
+    /// files).
+    missing: Option<bool>,
+    /// What you said is missing, for the next continue message.
+    said: Option<String>,
     /// The last turn's stop word (`max_tool_calls`, `end_turn`, …).
     last_stop: String,
 }
@@ -714,6 +741,12 @@ impl Harness {
     /// the behaviour rules learn whether a goal or queue run is going.
     pub(crate) fn goal_turn_starts(&mut self) {
         self.goal.level = None;
+        // A turn started while `what is missing?` waited: the prompt ends
+        // and that turn's text is a message, never the reason. The goal
+        // goes on after the turn, as after any turn.
+        if self.goal.missing.take().is_some() {
+            self.pane.drop_ask(MISSING_ASK);
+        }
         let run = self.goal.running() || self.queue.current.is_some();
         if let Ok(mut b) = self.goal_board.lock() {
             b.done = None;
@@ -1055,9 +1088,75 @@ impl Harness {
         if yes {
             self.goal_met(MetBy::You);
         } else {
+            // One line on what is missing first; Enter alone or Esc skips.
+            self.goal.missing = Some(files_changed);
+            self.pane.apply(PaneEvent::Ask(govrun_agent::AskView {
+                ask_id: MISSING_ASK.to_string(),
+                tool: govrun_agent::question::QUESTION_TOOL.to_string(),
+                summary: MISSING_QUESTION.to_string(),
+                subject: String::new(),
+                reason: None,
+                decision: None,
+            }));
+        }
+        true
+    }
+
+    /// A `/command` typed at `what is missing?`: the prompt ends (never a
+    /// reason), the command runs, and a goal still running after it goes
+    /// on as after Enter alone.
+    pub(crate) fn goal_missing_slash(&mut self, cmd: &str) -> Option<crate::Finish> {
+        self.pane.drop_ask(MISSING_ASK);
+        if self.pane.ask.is_none() {
+            self.pane.state_word = "ready".to_string();
+        }
+        let files_changed = self.goal.missing.take();
+        let out = self.slash(cmd);
+        if out.is_none()
+            && let Some(files_changed) = files_changed
+            && self.goal.running()
+            && !self.goal.exiting
+            && !self.pane.running
+        {
             let r = YOU_SAID_NO.to_string();
             self.goal_next(r.clone(), r, None, files_changed);
         }
+        out
+    }
+
+    /// Your line for `what is missing?` (typed, or skipped); false when
+    /// `ask_id` is not it. The goal then goes on as after a plain `no`,
+    /// with your words in the continue message.
+    pub(crate) fn goal_missing_reply(
+        &mut self,
+        ask_id: &str,
+        reply: &govrun_tools::tools::ask_user::Reply,
+    ) -> bool {
+        use govrun_tools::tools::ask_user::{Reply, SKIPPED_WORD};
+        if ask_id != MISSING_ASK {
+            return false;
+        }
+        self.pane.drop_ask(ask_id);
+        if self.pane.ask.is_none() {
+            self.pane.state_word = "ready".to_string();
+        }
+        let Some(files_changed) = self.goal.missing.take() else {
+            return true;
+        };
+        if !self.goal.running() || self.goal.exiting {
+            return true;
+        }
+        let words = match reply {
+            Reply::Text(t) => missing_words(t),
+            _ => None,
+        };
+        let shown = words.clone().unwrap_or_else(|| SKIPPED_WORD.to_string());
+        self.pane.apply(PaneEvent::Muted(format!(
+            "asked you · \"{MISSING_QUESTION}\" → {shown}"
+        )));
+        self.goal.said = words;
+        let r = YOU_SAID_NO.to_string();
+        self.goal_next(r.clone(), r, None, files_changed);
         true
     }
 
@@ -1071,6 +1170,9 @@ impl Harness {
         files_changed: bool,
     ) {
         let spent_now = self.pane.budget_spent();
+        // Your words go with this continue message only: a stop drops
+        // them, so they never reach a later goal.
+        let said = self.goal.said.take();
         let Some(g) = self.goal.current.as_mut() else {
             return;
         };
@@ -1119,6 +1221,7 @@ impl Harness {
         // A line the user typed runs first; the proof runs after it.
         if self.pane.running {
             self.goal.proof_due = true;
+            self.goal.said = said;
             return;
         }
         let Some(g) = self.goal.current.clone() else {
@@ -1129,7 +1232,10 @@ impl Harness {
             "harness",
             &format!("continue · turn {next} of {max} · {reason}"),
         );
-        let text = continuation(&g.spec, &reason, check.as_ref());
+        let mut text = continuation(&g.spec, &reason, check.as_ref());
+        if let Some(w) = said {
+            text.push_str(&format!("\n{MISSING_PREFIX} {w}"));
+        }
         let shown = if reason == STILL_WAITING {
             format!("goal {turns}/{max} · still waiting · continue")
         } else {

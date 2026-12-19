@@ -70,14 +70,17 @@ fn sample_request() -> Request {
             SystemBlock {
                 text: "identity".into(),
                 cache: true,
+                tail: false,
             },
             SystemBlock {
                 text: "brief".into(),
                 cache: true,
+                tail: false,
             },
             SystemBlock {
                 text: "volatile".into(),
                 cache: false,
+                tail: false,
             },
         ],
         messages: vec![Message::user_text("hi")],
@@ -609,15 +612,18 @@ fn four_breakpoints_sit_at_the_tools_l0_l1_and_the_final_block() {
             SystemBlock {
                 text: "identity".into(),
                 cache: true,
+                tail: false,
             },
             SystemBlock {
                 text: "brief and guides".into(),
                 cache: true,
+                tail: false,
             },
             // L1, large enough for its own breakpoint.
             SystemBlock {
                 text: "memory and repo map".into(),
                 cache: true,
+                tail: false,
             },
         ],
         messages: vec![

@@ -67,10 +67,12 @@ fn conversation() -> Request {
             SystemBlock {
                 text: "You are GovRun.".into(),
                 cache: true,
+                tail: false,
             },
             SystemBlock {
                 text: "Rules.".into(),
                 cache: false,
+                tail: false,
             },
         ],
         messages: vec![
@@ -1154,4 +1156,42 @@ async fn a_custom_base_without_responses_gets_a_plain_error() {
         );
         assert!(!m.contains(KEY) && !m.contains("gateway"), "{m}");
     }
+}
+
+/// Records the rate-limit waits the provider announces.
+#[derive(Default)]
+struct WaitSink {
+    waits: Vec<(u32, u32)>,
+}
+
+impl govrun_provider::StreamSink for WaitSink {
+    fn event(&mut self, _e: govrun_provider::StreamEvent) {}
+    fn retrying(&mut self, retry: u32, of: u32, _wait: std::time::Duration) {
+        self.waits.push((retry, of));
+    }
+}
+
+#[tokio::test]
+async fn a_rate_limit_wait_is_announced_on_the_responses_wire() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/responses"))
+        .respond_with(ResponseTemplate::new(429))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    let mut done = text_events("Hello there.");
+    done.push(completed());
+    Mock::given(method("POST"))
+        .and(path("/v1/responses"))
+        .respond_with(sse(stream(&done)))
+        .mount(&server)
+        .await;
+    let mut sink = WaitSink::default();
+    provider(&server)
+        .complete(&conversation(), &mut sink)
+        .await
+        .unwrap();
+    assert_eq!(sink.waits.len(), 1, "{:?}", sink.waits);
+    assert_eq!(sink.waits[0].0, 1);
 }

@@ -1066,6 +1066,9 @@ pub struct PaneState {
     /// What the decision model may do with asks, for the header (`answers
     /// low`); `None` in annotate.
     pub decision_mode: Option<String>,
+    /// `/decide review on` with a decision model picked: the drawer's
+    /// Decisions header says `review on`.
+    pub decision_review: bool,
     /// The open `@` list: the input before the `@`, and the files read
     /// when it opened.
     pub mention: Option<(String, crate::mention::Files)>,
@@ -1360,6 +1363,7 @@ impl PaneState {
             decision_pick: None,
             decide_held: None,
             decision_mode: None,
+            decision_review: false,
             mention: None,
             chips: Vec::new(),
             attach_offer: None,
@@ -1954,6 +1958,11 @@ impl PaneState {
         // the input already keeps Enter and the letters from answering).
         if a.ask_id == crate::goal::GOAL_ASK || self.sched_turn {
             self.ask_guard = Some(self.now() + ASK_GUARD);
+        }
+        // `what is missing?` follows your own `n`: it takes Enter or Esc
+        // at once (it answers nothing; it only skips or keeps your line).
+        if a.ask_id == crate::goal::MISSING_ASK {
+            self.ask_guard = None;
         }
         self.keys_open = false;
         self.overlay_seed = None;
@@ -6854,6 +6863,7 @@ pub fn verdict_word(verdict: &str, enforced: bool) -> String {
         "allow (user)" => "allowed by you".to_string(),
         "allow (auto)" => "allowed · auto".to_string(),
         "allow (decision)" => "allowed · decision model".to_string(),
+        "allow (kept)" => govrun_govern::KEPT_SCRIPT_RULE.to_string(),
         // The gate's own word (the audit and `govrun agents` say it).
         "would deny" => "would block".to_string(),
         other => other.to_string(),

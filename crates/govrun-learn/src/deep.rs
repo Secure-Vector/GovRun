@@ -140,6 +140,7 @@ pub async fn deep(
         system: vec![SystemBlock {
             text: DEEP_INSTRUCTIONS.to_string(),
             cache: false,
+            tail: false,
         }],
         messages: vec![Message::user_text(redact(&report.render_markdown()))],
         tools: Vec::new(),
