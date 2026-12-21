@@ -294,7 +294,8 @@ fn review_guidance_is_sent_only_while_review_is_on() {
         render::system_full(&a, false, true, false)
     );
     let r = render::REVIEW;
-    assert!(r.split_whitespace().count() < 120);
+    // Short enough to send uncached on every request while review is on.
+    assert!(r.split_whitespace().count() < 150);
     assert!(r.is_ascii());
     // The harness holds acting steps until the agent asks: the block says
     // so, names the kinds of step, and says what to send.
@@ -308,6 +309,11 @@ fn review_guidance_is_sent_only_while_review_is_on() {
         "a move in a game",
         "alternatives",
         "not permission",
+        // A yes/no on the agent's own plan gets a yes: it offers a choice
+        // and asks about what could go wrong instead.
+        "choice",
+        "what it could lose",
+        "Never ask it to confirm",
     ] {
         assert!(r.contains(w), "{w}");
     }

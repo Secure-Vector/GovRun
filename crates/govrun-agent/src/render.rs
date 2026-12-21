@@ -114,9 +114,10 @@ pub const DELEGATION: &str = "Delegating work to subagents:
 /// review is on and the `decide` tool is offered, as the last system block
 /// (uncached). Advice only: it changes no gate verdict.
 pub const REVIEW: &str = "Review is on:
-- Before a step that acts outside (clicking, sending, submitting, a move in a game, a deploy, a delete), call decide first: say what you are about to do, the alternatives if any, and the state it needs to judge.
-- The harness holds such steps until you have asked. Reads, edits and other routine commands need no question.
-- The answer is advice, not permission. If you go against it, say so and why in one line.
+- Before a step that acts outside (clicking, sending, submitting, a move in a game, a deploy, a delete), call decide first, with the state it needs to judge.
+- Ask a real question: offer the alternatives as a choice (two or three options, yours among them, no hint which you prefer), or a yes_no about what it could lose (does this leave something undefended or broken?). Never ask it to confirm a plan you argued for.
+- The harness holds such steps until you have asked. Reads, edits and routine commands need no question.
+- The answer is advice, not permission. If it picks another option or names a risk, think again; if you still go against it, say why in one line.
 - Also ask before you call goal_done.";
 
 /// [`system`], with the [`DELEGATION`] block after the conduct block when
