@@ -1217,6 +1217,10 @@ pub struct PaneState {
     /// quiet`): one muted line per assistant step that made calls, opened
     /// with Enter.
     pub transcript_rows: bool,
+    /// No `[ui] transcript` choice was made: the transcript is quiet while
+    /// the governance drawer is on screen and rows without it
+    /// ([`PaneState::rows_now`]). Any `/transcript rows|quiet` ends it.
+    pub transcript_auto: bool,
     /// The last compaction note (`demoted 3 results, freed 2.8k`), for
     /// the drawer's Context & Cost section; it is not a transcript item.
     pub compaction_last: Option<String>,
@@ -1225,6 +1229,13 @@ pub struct PaneState {
     /// Compaction notes that came outside a turn (`/compact`'s output),
     /// by item: the quiet transcript shows these.
     pub compact_inline: Vec<usize>,
+    /// `decided:` lines of questions the user asked with `/decide`, by
+    /// item: the quiet transcript shows these (an agent's own
+    /// consultation is in the drawer's Decisions).
+    pub user_decided: Vec<usize>,
+    /// The first item of the turn running (or last run): a call with no
+    /// result before it was cut off, never still running.
+    pub turn_first_item: usize,
     /// The user asked for a compaction (`/compact`): its notes outside a
     /// turn stay in the transcript; any other outside a turn is a notice.
     pub compact_asked: bool,
@@ -1423,9 +1434,12 @@ impl PaneState {
             scroll_grown: std::cell::Cell::new(0),
             reduced_motion: govrun_mascot::reduced_motion(),
             transcript_rows: true,
+            transcript_auto: false,
             compaction_last: None,
             compaction_turn: 0,
             compact_inline: Vec::new(),
+            user_decided: Vec::new(),
+            turn_first_item: 0,
             compact_asked: false,
             notices: std::collections::VecDeque::new(),
             notices_said: 0,
@@ -1486,7 +1500,7 @@ impl PaneState {
         let p = Pal(self.info.color);
         let wait = WaitCtx::of(self, p);
         let w = width.max(10);
-        let tree = if self.transcript_rows {
+        let tree = if self.rows_now() {
             agent_tree(self)
         } else {
             AgentTree::default()
@@ -1511,7 +1525,7 @@ impl PaneState {
                 .collect();
             let indent = " ".repeat(text.len() - text.trim_start_matches(' ').len());
             let selected = !self.fold_sel && self.selected == Some(n);
-            let mut line = if self.transcript_rows {
+            let mut line = if self.rows_now() {
                 let cx = RowCx {
                     now: Some(wait.now),
                     reduced: self.reduced_motion,
@@ -1562,7 +1576,7 @@ impl PaneState {
             self.gap_under_question(&mut lines);
             lines.0.push(step_line(self, &live, Some(w), p));
             lines.1.push(None);
-        } else if !self.transcript_rows
+        } else if !self.rows_now()
             && let Some(r) = self.quiet_running_tool()
         {
             // The quiet transcript draws no tool rows, so a running tool
@@ -1642,6 +1656,7 @@ impl PaneState {
 
     /// [`PaneState::begin_turn`] at `now`.
     pub fn begin_turn_at(&mut self, text: &str, now: Instant) {
+        self.turn_first_item = self.items.len();
         let number = self
             .rewound_to
             .take()
@@ -1704,6 +1719,7 @@ impl PaneState {
         self.row_round.retain(|i, _| *i < cut);
         self.dropped_rows.retain(|i| *i < cut);
         self.compact_inline.retain(|i| *i < cut);
+        self.user_decided.retain(|i| *i < cut);
         self.scroll = 0;
         self.scroll_grown.set(0);
         self.scroll_max.set(None);
@@ -1774,6 +1790,8 @@ impl PaneState {
         self.compaction_last = None;
         self.compaction_turn = 0;
         self.compact_inline.clear();
+        self.user_decided.clear();
+        self.turn_first_item = 0;
         self.ctx = None;
         self.timeline.clear();
         self.tl_back = 0;
@@ -2808,14 +2826,23 @@ impl PaneState {
                     if !self.running {
                         self.compact_inline.push(self.items.len());
                     }
-                    if self.transcript_rows || !self.running {
+                    if self.rows_now() || !self.running {
                         self.items.push(Item::Note(NoteKind::Compaction, t));
                     }
                 }
             }
+            PaneEvent::UserDecided(t) => {
+                self.user_decided.push(self.items.len());
+                self.items.push(Item::Note(NoteKind::Decision, t));
+            }
             PaneEvent::Note(k, t) => {
                 if k == NoteKind::Hint && t == govrun_agent::turn::NO_USAGE_NOTE {
                     self.usage_missing += 1;
+                }
+                // The quiet transcript leaves the image notes out (the mode
+                // can change later): the drawer's Notices always has them.
+                if k == NoteKind::Hint && is_image_note(&t) {
+                    self.notice(t.clone());
                 }
                 self.items.push(Item::Note(k, t))
             }
@@ -3380,8 +3407,10 @@ impl PaneState {
             && k.modifiers.difference(KeyModifiers::SHIFT).is_empty()
             && self.input.is_empty()
         {
+            let before = self.rows_now();
             self.version += 1;
             self.drawer = was;
+            self.mode_moved(before);
             self.drawer_focus = false;
             // The `g` was a letter: nothing to remember.
             self.drawer_pref = None;
@@ -4142,8 +4171,10 @@ impl PaneState {
     /// Opens the drawer at its top with the cursor on a row, so the
     /// selection shows from the first frame.
     pub fn open_drawer(&mut self) {
+        let was = self.rows_now();
         self.version += 1;
         self.drawer = true;
+        self.mode_moved(was);
         self.drawer_scroll = 0;
         if self.gov_at.is_none() {
             self.gov_at = Some(Stop::Header(Sec::Tools));
@@ -4356,8 +4387,10 @@ impl PaneState {
 
     /// Closes the pinned drawer (`g` on an empty input, or in it).
     pub fn close_drawer(&mut self) {
+        let was = self.rows_now();
         self.version += 1;
         self.drawer = false;
+        self.mode_moved(was);
         self.drawer_focus = false;
     }
 
@@ -5778,15 +5811,54 @@ impl PaneState {
         self.version += 1;
     }
 
-    /// `/transcript rows` (`true`) or `quiet`: how tool calls show in the
-    /// transcript. The items stay as they are; only the drawing changes.
-    pub fn set_transcript_rows(&mut self, rows: bool) {
-        if self.transcript_rows != rows {
-            self.transcript_rows = rows;
+    /// Whether the transcript draws every call as a row now. With no
+    /// choice made ([`PaneState::transcript_auto`]) it is rows only while
+    /// the governance drawer is off the screen; the drawer lists the
+    /// calls, so the transcript beside it stays quiet.
+    pub fn rows_now(&self) -> bool {
+        if self.transcript_auto {
+            !self.drawer
+        } else {
+            self.transcript_rows
+        }
+    }
+
+    /// What bare `/transcript` says: the mode and where it came from.
+    pub fn transcript_status(&self) -> String {
+        let line = transcript_line(self.rows_now());
+        if self.transcript_auto {
+            format!(
+                "{line} · default: quiet while the drawer shows, rows without it · /transcript rows or quiet saves your choice"
+            )
+        } else {
+            format!("{line} · your config")
+        }
+    }
+
+    /// The drawing changed with the mode (the drawer came or went under
+    /// the default): a selected row a quiet transcript does not draw gives
+    /// way.
+    fn mode_moved(&mut self, was: bool) {
+        if self.rows_now() != was {
             self.fold_sel = false;
+            // The two layouts differ in height: an offset kept from one
+            // would land elsewhere in the other, so the reader goes to the
+            // bottom (anchoring across layouts is not cheap).
+            self.scroll = 0;
+            self.scroll_grown.set(0);
+            self.scroll_seen.set(None);
             self.version += 1;
             self.settle_selection();
         }
+    }
+
+    /// `/transcript rows` (`true`) or `quiet`: how tool calls show in the
+    /// transcript. The items stay as they are; only the drawing changes.
+    pub fn set_transcript_rows(&mut self, rows: bool) {
+        let was = self.rows_now();
+        self.transcript_rows = rows;
+        self.transcript_auto = false;
+        self.mode_moved(was);
     }
 
     /// True when the fold of `rows` is shown open.
@@ -7363,14 +7435,41 @@ fn transcript_lines(s: &PaneState, width: usize, p: Pal) -> Wrapped {
     // The rows of the fold open above: they sit two columns in under its
     // line.
     let mut in_fold: Vec<usize> = Vec::new();
-    let tree = if s.transcript_rows {
+    let tree = if s.rows_now() {
         agent_tree(s)
     } else {
         AgentTree::default()
     };
-    for e in transcript_order(s) {
+    // Quiet: the order with a summary where each run of calls was.
+    let order = if s.rows_now() {
+        transcript_order(s)
+    } else {
+        quiet_entries(s, true)
+    };
+    // The names the summaries shorten with, read once per build.
+    let leads = if s.rows_now() {
+        Default::default()
+    } else {
+        mcp_shared_leads(s.items.iter().filter_map(|i| match i {
+            Item::Tool(r) => Some(r.tool.as_str()),
+            _ => None,
+        }))
+    };
+    for e in order {
         let n = match e {
             Entry::Item(n) => n,
+            Entry::Fold(rows) if !s.rows_now() => {
+                in_fold = Vec::new();
+                if let Some(mut line) =
+                    quiet_summary(s, &leads, &rows, w.saturating_sub(indent.len()), p)
+                {
+                    if !indent.is_empty() {
+                        line.spans.insert(0, Span::raw(indent));
+                    }
+                    push(&mut out, line, None);
+                }
+                continue;
+            }
             Entry::Fold(rows) => {
                 let selected = s.fold_sel && s.selected.is_some_and(|x| rows.contains(&x));
                 let open = s.fold_open(&rows);
@@ -7443,13 +7542,13 @@ fn transcript_lines(s: &PaneState, width: usize, p: Pal) -> Wrapped {
                 // per level.
                 let nested;
                 let depth = tree.depth(n);
-                let indent = if s.transcript_rows && depth > 0 {
+                let indent = if s.rows_now() && depth > 0 {
                     nested = format!("{indent}{}", "  ".repeat(depth));
                     nested.as_str()
                 } else {
                     indent
                 };
-                let mut line = if s.transcript_rows {
+                let mut line = if s.rows_now() {
                     let cx = RowCx {
                         now: None,
                         reduced: s.reduced_motion,
@@ -7464,7 +7563,7 @@ fn transcript_lines(s: &PaneState, width: usize, p: Pal) -> Wrapped {
                 }
                 push(&mut out, line, Some(n));
                 // The result line: a thin bar under the dot, then the text.
-                if s.transcript_rows
+                if s.rows_now()
                     && let Some(text) = result_text(s, r)
                 {
                     let room = w.saturating_sub(indent.len() + 2);
@@ -7485,7 +7584,7 @@ fn transcript_lines(s: &PaneState, width: usize, p: Pal) -> Wrapped {
                 // screen): the diff's additions and removals in the allow
                 // and block colours, its headers and notes muted.
                 let diff_pad = format!("{indent}  ");
-                let diff = if s.transcript_rows && !r.expanded {
+                let diff = if s.rows_now() && !r.expanded {
                     Vec::new()
                 } else {
                     change_lines(r, r.expanded)
@@ -7748,7 +7847,7 @@ fn row_kind(s: &PaneState, r: &ToolRow) -> RowKind {
 /// calls in flight under it, and a row that needs attention on its own
 /// line, ending the fold. The next model round ends it too.
 pub(crate) fn transcript_order(s: &PaneState) -> Vec<Entry> {
-    if !s.transcript_rows {
+    if !s.rows_now() {
         return quiet_order(s);
     }
     rows_order(s)
@@ -7890,7 +7989,7 @@ fn rows_order(s: &PaneState) -> Vec<Entry> {
 /// The text a settled bare heredoc call prints, for the quiet transcript
 /// (the rows mode keeps the tool row; a failed call keeps its row too).
 fn shown_in_quiet<'a>(s: &'a PaneState, r: &ToolRow) -> Option<&'a str> {
-    if s.transcript_rows || row_kind(s, r) != RowKind::Quiet {
+    if s.rows_now() || row_kind(s, r) != RowKind::Quiet {
         return None;
     }
     s.shown_out.get(&r.call_id).map(String::as_str)
@@ -7901,6 +8000,7 @@ fn shown_in_quiet<'a>(s: &'a PaneState, r: &ToolRow) -> Option<&'a str> {
 /// the user ran with `!`.
 fn inline_when_quiet(s: &PaneState, r: &ToolRow) -> bool {
     r.asked
+        || is_refusal(r)
         || r.call_id.starts_with("user-")
         || shown_in_quiet(s, r).is_some()
         || (row_kind(s, r) == RowKind::Attention && r.verdict.as_deref() != Some("error"))
@@ -7928,6 +8028,176 @@ pub(crate) fn quiet_folds(s: &PaneState) -> Vec<Vec<usize>> {
         })
         .collect()
 }
+
+/// A call the harness itself refused (arguments not accepted, a fence or
+/// an approach refusal): its kind is the head of the row's `error: <kind>`
+/// outcome. Ordinary tool failures are not.
+pub(crate) fn is_refusal(r: &ToolRow) -> bool {
+    r.verdict.as_deref() == Some("error")
+        && r.outcome.strip_prefix("error: ").is_some_and(|k| {
+            k.starts_with("arguments not accepted")
+                || k.starts_with("Fence")
+                || k.starts_with("EgressDenied")
+                || k.starts_with("Approach")
+        })
+}
+
+/// An image note the harness says (an image that made room for a newer
+/// one, or one not sent).
+fn is_image_note(t: &str) -> bool {
+    t.starts_with("image dropped to make room") || t.starts_with("image not sent")
+}
+
+/// A note the quiet transcript leaves out because the drawer (Decisions,
+/// Notices) and the audit carry it: a review hold, an image note, and a
+/// checkpoint line while the goal goes on. Every `decided:` line and a
+/// checkpoint that leads to an ask or ends the goal stay.
+fn quiet_hides(s: &PaneState, n: usize, k: NoteKind, t: &str) -> bool {
+    match k {
+        NoteKind::Decision => {
+            if t.starts_with("review · held ") {
+                return true;
+            }
+            // A `decided:` line always stays: the drawer shows only a
+            // count, and the answer is what the person wants to read.
+            if t.starts_with("decided: ") {
+                return false;
+            }
+            t.starts_with("checkpoint: ") && goal_continues_after(s, n)
+        }
+        NoteKind::Hint => is_image_note(t),
+        _ => false,
+    }
+}
+
+/// The item after note `n` (other notes skipped) is the goal's own
+/// `continue` line: the goal goes on, so the checkpoint led nowhere.
+fn goal_continues_after(s: &PaneState, n: usize) -> bool {
+    s.items
+        .iter()
+        .skip(n + 1)
+        .find(|i| !matches!(i, Item::Note(..)))
+        .is_some_and(
+            |i| matches!(i, Item::Muted(m) if m.starts_with("goal ") && m.ends_with("continue")),
+        )
+}
+
+/// The quiet transcript's one muted line for a finished run of calls:
+/// `6 calls · click ×3, snapshot, wait_for, decide`, names as the drawer
+/// shows them (`leads`: an MCP server's shared lead dropped), at most
+/// [`SUMMARY_COLS`] columns and never wider than `w`. Failed, held and
+/// not-run calls are not counted among the calls that ran: they follow as
+/// `· 1 failed: read`, `· 1 held`, `· 1 not run`. `None` while a call of
+/// the run still runs, or when there is nothing to say.
+fn quiet_summary(
+    s: &PaneState,
+    leads: &std::collections::HashMap<String, String>,
+    rows: &[usize],
+    w: usize,
+    p: Pal,
+) -> Option<Line<'static>> {
+    let mut counts: Vec<(String, usize)> = Vec::new();
+    let mut failed: Vec<String> = Vec::new();
+    let (mut ran, mut held, mut not_run) = (0usize, 0usize, 0usize);
+    for &n in rows {
+        let Some(Item::Tool(r)) = s.items.get(n) else {
+            continue;
+        };
+        if r.verdict.is_none() && !r.waiting && s.running && n >= s.turn_first_item {
+            return None;
+        }
+        let name = match mcp_parts(&r.tool) {
+            Some((server, name)) => leads
+                .get(&server)
+                .and_then(|l| name.strip_prefix(l.as_str()))
+                .filter(|n| !n.is_empty())
+                .map_or(name.clone(), str::to_string),
+            None => govrun_tui::sanitize(base_tool(&r.tool)),
+        };
+        // A name never carries the summary's own marks (`×`, `,`).
+        let name: String = name
+            .chars()
+            .map(|c| {
+                if c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | ':') {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        match r.verdict.as_deref() {
+            Some("held") => held += 1,
+            // A call the stop left without a result never ran.
+            Some("not run") | None => not_run += 1,
+            v => {
+                ran += 1;
+                if v == Some("error") && !failed.contains(&name) {
+                    failed.push(name.clone());
+                }
+                match counts.iter_mut().find(|(t, _)| *t == name) {
+                    Some(c) => c.1 += 1,
+                    None => counts.push((name, 1)),
+                }
+            }
+        }
+    }
+    if ran + held + not_run == 0 {
+        return None;
+    }
+    let failed_calls = rows
+        .iter()
+        .filter(|&&n| matches!(s.items.get(n), Some(Item::Tool(r)) if r.verdict.as_deref() == Some("error")))
+        .count();
+    let times = govrun_tui::glyph("×", "x");
+    let names = counts
+        .iter()
+        .map(|(t, c)| {
+            if *c > 1 {
+                format!("{t} {times}{c}")
+            } else {
+                t.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut tail: Vec<String> = Vec::new();
+    if failed_calls > 0 {
+        tail.push(format!("{failed_calls} failed: {}", failed.join(", ")));
+    }
+    if held > 0 {
+        tail.push(format!("{held} held"));
+    }
+    if not_run > 0 {
+        tail.push(format!("{not_run} not run"));
+    }
+    let room = SUMMARY_COLS.min(w);
+    let tail_text = tail.join(" · ");
+    let text = if ran > 0 {
+        let head = format!("{ran} {}", if ran == 1 { "call" } else { "calls" });
+        let sep = " · ";
+        let tail_cols = if tail.is_empty() {
+            0
+        } else {
+            sep.width() + tail_text.width()
+        };
+        // The names give way first: the tail (failed, held, not run) stays.
+        let names_room = room.saturating_sub(head.width() + sep.width() + tail_cols);
+        let mut parts = vec![head];
+        if names_room >= 2 {
+            parts.push(fit(&names, names_room));
+        }
+        if !tail.is_empty() {
+            parts.push(tail_text);
+        }
+        parts.join(sep)
+    } else {
+        tail_text
+    };
+    Some(Line::styled(fit(&text, room), p.fg(MUTED)))
+}
+
+/// The widest the quiet transcript's call summary runs.
+const SUMMARY_COLS: usize = 60;
 
 fn quiet_entries(s: &PaneState, folds: bool) -> Vec<Entry> {
     let mut step_of: Vec<Option<usize>> = vec![None; s.items.len()];
@@ -8005,6 +8275,8 @@ fn quiet_entries(s: &PaneState, folds: bool) -> Vec<Entry> {
             },
             // What `/compact` said outside a turn is slash output: shown.
             Item::Note(NoteKind::Compaction, _) if !s.compact_inline.contains(&n) => {}
+            // Harness lines the drawer and the audit already carry.
+            Item::Note(k, text) if quiet_hides(s, n, *k, text) => {}
             _ => out.push(Entry::Item(n)),
         }
     }
@@ -8041,7 +8313,7 @@ pub fn transcript_line(rows: bool) -> &'static str {
     if rows {
         "transcript rows · every tool call on its own live row · /transcript quiet folds them"
     } else {
-        "transcript quiet · the model's words only, tool calls are in the governance column · /transcript rows shows every call"
+        "transcript quiet · one summary line per run of calls, the calls are in the governance drawer · /transcript rows shows every call"
     }
 }
 
@@ -8412,6 +8684,17 @@ pub(crate) fn tool_line_tag(
     tool_line_lead(r, tag, enforced, selected, w, p, wait, None)
 }
 
+#[cfg(test)]
+thread_local! {
+    static LEADS_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times [`mcp_shared_leads`] ran on this thread (tests).
+#[cfg(test)]
+pub(crate) fn leads_calls() -> usize {
+    LEADS_CALLS.with(|c| c.get())
+}
+
 /// The leading `_` segment every tool of one MCP server shares among
 /// `tools` (`browser_` for `browser_click` and `browser_snapshot`), by
 /// the server as [`mcp_parts`] shows it: known only once two different
@@ -8419,6 +8702,8 @@ pub(crate) fn tool_line_tag(
 pub(crate) fn mcp_shared_leads<'a>(
     tools: impl Iterator<Item = &'a str>,
 ) -> std::collections::HashMap<String, String> {
+    #[cfg(test)]
+    LEADS_CALLS.with(|c| c.set(c.get() + 1));
     let mut by: std::collections::HashMap<String, Vec<String>> = Default::default();
     for t in tools {
         if let Some((server, name)) = mcp_parts(t) {

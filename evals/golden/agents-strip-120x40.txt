@@ -9,9 +9,9 @@
   › split the work
                                                                                 ▾ Tool Calls (4)
     Splitting the work.                                                           ● agent · …t check · recor…  <timer>
-    ● agent  agent: child-one: run the first check         recorded · 1 call      ● one-1 · … · …ild-one · r…  <timer>
-    ● agent  agent: child-two: run the second check        recorded · 1 call      ● agent · …d check · recor…  <timer>
-    Both children finished.                                                       ● two-1 · … · …ild-two · r…  <timer>
+    4 calls · agent ×2, bash ×2                                                   ● one-1 · … · …ild-one · r…  <timer>
+    Both children finished.                                                       ● agent · …d check · recor…  <timer>
+                                                                                  ● two-1 · … · …ild-two · r…  <timer>
                                                                                 ▸ Timeline (15 steps · <elapsed>)
                                                                                 ▸ Subagents (0 running)
                                                                                 ▸ Context & Cost (claude-sonnet-5)

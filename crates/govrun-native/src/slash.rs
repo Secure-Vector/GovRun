@@ -169,7 +169,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "/transcript",
-        "how tool calls show: /transcript quiet (the model's words only) or rows (every call inline), saved to your config",
+        "how tool calls show: /transcript quiet (the words and one line per run of calls) or rows (every call inline), saved to your config; bare, the mode now",
     ),
     ("/gc", "tidy the harness's stored notes"),
     (

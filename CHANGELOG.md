@@ -35,6 +35,7 @@
 
 ### The screen
 
+- The transcript is quiet while the governance drawer is on screen: a run of tool calls is one line (`6 calls · click ×3, snapshot, wait_for`), and asks, blocks, refusals and a decision model's answer keep their own line. `/transcript rows` shows every call inline again.
 - While the model writes a tool call, the state line shows `preparing <tool>` with its time, so a long step never looks stuck.
 - The state line says `compacting context` while it compacts, and counts down a rate-limit wait (`rate limited, retrying in 10s · retry 1 of 3`, Anthropic models).
 - An ask that arrives closes the model picker and the keys overlay so it is never hidden; keys pressed for the overlay in that moment do not answer it.

@@ -1070,9 +1070,11 @@ pub struct UiSettings {
     /// old config still loads; the doctor says so ([`CREATURES_RETIRED`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub creatures: Option<String>,
-    /// How tool calls show in the transcript: `"rows"` (the default, every
-    /// call as its own live row) or `"quiet"` (one line per assistant step).
-    /// Only this user config sets it; a repository's policy cannot.
+    /// How tool calls show in the transcript: `"rows"` (every call as its
+    /// own live row) or `"quiet"` (one muted summary line per run of
+    /// calls). Unset, the transcript is quiet while the governance drawer
+    /// is on screen and rows without it. Only this user config sets it; a
+    /// repository's policy cannot.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transcript: Option<String>,
     /// The governance drawer at session start: `"open"` (the default,
@@ -1198,6 +1200,37 @@ pub fn transcript_rows_from(config_text: &str) -> std::result::Result<bool, Stri
     }
 }
 
+/// `[ui] transcript` as a choice: `Ok(Some(true))` for `"rows"`,
+/// `Ok(Some(false))` for `"quiet"`, `Ok(None)` when the user has not set
+/// it (or the text does not parse), `Err` with the line to show for any
+/// other value.
+pub fn transcript_choice_from(config_text: &str) -> std::result::Result<Option<bool>, String> {
+    let Ok(t) = config_text.parse::<toml::Table>() else {
+        return Ok(None);
+    };
+    if t.get("ui").and_then(|u| u.get("transcript")).is_none() {
+        return Ok(None);
+    }
+    transcript_rows_from(config_text).map(Some)
+}
+
+/// [`transcript_choice_from`] for the config file at `path` (the user's
+/// own when `None`).
+pub fn transcript_choice(
+    path: Option<&std::path::Path>,
+) -> std::result::Result<Option<bool>, String> {
+    transcript_choice_from(&config_text_at(path))
+}
+
+/// The text of the config file at `path`, else the user's own; empty when
+/// unreadable.
+fn config_text_at(path: Option<&std::path::Path>) -> String {
+    path.map(std::path::Path::to_path_buf)
+        .or_else(Config::path)
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .unwrap_or_default()
+}
+
 /// [`transcript_rows_from`] for the user's config file.
 pub fn transcript_setting() -> std::result::Result<bool, String> {
     let text = Config::path()
@@ -1279,9 +1312,13 @@ pub fn mouse_released_from(env: Option<&str>, config_text: &str) -> bool {
 /// [`mouse_released_from`] for this process: its environment and the
 /// user's config file.
 pub fn mouse_released() -> bool {
-    let text = Config::path()
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .unwrap_or_default();
+    mouse_released_at(None)
+}
+
+/// [`mouse_released`] reading the config file at `path` (the user's own
+/// when `None`).
+pub fn mouse_released_at(path: Option<&std::path::Path>) -> bool {
+    let text = config_text_at(path);
     mouse_released_from(std::env::var(NO_MOUSE_VAR).ok().as_deref(), &text)
 }
 
@@ -1753,6 +1790,18 @@ mod tests {
             Ok(false)
         );
         assert!(transcript_rows_from("[ui]\ntranscript = \"loud\"\n").is_err());
+        // The choice tells "not set" from a set value.
+        assert_eq!(transcript_choice_from(""), Ok(None));
+        assert_eq!(transcript_choice_from("[ui]\nmouse = \"off\"\n"), Ok(None));
+        assert_eq!(
+            transcript_choice_from("[ui]\ntranscript = \"rows\"\n"),
+            Ok(Some(true))
+        );
+        assert_eq!(
+            transcript_choice_from("[ui]\ntranscript = \" Quiet \"\n"),
+            Ok(Some(false))
+        );
+        assert!(transcript_choice_from("[ui]\ntranscript = \"loud\"\n").is_err());
         let t = Config::from_toml_str("[ui]\ntranscript = \"rows\"\n").unwrap();
         assert_eq!(t.ui.transcript.as_deref(), Some("rows"));
         let c = Config::from_toml_str("[ui]\ncreatures = \"emoji\"\n").unwrap();

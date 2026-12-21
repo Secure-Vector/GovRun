@@ -1153,9 +1153,12 @@ pub fn prepare(setup: Setup) -> Result<Harness, String> {
             .push(pane::Item::Info(full::MANUAL_LINE.to_string())),
         _ => {}
     }
-    pane.mouse_off = govrun_core::config::mouse_released();
-    match govrun_core::config::transcript_setting() {
-        Ok(rows) => pane.transcript_rows = rows,
+    pane.mouse_off = govrun_core::config::mouse_released_at(setup.user_config.as_deref());
+    // Unset: quiet while the drawer shows, rows without it. A saved
+    // choice (or a value that is not one) is final.
+    match govrun_core::config::transcript_choice(setup.user_config.as_deref()) {
+        Ok(Some(rows)) => pane.transcript_rows = rows,
+        Ok(None) => pane.transcript_auto = true,
         Err(why) => pane.items.push(pane::Item::Info(pane::shown(&why))),
     }
     pane.steer = steer.clone();
@@ -5692,7 +5695,7 @@ impl Harness {
     /// transcript` in the user's config; bare, the setting.
     fn transcript(&mut self, rows: Option<bool>) {
         let line = match rows {
-            None => pane::transcript_line(self.pane.transcript_rows).to_string(),
+            None => self.pane.transcript_status(),
             Some(rows) => {
                 self.pane.set_transcript_rows(rows);
                 let word = if rows { "rows" } else { "quiet" };
@@ -6971,7 +6974,7 @@ impl Harness {
                     let line = decided::decided_line(&arg.question, &resp, levels);
                     // The model reads the same line at its next step.
                     notes.push(line.clone());
-                    let _ = tx.send(PaneEvent::Note(govrun_agent::NoteKind::Decision, line));
+                    let _ = tx.send(PaneEvent::UserDecided(line));
                     let _ = tx.send(PaneEvent::Decision(pane::DecisionRow::from_parts(
                         decided::USER_PURPOSE,
                         &resp.audit_answers(),
@@ -6984,10 +6987,10 @@ impl Harness {
                     if let Some(line) = routing.failed(&e) {
                         let _ = tx.send(PaneEvent::Info(line));
                     }
-                    let _ = tx.send(PaneEvent::Note(
-                        govrun_agent::NoteKind::Decision,
-                        decided::no_answer_line(&arg.question, &decided::reason(&e)),
-                    ));
+                    let _ = tx.send(PaneEvent::UserDecided(decided::no_answer_line(
+                        &arg.question,
+                        &decided::reason(&e),
+                    )));
                 }
             }
             let _ = tx.send(PaneEvent::Idle);
@@ -8029,7 +8032,7 @@ fn run_setup_card(
     let caps = govrun_tui::term_caps();
     let plan = term::ScreenPlan {
         mouse: false,
-        ..term::screen_plan(caps, true)
+        ..term::screen_plan(caps, true, false)
     };
     if let Err(e) = term::enter_screen(&mut std::io::stdout(), plan) {
         let _ = terminal::disable_raw_mode();
@@ -8373,6 +8376,7 @@ fn drive(h: &mut Harness, prompt: Option<String>) -> std::io::Result<Finish> {
     let plan = term::screen_plan(
         h.pane.info.caps.unwrap_or_else(govrun_tui::term_caps),
         takes_mouse,
+        h.pane.mouse_off,
     );
     if let Err(e) = term::enter_screen(&mut out, plan) {
         // It may have failed partway (alternate screen or mouse already

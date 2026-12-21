@@ -168,6 +168,10 @@ pub enum PaneEvent {
     Fatal(String),
     /// A decision call made outside the loop (`/decide test`).
     Decision(crate::pane::DecisionRow),
+    /// The `decided:` line of a question the user asked with `/decide`:
+    /// the quiet transcript always shows it (an agent's own consultation
+    /// is in the drawer's Decisions).
+    UserDecided(String),
     /// `/receipt`: the session's receipt, one transcript message.
     Receipt(Box<crate::receipt::Receipt>),
     /// Work sent off the pane's thread (a slash command's read) is done.

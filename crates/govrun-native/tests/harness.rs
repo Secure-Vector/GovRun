@@ -2405,9 +2405,41 @@ fn a_bang_line_alone_shows_the_hint_and_runs_nothing() {
     let _ = h.finish_quiet(Finish::Completed, std::time::Duration::from_secs(10));
 }
 
+/// A session reads `[ui] transcript` and `[ui] mouse` from the config path
+/// it was given, never from the environment's own config.
+#[test]
+fn a_session_reads_its_ui_keys_from_the_config_it_was_given() {
+    let session = |text: Option<&str>| {
+        let r = rig();
+        let mut s = setup(&r, vec![], true, false);
+        let path = r.ws.parent().unwrap().join("given.toml");
+        if let Some(t) = text {
+            std::fs::write(&path, t).unwrap();
+        }
+        s.user_config = Some(path);
+        (r, govrun_native::prepare(s).unwrap())
+    };
+    let (_a, a) = session(Some("[ui]\ntranscript = \"rows\"\nmouse = false\n"));
+    assert!(a.pane.transcript_rows && !a.pane.transcript_auto);
+    assert!(a.pane.mouse_off);
+    let (_b, b) = session(Some("[ui]\ntranscript = \"quiet\"\n"));
+    assert!(!b.pane.transcript_rows && !b.pane.transcript_auto);
+    // (`GOVRUN_NO_MOUSE` in the environment would release it anyway.)
+    let env_off = std::env::var(govrun_core::config::NO_MOUSE_VAR).is_ok();
+    assert!(env_off || !b.pane.mouse_off);
+    // Nothing chosen in the given file: the default, whatever the
+    // environment's own config says.
+    let (_c, c) = session(None);
+    assert!(c.pane.transcript_auto);
+    assert!(env_off || !c.pane.mouse_off);
+}
+
 #[test]
 fn a_bang_line_while_idle_runs_as_yours_is_recorded_user_and_reaches_the_model() {
     let (_r, seen, mut h) = bang_harness(vec![text("You ran echo.")], false);
+    // This test reads the call's row: rows, not the default quiet beside
+    // the drawer.
+    h.pane.set_transcript_rows(true);
     let a = type_line(&mut h, "!echo hi");
     assert_eq!(a, govrun_native::PaneAction::Run("echo hi".into()));
     let _ = h.act(a);

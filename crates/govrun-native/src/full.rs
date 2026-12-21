@@ -2124,7 +2124,7 @@ pub(crate) fn drawer_lines(
     // under the call they followed.
     let mut checks_after: std::collections::HashMap<String, Vec<String>> =
         std::collections::HashMap::new();
-    if !s.transcript_rows {
+    if !s.rows_now() {
         for rows in crate::pane::quiet_folds(s) {
             let last = rows.iter().max().copied().unwrap_or(0);
             if let Some(Item::Tool(r)) = s.items.get(last) {
@@ -11346,6 +11346,579 @@ mod tests {
         assert_eq!(govrun_core::config::transcript_rows_from(&back), Ok(false));
         // Never from a repository's policy.
         assert!(govrun_govern::Policy::parse("[ui]\ntranscript = \"rows\"\n").is_err());
+    }
+
+    // Quiet by default beside the drawer, and the harness lines the drawer
+    // already carries.
+
+    /// The transcript's own lines at `w` columns, as text.
+    fn tx(s: &PaneState, w: usize) -> Vec<String> {
+        s.transcript(w)
+            .iter()
+            .map(|l| l.spans.iter().map(|x| x.content.as_ref()).collect())
+            .collect()
+    }
+
+    fn has(lines: &[String], needle: &str) -> bool {
+        lines.iter().any(|l| l.contains(needle))
+    }
+
+    fn note(s: &mut PaneState, kind: govrun_agent::NoteKind, text: &str) {
+        s.apply(PaneEvent::Note(kind, text.into()));
+    }
+
+    #[test]
+    fn with_no_choice_the_transcript_is_quiet_beside_the_drawer_and_rows_without_it() {
+        govrun_tui::glyphs::force(Some(false));
+        let mut s = PaneState::new(info(true));
+        s.transcript_auto = true;
+        s.begin_turn("look");
+        finish(&mut s, "c0", "read", "src/0.rs", "allow");
+        finish(&mut s, "c1", "read", "src/1.rs", "allow");
+        s.apply(PaneEvent::Text("Done.".into()));
+        // No drawer on screen: nothing else lists the calls, so rows.
+        s.drawer = false;
+        assert!(has(&tx(&s, 100), "src/0.rs"), "{:#?}", tx(&s, 100));
+        // The drawer opens: the transcript goes quiet at once.
+        s.open_drawer();
+        let q = tx(&s, 100);
+        assert!(!has(&q, "src/0.rs"), "{q:#?}");
+        assert!(has(&q, "Done."), "{q:#?}");
+        // Closing it brings the rows back (the whole session, retroactive).
+        s.close_drawer();
+        assert!(has(&tx(&s, 100), "src/1.rs"));
+    }
+
+    #[test]
+    fn an_explicit_choice_always_wins_over_the_default() {
+        govrun_tui::glyphs::force(Some(false));
+        let mut s = PaneState::new(info(true));
+        s.transcript_auto = true;
+        s.begin_turn("look");
+        finish(&mut s, "c0", "read", "src/0.rs", "allow");
+        s.open_drawer();
+        s.set_transcript_rows(true);
+        assert!(!s.transcript_auto);
+        assert!(has(&tx(&s, 100), "src/0.rs"), "rows beside the drawer");
+        s.close_drawer();
+        s.set_transcript_rows(false);
+        assert!(!has(&tx(&s, 100), "src/0.rs"), "quiet without the drawer");
+    }
+
+    #[test]
+    fn bare_transcript_says_where_the_mode_came_from() {
+        let mut s = PaneState::new(info(true));
+        s.transcript_auto = true;
+        s.drawer = true;
+        let t = s.transcript_status();
+        assert!(t.starts_with("transcript quiet"), "{t}");
+        assert!(t.contains("default"), "{t}");
+        s.drawer = false;
+        let t = s.transcript_status();
+        assert!(
+            t.starts_with("transcript rows") && t.contains("default"),
+            "{t}"
+        );
+        s.set_transcript_rows(true);
+        let t = s.transcript_status();
+        assert!(
+            t.starts_with("transcript rows") && t.contains("your config"),
+            "{t}"
+        );
+        assert!(!t.contains("default"), "{t}");
+    }
+
+    const HELD: &str = "review · held browser_click until the decision model was asked";
+    const AGENT_DECIDED: &str = "decided: Should I click? → yes (0.84) · jev · 142 ms · $0.0000";
+    const DROPPED: &str =
+        "image dropped to make room: a.png · 5 held at most ([images] in the user config)";
+    const NOT_SENT: &str = "image not sent: b.png · over the limit of 5 images";
+
+    fn with_harness_lines() -> PaneState {
+        use govrun_agent::NoteKind::{Decision, Hint};
+        let mut s = PaneState::new(info(true));
+        s.transcript_rows = false;
+        s.begin_turn("go");
+        note(&mut s, Decision, HELD);
+        note(&mut s, Decision, AGENT_DECIDED);
+        note(&mut s, Hint, DROPPED);
+        note(&mut s, Hint, NOT_SENT);
+        s
+    }
+
+    #[test]
+    fn quiet_leaves_out_harness_lines_the_drawer_carries_and_rows_shows_them_again() {
+        govrun_tui::glyphs::force(Some(false));
+        let mut s = with_harness_lines();
+        let q = tx(&s, 120);
+        for gone in [HELD, "image dropped", "image not sent"] {
+            assert!(!has(&q, gone), "{gone}: {q:#?}");
+        }
+        // The decision model's answer stays: the drawer shows only a count.
+        assert!(has(&q, AGENT_DECIDED), "{q:#?}");
+        // The image notes moved to the drawer's Notices.
+        let notices: Vec<&str> = s.notices.iter().map(|n| n.text.as_str()).collect();
+        assert!(
+            notices.iter().any(|n| n.starts_with("image dropped")),
+            "{notices:?}"
+        );
+        assert!(
+            notices.iter().any(|n| n.starts_with("image not sent")),
+            "{notices:?}"
+        );
+        // Nothing is lost: rows shows them all, for the whole session.
+        s.set_transcript_rows(true);
+        let r = tx(&s, 120);
+        for back in [HELD, AGENT_DECIDED, "image dropped", "image not sent"] {
+            assert!(has(&r, back), "{back}: {r:#?}");
+        }
+    }
+
+    #[test]
+    fn quiet_still_shows_what_the_user_needs() {
+        use govrun_agent::NoteKind::{Error, Stuck};
+        govrun_tui::glyphs::force(Some(false));
+        let mut s = with_harness_lines();
+        s.apply(PaneEvent::Text("My words.".into()));
+        note(&mut s, Stuck, "stuck: the same read three times");
+        note(&mut s, Error, "provider error: overloaded");
+        // A question the user asked with /decide keeps its line.
+        s.apply(PaneEvent::UserDecided(
+            "decided: which module → auth (0.91) · jev · 240 ms · $0.0000".into(),
+        ));
+        // A decision that got no answer is a failure: shown.
+        note(
+            &mut s,
+            govrun_agent::NoteKind::Decision,
+            "decided: which → no answer · 401",
+        );
+        let q = tx(&s, 120);
+        for kept in [
+            "My words.",
+            "stuck: the same read three times",
+            "provider error: overloaded",
+            "decided: which module → auth",
+            "decided: which → no answer",
+        ] {
+            assert!(has(&q, kept), "{kept}: {q:#?}");
+        }
+    }
+
+    #[test]
+    fn a_checkpoint_line_is_dropped_when_the_goal_continues_and_kept_otherwise() {
+        use govrun_agent::NoteKind::Decision;
+        govrun_tui::glyphs::force(Some(false));
+        let line = "checkpoint: done against the task → mostly (0.71) · jev";
+        // The goal continues: the next item is its muted `continue` line.
+        let mut s = PaneState::new(info(true));
+        s.transcript_rows = false;
+        s.begin_turn("goal text");
+        note(&mut s, Decision, line);
+        s.begin_turn("continue the goal");
+        s.mute_last_user("goal 1/20 · not met · checkpoint scored mostly · continue");
+        let q = tx(&s, 120);
+        assert!(!has(&q, "checkpoint:"), "{q:#?}");
+        assert!(has(&q, "goal 1/20 · not met"), "{q:#?}");
+        s.set_transcript_rows(true);
+        assert!(has(&tx(&s, 120), "checkpoint:"));
+        // No goal after it (or an ask, or the end): kept.
+        let mut e = PaneState::new(info(true));
+        e.transcript_rows = false;
+        e.begin_turn("plain task");
+        note(&mut e, Decision, line);
+        assert!(has(&tx(&e, 120), "checkpoint:"));
+        e.apply(PaneEvent::Info("goal met · 3 turns".into()));
+        assert!(has(&tx(&e, 120), "checkpoint:"));
+    }
+
+    // The summary line for a run of calls.
+
+    fn browser_run() -> PaneState {
+        let mut s = PaneState::new(info(true));
+        s.transcript_rows = false;
+        s.begin_turn("test the page");
+        s.apply(PaneEvent::Text("Trying the page.".into()));
+        for (i, t) in [
+            "browser_click",
+            "browser_snapshot",
+            "browser_click",
+            "browser_wait_for",
+            "browser_click",
+        ]
+        .iter()
+        .enumerate()
+        {
+            finish(
+                &mut s,
+                &format!("b{i}"),
+                &format!("mcp__playwright__{t}"),
+                "x",
+                "allow",
+            );
+        }
+        finish(&mut s, "d1", "decide", "Should I?", "allow");
+        s.apply(PaneEvent::Text("\n\nIt works.".into()));
+        s
+    }
+
+    #[test]
+    fn a_finished_run_of_calls_is_one_muted_summary_line_between_the_texts() {
+        govrun_tui::glyphs::force(Some(false));
+        let s = browser_run();
+        let q = tx(&s, 120);
+        let at = q
+            .iter()
+            .position(|l| l.contains("6 calls · click ×3, snapshot, wait_for, decide"))
+            .unwrap_or_else(|| panic!("{q:#?}"));
+        let before = q
+            .iter()
+            .position(|l| l.contains("Trying the page."))
+            .unwrap();
+        let after = q.iter().position(|l| l.contains("It works.")).unwrap();
+        assert!(before < at && at < after, "{q:#?}");
+        // Muted, one line, no call rows.
+        assert!(!has(&q, "● mcp playwright"), "{q:#?}");
+        let ascii = {
+            govrun_tui::glyphs::force(Some(true));
+            let a = tx(&browser_run(), 120);
+            govrun_tui::glyphs::force(Some(false));
+            a
+        };
+        assert!(
+            has(&ascii, "6 calls · click x3, snapshot, wait_for, decide"),
+            "{ascii:#?}"
+        );
+    }
+
+    #[test]
+    fn the_summary_is_cut_to_sixty_columns_counts_failures_and_is_not_in_rows() {
+        govrun_tui::glyphs::force(Some(false));
+        let mut s = PaneState::new(info(true));
+        s.transcript_rows = false;
+        s.begin_turn("many");
+        s.apply(PaneEvent::Text("Start.".into()));
+        for i in 0..12 {
+            finish(
+                &mut s,
+                &format!("t{i}"),
+                &format!("tool_number_{i}"),
+                "x",
+                "allow",
+            );
+        }
+        finish(&mut s, "bad", "read", "gone.txt", "error");
+        s.apply(PaneEvent::Text("\n\nEnd.".into()));
+        let q = tx(&s, 120);
+        let line = q
+            .iter()
+            .find(|l| l.contains("13 calls"))
+            .unwrap_or_else(|| panic!("{q:#?}"));
+        assert!(line.trim().chars().count() <= 60, "{line:?}");
+        assert!(
+            line.contains('…') && line.trim_end().ends_with("1 failed: read"),
+            "{line:?}"
+        );
+        // A failure is counted in the line, not left unsaid.
+        let mut f = PaneState::new(info(true));
+        f.transcript_rows = false;
+        f.begin_turn("one bad");
+        finish(&mut f, "a", "read", "a.rs", "allow");
+        finish(&mut f, "b", "read", "gone.txt", "error");
+        let q = tx(&f, 120);
+        assert!(has(&q, "2 calls · read ×2 · 1 failed: read"), "{q:#?}");
+        // Rows mode has no summary.
+        f.set_transcript_rows(true);
+        assert!(!has(&tx(&f, 120), "2 calls"), "{:#?}", tx(&f, 120));
+    }
+
+    #[test]
+    fn no_summary_for_no_calls_and_none_while_a_call_runs() {
+        govrun_tui::glyphs::force(Some(false));
+        let mut s = PaneState::new(info(true));
+        s.transcript_rows = false;
+        s.begin_turn("hello");
+        s.apply(PaneEvent::Text("Just words.".into()));
+        assert!(!has(&tx(&s, 120), "call"), "{:#?}", tx(&s, 120));
+        // A call that is running now: the live line carries it.
+        s.apply(PaneEvent::ToolStarted(view("r1", "read", "src/a.rs")));
+        let q = tx(&s, 120);
+        assert!(!has(&q, "1 call"), "{q:#?}");
+        assert!(has(&q, "read · src/a.rs"), "the live line: {q:#?}");
+    }
+
+    // Review round: refusals inline, failures named, held and not-run
+    // calls kept out of the call count.
+
+    fn finish_with(s: &mut PaneState, id: &str, tool: &str, verdict: &str, said: &str) {
+        s.apply(PaneEvent::ToolStarted(view(id, tool, "x")));
+        s.apply(PaneEvent::ToolFinished {
+            call: view(id, tool, "x"),
+            summary: said.into(),
+            verdict: verdict.into(),
+        });
+    }
+
+    #[test]
+    fn harness_refusals_stay_inline_and_are_not_counted_as_failed_calls() {
+        govrun_tui::glyphs::force(Some(false));
+        for said in [
+            "error: arguments not accepted: \"files\" must be a list of text",
+            "error: Approach",
+            "error: Fence: outside the workspace",
+        ] {
+            let mut s = PaneState::new(info(true));
+            s.transcript_rows = false;
+            s.begin_turn("go");
+            finish(&mut s, "a", "read", "a.rs", "allow");
+            finish_with(&mut s, "b", "zzrefused", "error", said);
+            let q = tx(&s, 120);
+            // Its own line, not folded into the summary.
+            assert!(
+                q.iter()
+                    .any(|l| l.contains("zzrefused") && !l.contains("calls")),
+                "{said}: {q:#?}"
+            );
+            assert!(has(&q, "1 call · read"), "{said}: {q:#?}");
+            assert!(!has(&q, "failed"), "{said}: {q:#?}");
+        }
+    }
+
+    #[test]
+    fn failed_calls_are_named_in_the_summary_tail() {
+        govrun_tui::glyphs::force(Some(false));
+        let mut s = PaneState::new(info(true));
+        s.transcript_rows = false;
+        s.begin_turn("go");
+        finish(&mut s, "a", "read", "a.rs", "allow");
+        finish(&mut s, "b", "read", "gone.txt", "error");
+        assert!(
+            has(&tx(&s, 120), "2 calls · read ×2 · 1 failed: read"),
+            "{:#?}",
+            tx(&s, 120)
+        );
+        let mut m = PaneState::new(info(true));
+        m.transcript_rows = false;
+        m.begin_turn("go");
+        finish(&mut m, "a", "read", "a.rs", "allow");
+        finish(&mut m, "b", "grep", "x", "error");
+        finish(&mut m, "c", "read", "gone.txt", "error");
+        let q = tx(&m, 120);
+        assert!(
+            has(&q, "3 calls · read ×2, grep · 2 failed: grep, read"),
+            "{q:#?}"
+        );
+    }
+
+    #[test]
+    fn held_and_not_run_calls_do_not_read_as_calls_that_ran() {
+        govrun_tui::glyphs::force(Some(false));
+        let mut s = PaneState::new(info(true));
+        s.transcript_rows = false;
+        s.begin_turn("go");
+        finish(&mut s, "a", "read", "a.rs", "allow");
+        finish_with(
+            &mut s,
+            "b",
+            "edit",
+            "held",
+            "held · review: ask the decision model first",
+        );
+        finish_with(&mut s, "c", "bash", "not run", "not run");
+        let q = tx(&s, 120);
+        assert!(has(&q, "1 call · read · 1 held · 1 not run"), "{q:#?}");
+    }
+
+    #[test]
+    fn a_call_cut_by_ctrl_c_leaves_a_correct_summary() {
+        govrun_tui::glyphs::force(Some(false));
+        let mut s = PaneState::new(info(true));
+        s.transcript_rows = false;
+        s.begin_turn("go");
+        s.apply(PaneEvent::Text("Working.".into()));
+        finish(&mut s, "a", "read", "a.rs", "allow");
+        finish_with(&mut s, "b", "bash", "not run", "not run");
+        // A call the stop left without a result is not run either.
+        s.apply(PaneEvent::ToolStarted(view("c", "grep", "x")));
+        s.apply(PaneEvent::Note(
+            govrun_agent::NoteKind::Error,
+            "interrupted · you".into(),
+        ));
+        s.apply(PaneEvent::TurnDone {
+            stop: "interrupted".into(),
+            totals: Default::default(),
+        });
+        let q = tx(&s, 120);
+        assert!(has(&q, "1 call · read · 2 not run"), "{q:#?}");
+    }
+
+    #[test]
+    fn building_the_transcript_reads_the_shared_leads_once() {
+        govrun_tui::glyphs::force(Some(false));
+        let mut s = PaneState::new(info(true));
+        s.transcript_rows = false;
+        s.begin_turn("go");
+        for i in 0..30 {
+            s.apply(PaneEvent::Text(format!("Step {i}.")));
+            finish(
+                &mut s,
+                &format!("c{i}"),
+                "mcp__playwright__browser_click",
+                "x",
+                "allow",
+            );
+            finish(
+                &mut s,
+                &format!("d{i}"),
+                "mcp__playwright__browser_snapshot",
+                "x",
+                "allow",
+            );
+            s.apply(PaneEvent::Text(String::new()));
+        }
+        let before = crate::pane::leads_calls();
+        let q = tx(&s, 120);
+        assert_eq!(
+            q.iter()
+                .filter(|l| l.contains("2 calls · click, snapshot"))
+                .count(),
+            30
+        );
+        assert_eq!(crate::pane::leads_calls() - before, 1);
+    }
+
+    #[test]
+    fn the_summary_never_runs_past_a_very_narrow_pane() {
+        govrun_tui::glyphs::force(Some(false));
+        let mut s = PaneState::new(info(true));
+        s.transcript_rows = false;
+        s.begin_turn("go");
+        finish(&mut s, "a", "read", "a.rs", "allow");
+        finish(&mut s, "b", "read_the_long_one", "gone.txt", "error");
+        for w in [10usize, 14, 20] {
+            for l in tx(&s, w).iter().filter(|l| l.contains("call")) {
+                assert!(
+                    unicode_width::UnicodeWidthStr::width(l.as_str()) <= w,
+                    "{w}: {l:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn image_notes_reach_notices_in_either_mode() {
+        for rows in [true, false] {
+            let mut r = PaneState::new(info(true));
+            r.transcript_rows = rows;
+            note(&mut r, govrun_agent::NoteKind::Hint, DROPPED);
+            assert_eq!(r.notices.len(), 1, "rows={rows}");
+        }
+    }
+
+    #[test]
+    fn a_mode_change_moves_the_reader_to_the_bottom_and_the_g_undo_settles() {
+        let mut s = PaneState::new(info(true));
+        s.transcript_auto = true;
+        s.drawer = false;
+        s.scroll = 7;
+        s.open_drawer();
+        assert_eq!(s.scroll, 0, "a changed layout keeps no stale offset");
+        // `g` then another key undoes the toggle through the same path.
+        s.close_drawer();
+        s.on_key(key(KeyCode::Char('g')));
+        assert!(s.drawer);
+        s.scroll = 5;
+        s.fold_sel = true;
+        s.on_key(key(KeyCode::Char('x')));
+        assert!(!s.drawer);
+        assert!(!s.fold_sel && s.scroll == 0, "{} {}", s.fold_sel, s.scroll);
+    }
+
+    // Second review round.
+
+    #[test]
+    fn a_tools_own_egress_refusal_stays_inline() {
+        govrun_tui::glyphs::force(Some(false));
+        let mut s = PaneState::new(info(true));
+        s.transcript_rows = false;
+        s.begin_turn("go");
+        finish(&mut s, "a", "read", "a.rs", "allow");
+        finish_with(&mut s, "b", "zzfetch", "error", "error: EgressDenied");
+        let q = tx(&s, 120);
+        assert!(
+            q.iter()
+                .any(|l| l.contains("zzfetch") && !l.contains("calls")),
+            "{q:#?}"
+        );
+        assert!(!has(&q, "failed"), "{q:#?}");
+    }
+
+    #[test]
+    fn an_interrupted_turns_summary_stays_while_the_next_turn_runs() {
+        govrun_tui::glyphs::force(Some(false));
+        let mut s = PaneState::new(info(true));
+        s.transcript_rows = false;
+        s.begin_turn("first");
+        s.apply(PaneEvent::Text("Working.".into()));
+        s.apply(PaneEvent::ToolStarted(view("c", "grep", "x")));
+        s.apply(PaneEvent::TurnDone {
+            stop: "interrupted".into(),
+            totals: Default::default(),
+        });
+        s.begin_turn("second");
+        assert!(s.running);
+        let q = tx(&s, 120);
+        assert!(has(&q, "1 not run"), "{q:#?}");
+    }
+
+    #[test]
+    fn an_image_note_is_never_lost_to_a_later_mode_change() {
+        let mut s = PaneState::new(info(true));
+        s.transcript_auto = true;
+        s.drawer = false;
+        note(&mut s, govrun_agent::NoteKind::Hint, DROPPED);
+        s.open_drawer();
+        assert!(!has(&tx(&s, 120), "image dropped"));
+        assert_eq!(s.notices.len(), 1);
+    }
+
+    #[test]
+    fn a_long_tail_cuts_the_names_and_never_doubles_the_separator() {
+        govrun_tui::glyphs::force(Some(false));
+        let mut s = PaneState::new(info(true));
+        s.transcript_rows = false;
+        s.begin_turn("go");
+        for (i, t) in [
+            "aaaa_long_tool_one",
+            "bbbb_long_tool_two",
+            "cccc_long_tool_six",
+        ]
+        .iter()
+        .enumerate()
+        {
+            finish(&mut s, &format!("f{i}"), t, "x", "error");
+        }
+        let q = tx(&s, 40);
+        let line = q
+            .iter()
+            .find(|l| l.contains("call"))
+            .unwrap_or_else(|| panic!("{q:#?}"));
+        assert!(!line.contains("·  ·"), "{line:?}");
+        assert!(line.contains("3 failed"), "{line:?}");
+    }
+
+    #[test]
+    fn names_cannot_fake_a_count_in_the_summary() {
+        govrun_tui::glyphs::force(Some(false));
+        let mut s = PaneState::new(info(true));
+        s.transcript_rows = false;
+        s.begin_turn("go");
+        finish(&mut s, "a", "evil ×40, x", "allow", "x");
+        let q = tx(&s, 120);
+        let line = q
+            .iter()
+            .find(|l| l.contains("1 call"))
+            .unwrap_or_else(|| panic!("{q:#?}"));
+        assert!(!line.contains('×') && !line.contains(','), "{line:?}");
     }
 
     #[test]
