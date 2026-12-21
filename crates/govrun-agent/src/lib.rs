@@ -29,6 +29,7 @@ pub mod question;
 pub mod remember_tool;
 pub mod render;
 pub mod result_line;
+pub mod review;
 pub mod scope;
 pub mod session;
 pub mod shown;

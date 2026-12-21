@@ -240,6 +240,25 @@ fn failed_command_needs_two_sessions() {
 }
 
 #[test]
+fn a_call_review_held_is_never_a_failed_command() {
+    let d = tempfile::tempdir().unwrap();
+    let mut a = T::new(20, "/w");
+    a.started("bash", "git push --force").ran(
+        "git push --force",
+        None,
+        Some(govrun_core::HELD_REVIEW),
+    );
+    let mut b = T::new(21, "/w");
+    b.started("bash", "git push --force").ran(
+        "git push --force",
+        None,
+        Some(govrun_core::HELD_REVIEW),
+    );
+    let l = distil(d.path(), &[&a, &b]);
+    assert!(of(&l, LessonKind::FailedCommand).is_empty(), "{l:?}");
+}
+
+#[test]
 fn denied_ask_is_a_lesson_and_interrupted_is_not() {
     let d = tempfile::tempdir().unwrap();
     let mut t = T::new(20, "/w");

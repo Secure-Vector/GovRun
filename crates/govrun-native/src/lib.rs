@@ -1621,7 +1621,7 @@ async fn checkpoint(
         resp.cost_usd.unwrap_or(0.0),
         resp.latency_ms,
     )));
-    let _ = tx.send(PaneEvent::CheckpointLevel(decided::checkpoint_level(&resp)));
+    let _ = tx.send(PaneEvent::CheckpointLevel(decided::checkpoint_score(&resp)));
     let _ = tx.send(PaneEvent::Note(
         govrun_agent::NoteKind::Decision,
         decided::checkpoint_line(&resp),
@@ -1631,8 +1631,15 @@ async fn checkpoint(
 /// The status area's and the drawer's words while review is on.
 pub const REVIEW_ON: &str = "review on";
 
-/// `/decide review` while it is on.
-pub const REVIEW_ON_LINE: &str = "review on · the agent asks the decision model before steps it cannot undo and before goal_done · its answers are advice only · /decide review off";
+/// `/decide review` while it is on, after the counts (see
+/// [`review_on_line`]).
+pub const REVIEW_ON_LINE: &str = "the agent asks the decision model before steps that act outside and before goal_done · the harness holds those steps until it has · its answers are advice only · /decide review off";
+
+/// `/decide review` while it is on: `review on · 14 asked · 3 held · …`,
+/// this session's consultations and held steps first.
+pub fn review_on_line(asked: u32, held: u32) -> String {
+    format!("{REVIEW_ON} · {asked} asked · {held} held · {REVIEW_ON_LINE}")
+}
 
 /// `/decide review` while it is off.
 pub const REVIEW_OFF_LINE: &str =
@@ -3580,12 +3587,18 @@ impl Harness {
         let resumed = matches!(e, PaneEvent::Session(_));
         match &e {
             PaneEvent::GoalProof(p) => self.goal_proof_in((**p).clone()),
-            PaneEvent::CheckpointLevel(l) => self.goal_level_in(l.clone()),
+            PaneEvent::CheckpointLevel(l) => self.goal_level_in(Some(l.clone())),
             PaneEvent::ToolFinished { call, summary, .. } => self.learning_tool(call, summary),
             PaneEvent::TurnDone { .. } => self.learning_turn_ended(),
             _ => {}
         }
         self.pane.apply_at(e, at);
+        // Review's counts for the drawer: the agent changes them mid-turn.
+        let counts = self.routing.review_counts();
+        if self.pane.decision_review_counts != counts {
+            self.pane.decision_review_counts = counts;
+            self.pane.mark_changed();
+        }
         if let Some(stop) = sched_end {
             self.schedule_turn_ended(stop.as_deref());
         }
@@ -6542,7 +6555,8 @@ impl Harness {
         let on = match word {
             None => {
                 let line = if self.routing.review() && self.pane.decision.is_some() {
-                    REVIEW_ON_LINE.to_string()
+                    let (asked, held) = self.routing.review_counts();
+                    review_on_line(asked, held)
                 } else {
                     REVIEW_OFF_LINE.to_string()
                 };
@@ -6572,7 +6586,8 @@ impl Harness {
         }
         self.routing_changed();
         let mut line = if on {
-            REVIEW_ON_LINE.to_string()
+            let (asked, held) = self.routing.review_counts();
+            review_on_line(asked, held)
         } else {
             REVIEW_OFF_LINE.to_string()
         };

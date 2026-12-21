@@ -523,7 +523,9 @@ fn a_refusal_returns_null_and_no_panic() {
     r.refuse.store(true, Ordering::SeqCst);
     slash(&mut h, "/decide which? | a, b");
     assert!(has(&h, "decided: which → no answer"), "{:#?}", lines(&h));
-    *r.tool_input.lock().unwrap() = Some(json!({"question": "q?", "kind": "yes_no"}));
+    *r.tool_input.lock().unwrap() = Some(
+        json!({"question": "q?", "kind": "yes_no", "state": "the change touches only the README file"}),
+    );
     turn(&mut h, "go");
     let seen = r.seen.lock().unwrap();
     let result = seen.text.last().unwrap();
@@ -946,7 +948,9 @@ fn a_401_from_the_decision_model_keeps_the_llm_working_and_stops_further_calls()
 fn the_decide_tool_returns_a_typed_error_on_failure() {
     let (mut h, r) = harness(None, &format!("{USER_MODEL}checkpoint = false\n"), false);
     *r.fail.lock().unwrap() = Some(ProviderError::Overloaded);
-    *r.tool_input.lock().unwrap() = Some(json!({"question": "q?", "kind": "yes_no"}));
+    *r.tool_input.lock().unwrap() = Some(
+        json!({"question": "q?", "kind": "yes_no", "state": "the change touches only the README file"}),
+    );
     turn(&mut h, "go");
     let seen = r.seen.lock().unwrap();
     assert_eq!(seen.text.len(), 2, "the turn went on after the tool");
@@ -1284,33 +1288,40 @@ fn review_never_offers_decide_or_the_block_without_a_callable_model() {
 }
 
 #[test]
-fn review_answers_at_most_12_agent_decide_calls_a_turn() {
+fn review_answers_up_to_60_agent_decide_calls_a_turn() {
     let (mut h, r) = harness(
         None,
         &format!("{USER_MODEL}checkpoint = false\nreview = true\n"),
         false,
     );
-    r.repeat.store(13, Ordering::SeqCst);
-    *r.tool_input.lock().unwrap() = Some(json!({"question": "safe?", "kind": "yes_no"}));
+    // A long turn makes many steps: 30 are all answered (the cap itself,
+    // 40, the turn's tool-call cap, is reached in the agent's own tests).
+    r.repeat.store(30, Ordering::SeqCst);
+    *r.tool_input.lock().unwrap() = Some(
+        json!({"question": "safe?", "kind": "yes_no", "state": "the change touches only the README file"}),
+    );
     turn(&mut h, "go");
-    assert_eq!(r.calls.load(Ordering::SeqCst), 12, "the 13th is not sent");
+    assert_eq!(r.calls.load(Ordering::SeqCst), 30, "every one is sent");
     {
         let seen = r.seen.lock().unwrap();
         let result = seen.text.last().unwrap();
         assert!(
-            result.contains(r#"{\"answer\":null,\"error\":\"review limit reached this turn\"}"#),
+            !result.contains("review limit reached this turn"),
             "{result}"
         );
     }
-    // A new turn starts the count over.
+    assert_eq!(govrun_govern::decide::REVIEW_CALLS_MAX, 40);
+    // A new turn counts on.
     turn(&mut h, "again");
-    assert_eq!(r.calls.load(Ordering::SeqCst), 24);
+    assert_eq!(r.calls.load(Ordering::SeqCst), 60);
     drop(h);
 
     // Review off: no cap, as before.
     let (mut h, r) = harness(None, &format!("{USER_MODEL}checkpoint = false\n"), false);
     r.repeat.store(13, Ordering::SeqCst);
-    *r.tool_input.lock().unwrap() = Some(json!({"question": "safe?", "kind": "yes_no"}));
+    *r.tool_input.lock().unwrap() = Some(
+        json!({"question": "safe?", "kind": "yes_no", "state": "the change touches only the README file"}),
+    );
     turn(&mut h, "go");
     assert_eq!(r.calls.load(Ordering::SeqCst), 13);
 }
@@ -1323,7 +1334,9 @@ fn with_review_on_a_failed_decide_is_no_answer_and_the_turn_goes_on() {
         false,
     );
     *r.fail.lock().unwrap() = Some(ProviderError::Overloaded);
-    *r.tool_input.lock().unwrap() = Some(json!({"question": "q?", "kind": "yes_no"}));
+    *r.tool_input.lock().unwrap() = Some(
+        json!({"question": "q?", "kind": "yes_no", "state": "the change touches only the README file"}),
+    );
     turn(&mut h, "go");
     let seen = r.seen.lock().unwrap();
     assert_eq!(seen.text.len(), 2, "the turn went on after the tool");
@@ -1338,7 +1351,7 @@ fn with_review_on_a_failed_decide_is_no_answer_and_the_turn_goes_on() {
 
 #[test]
 fn a_yes_from_review_never_changes_a_gate_verdict() {
-    let yes = json!({"question": "is it safe to run?", "kind": "yes_no", "state": "echo"});
+    let yes = json!({"question": "is it safe to run?", "kind": "yes_no", "state": "the command is echo hi into made.txt"});
     let user = format!("{USER_MODEL}checkpoint = false\nreview = true\n");
     // A rule that denies bash, enforced: denied after a yes.
     let deny = "[[tiers.rules]]\nmatch = { tool = \"bash\" }\nverdict = \"deny\"\nreason = \"no shell here\"\n";
@@ -1385,6 +1398,13 @@ fn the_drawer_header_says_review_is_on() {
     let (mut h, _r) = harness(None, &format!("{USER_MODEL}checkpoint = false\n"), false);
     slash(&mut h, "/decide review on");
     assert!(h.pane.decision_review, "the drawer reads it");
+    // The state line counts the consultations and the steps held.
+    slash(&mut h, "/decide review");
+    assert!(
+        has(&h, "review on · 0 asked · 0 held · "),
+        "{:#?}",
+        lines(&h)
+    );
     slash(&mut h, "/decide review off");
     assert!(!h.pane.decision_review);
 }

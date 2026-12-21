@@ -1282,7 +1282,12 @@ fn count_events(events: &[govrun_core::Event], row: &mut RunRow) {
             }
             EventKind::ToolCall {
                 exit_code, error, ..
-            } if exit_code.is_some_and(|c| c != 0) || error.is_some() => {
+            } if exit_code.is_some_and(|c| c != 0)
+                || error
+                    .as_deref()
+                    .is_some_and(|e| e != govrun_core::HELD_REVIEW) =>
+            {
+                // A call review held did not run: not a failure.
                 row.failed_calls += 1;
             }
             EventKind::AskResolved { answer, .. } if answer == "deny" => row.denied_asks += 1,
@@ -2114,6 +2119,32 @@ mod tests {
         let j = toon_to_json(t);
         assert!(j.contains("\"file\": \"a.rs\""), "{j}");
         assert_eq!(toon_to_json("plain text\n"), "plain text\n");
+    }
+
+    #[test]
+    fn a_call_review_held_is_not_a_failed_call() {
+        let ev = |kind| govrun_core::Event {
+            prev: None,
+            id: uuid::Uuid::new_v4(),
+            task_id: uuid::Uuid::new_v4(),
+            at: chrono::Utc::now(),
+            kind,
+        };
+        let call = |error: Option<&str>| {
+            ev(govrun_core::EventKind::ToolCall {
+                tool: "mcp__playwright__browser_click".into(),
+                command: None,
+                paths: vec![],
+                exit_code: None,
+                bytes_returned: 0,
+                error: error.map(str::to_string),
+            })
+        };
+        let mut r = row("t", BenchConfig::Full, 1, 1, true);
+        count_events(&[call(Some(govrun_core::HELD_REVIEW))], &mut r);
+        assert_eq!(r.failed_calls, 0, "held is not failed");
+        count_events(&[call(Some("boom"))], &mut r);
+        assert_eq!(r.failed_calls, 1);
     }
 
     fn row(task: &str, c: BenchConfig, tokens: u64, cost: u64, passed: bool) -> RunRow {

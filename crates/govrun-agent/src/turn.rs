@@ -277,6 +277,9 @@ pub(crate) const OUTPUT_FLOOR: u32 = 256;
 /// real local-model window).
 const FLOOR_MIN_WINDOW: u32 = 4_096;
 
+/// The error kind of a call review held (see [`crate::review`]).
+const HELD_KIND: &str = "Held";
+
 /// One call after the gate saw it (step 5a).
 enum Slot {
     /// Allowed: run it against the intent the gate saw.
@@ -1982,8 +1985,24 @@ impl Agent {
                 ) {
                     refused += 1;
                 }
+                // Held by review: the agent is told and asks first; it is
+                // not a failure, a refusal or a repeat.
+                let held = matches!(
+                    slot,
+                    Slot::Settled {
+                        error: Some(HELD_KIND),
+                        ..
+                    }
+                );
                 t.row_tag = self.behaviour_after(&call, &slot, &outcome);
                 self.finish(&call, slot, outcome, t).await;
+                if held {
+                    t.tool_calls += 1;
+                    if t.tool_calls >= self.cfg.max_tool_calls_per_turn {
+                        stop = stop.or(Some(StopCause::MaxToolCalls));
+                    }
+                    continue;
+                }
                 if self.strategy_on() {
                     self.strategy_after_call(
                         &originals[k],
@@ -2298,6 +2317,35 @@ impl Agent {
             );
             let _ = tokio::task::spawn_blocking(move || gate.record_harness_config(&what)).await;
         }
+        let was_asked = asked_id.is_some();
+        // Review on: an acting step the gate let through without asking a
+        // person waits until the agent has asked the decision model. Never
+        // in place of an ask: a call a person answered is not held.
+        if decision.effect == Effect::Proceed && !was_asked && self.review_holds(call, &intent) {
+            let what = crate::review::held_what(&call.name);
+            self.observer
+                .note(NoteKind::Decision, &format!("review · {what}"));
+            let gate = self.gate.clone();
+            let flag = what.clone();
+            let _ = tokio::task::spawn_blocking(move || gate.review_held_flag(&flag)).await;
+            // The gate's allow is closed with the held marker: readers show
+            // it as held, never as a failed call.
+            let held = error_outcome(govrun_core::HELD_REVIEW);
+            self.gate_after(
+                call,
+                &intent,
+                &held,
+                None,
+                Some(govrun_core::HELD_REVIEW.to_string()),
+            )
+            .await;
+            return Slot::Settled {
+                text: crate::review::HELD.to_string(),
+                verdict: crate::review::HELD_VERDICT,
+                intent: Some(intent),
+                error: Some(HELD_KIND),
+            };
+        }
         // A write or a `cd` outside the workspace the floor named: the
         // folder it opens, when the call goes ahead.
         let session = asked_id.is_some_and(|id| self.asks.take_session(&id));
@@ -2327,6 +2375,24 @@ impl Agent {
                 error: None,
             },
         }
+    }
+
+    /// Whether review holds this call: review on, the decision model
+    /// callable, `decide` offered to this agent, the call acting (see
+    /// [`crate::review::acting`]) and no consultation covering it.
+    fn review_holds(&self, call: &ToolCall, intent: &Intent) -> bool {
+        let routing = self.gate.decision_routing();
+        if routing.review_model().is_none()
+            || !crate::review::acting(&call.name, &govrun_govern::call_shapes(intent))
+            || !self
+                .toolbox
+                .names()
+                .iter()
+                .any(|n| n == crate::decide_tool::DECIDE_TOOL)
+        {
+            return false;
+        }
+        routing.review_hold()
     }
 
     /// The session's one-time dim lines for the web: where search queries
@@ -3077,6 +3143,7 @@ impl Agent {
                     // Arguments not accepted: the plain reason, not the
                     // variant's name.
                     Some("BadInput") => format!("error: {}", self.bad_input_row(call, &text)),
+                    Some(HELD_KIND) => crate::review::HELD_ROW.to_string(),
                     Some(kind) => format!("error: {kind}"),
                     None => text.clone(),
                 };

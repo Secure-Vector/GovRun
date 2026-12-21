@@ -4016,6 +4016,18 @@ impl Gate {
         });
     }
 
+    /// Records a step review held until the agent asks the decision model:
+    /// a `decide` flag reading `harness · session · review · <what>`. Not a
+    /// verdict: the gate had already let the call through.
+    pub fn review_held_flag(&self, what: &str) {
+        self.emit(EventKind::Flag {
+            severity: govrun_core::Severity::Low,
+            rule: decide::REVIEW_RULE.to_string(),
+            what: format!("harness · session · review · {what}"),
+            where_to: None,
+        });
+    }
+
     /// Records a change to the session's goal (`/goal`): a `goal` flag
     /// reading `<who> · session · goal · <what>`, where `who` is `user`
     /// for what the user typed and `harness` for what the loop did.

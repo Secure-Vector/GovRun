@@ -331,6 +331,70 @@ pub fn checkpoint_top() -> &'static str {
     CHECKPOINT_LEVELS[CHECKPOINT_LEVELS.len() - 1]
 }
 
+/// The confidence a checkpoint needs, with the top level, to end a goal
+/// with no check by itself: the same bar a delegated low-risk answer
+/// needs by default ([`crate::decide::DEFAULT_MIN_CONFIDENCE`]). Under it
+/// the user is asked `goal met?` (or, with nobody at the keys, the goal
+/// goes on and stops after two such claims).
+pub const CHECKPOINT_MIN_CONFIDENCE: f32 = crate::decide::DEFAULT_MIN_CONFIDENCE;
+
+/// What the checkpoint said about one turn: its level (`None` for a
+/// refusal or any other answer), its confidence and the model's short
+/// name.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CheckpointScore {
+    pub level: Option<String>,
+    pub confidence: f32,
+    pub model: String,
+}
+
+impl CheckpointScore {
+    /// The top level at or above [`CHECKPOINT_MIN_CONFIDENCE`]: the only
+    /// score that ends a goal with no check without asking anyone.
+    pub fn ends_goal(&self) -> bool {
+        self.level.as_deref() == Some(checkpoint_top())
+            && self.confidence >= CHECKPOINT_MIN_CONFIDENCE
+    }
+
+    /// `mostly 0.41 · low confidence`, `done 0.93`, `no answer`.
+    pub fn words(&self) -> String {
+        let Some(level) = &self.level else {
+            return NO_ANSWER.to_string();
+        };
+        let mut w = format!("{} {}", shown(level), two(self.confidence));
+        if self.confidence < CHECKPOINT_MIN_CONFIDENCE {
+            w.push_str(" · low confidence");
+        }
+        w
+    }
+
+    /// `jev: mostly 0.41 · low confidence`: the note on `goal met?`.
+    pub fn reading(&self) -> String {
+        format!("{}: {}", shown(&self.model), self.words())
+    }
+}
+
+/// The checkpoint's score from its answer.
+pub fn checkpoint_score(resp: &DecisionResponse) -> CheckpointScore {
+    let (level, confidence) = match resp.answers.first().map(|a| &a.kind) {
+        Some(AnswerKind::Score {
+            level,
+            probabilities,
+            confidence,
+            ..
+        }) => (
+            Some(level.clone()),
+            confidence_of(*confidence, probabilities, level),
+        ),
+        _ => (None, 0.0),
+    };
+    CheckpointScore {
+        level,
+        confidence,
+        model: govrun_core::decision_short(&resp.model),
+    }
+}
+
 /// The checkpoint's line from its audit answer (the receipt of an
 /// unattended run): the value is `mostly (2.10)`.
 pub fn checkpoint_line_from_audit(model: &str, a: &govrun_core::AuditAnswer) -> String {
@@ -496,6 +560,47 @@ mod tests {
             answer_json(&AnswerKind::Refusal),
             json!({"answer": null, "reason": "refusal"})
         );
+    }
+
+    fn score(level: &str, confidence: f32) -> DecisionResponse {
+        resp(AnswerKind::Score {
+            score: 0.0,
+            index: CHECKPOINT_LEVELS
+                .iter()
+                .position(|l| *l == level)
+                .unwrap_or(0),
+            level: level.into(),
+            probabilities: vec![],
+            confidence: Some(confidence),
+        })
+    }
+
+    #[test]
+    fn a_checkpoint_ends_a_goal_only_at_the_top_level_and_the_bar() {
+        // The bar is the one a delegated low-risk answer needs.
+        assert_eq!(
+            CHECKPOINT_MIN_CONFIDENCE,
+            crate::decide::DEFAULT_MIN_CONFIDENCE
+        );
+        let top = checkpoint_score(&score("done", 0.9));
+        assert!(top.ends_goal(), "{top:?}");
+        assert_eq!(top.reading(), "jev: done 0.90");
+        let unsure = checkpoint_score(&score("done", 0.75));
+        assert!(!unsure.ends_goal());
+        assert_eq!(unsure.reading(), "jev: done 0.75 · low confidence");
+        let mostly = checkpoint_score(&score("mostly", 0.41));
+        assert!(!mostly.ends_goal());
+        assert_eq!(mostly.reading(), "jev: mostly 0.41 · low confidence");
+        assert_eq!(mostly.words(), "mostly 0.41 · low confidence");
+        assert_eq!(mostly.level.as_deref(), Some("mostly"));
+        // Sure it is not done: no `low confidence`, still not the end.
+        let sure = checkpoint_score(&score("mostly", 0.95));
+        assert!(!sure.ends_goal());
+        assert_eq!(sure.words(), "mostly 0.95");
+        let none = checkpoint_score(&resp(AnswerKind::Refusal));
+        assert!(!none.ends_goal());
+        assert_eq!(none.level, None);
+        assert_eq!(none.reading(), "jev: no answer");
     }
 
     #[test]

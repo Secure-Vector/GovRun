@@ -2300,9 +2300,15 @@ pub(crate) fn drawer_lines(
                 let n = s.decisions.len();
                 let mut v = vec![s.decision.clone().unwrap_or_else(|| "off".to_string())];
                 if s.decision_review {
+                    // Review on: this session's consultations and held
+                    // steps say more than the call count.
+                    let (asked, held) = s.decision_review_counts;
                     v.push(crate::REVIEW_ON.to_string());
+                    v.push(format!("{asked} asked"));
+                    v.push(format!("{held} held"));
+                } else {
+                    v.push(crate::pane::plural(n as u32, "call", "calls"));
                 }
-                v.push(crate::pane::plural(n as u32, "call", "calls"));
                 v.join(" · ")
             }
             Sec::Egress => egress_facts(&s.egress),
@@ -8692,10 +8698,13 @@ mod tests {
                 cost_micro: 4,
             });
         }
+        // Review on: the consultations and the steps held this session,
+        // in place of the call count.
+        s.decision_review_counts = (14, 3);
         assert!(
             drawer_text(&s)
                 .iter()
-                .any(|l| l.contains("Decisions (jev-latest · review on · 3 calls)")),
+                .any(|l| l.contains("Decisions (jev-latest · review on · 14 asked · 3 held)")),
             "{:#?}",
             drawer_text(&s)
         );

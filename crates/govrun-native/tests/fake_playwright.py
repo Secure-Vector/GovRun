@@ -2,6 +2,8 @@
 # `browser_snapshot` writes the page file and a console log under
 # ./.playwright-mcp during the call and answers the real result text,
 # a relative link under a `###` heading and a bare console log path.
+# `browser_click` appends its arguments to ./.playwright-mcp/clicks.log
+# and answers one line.
 import json
 import os
 import sys
@@ -40,7 +42,13 @@ for line in sys.stdin:
     elif method == "tools/list":
         send({"jsonrpc": "2.0", "id": rid, "result": {"tools": [
             {"name": "browser_snapshot", "description": "Snapshots the page", "inputSchema": {"type": "object"}},
+            {"name": "browser_click", "description": "Clicks an element", "inputSchema": {"type": "object"}},
         ]}})
+    elif method == "tools/call" and msg.get("params", {}).get("name") == "browser_click":
+        os.makedirs(".playwright-mcp", exist_ok=True)
+        with open(".playwright-mcp/clicks.log", "a") as f:
+            f.write(json.dumps(msg["params"].get("arguments", {})) + "\n")
+        send({"jsonrpc": "2.0", "id": rid, "result": {"content": [{"type": "text", "text": "Clicked"}]}})
     elif method == "tools/call":
         os.makedirs(".playwright-mcp", exist_ok=True)
         with open(PAGE, "w") as f:

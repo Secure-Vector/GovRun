@@ -3,10 +3,13 @@
 //!
 //! The proof is the goal's check command exiting 0 (run through the
 //! agent's own `bash` path, gated and audited), or, with no check, the
-//! agent's `goal_done` call, which counts at the checkpoint's top level
-//! when a decision model is picked (`met · judged by <model>`); without
-//! one you confirm it (`goal met?`, `met · confirmed by you`), and only a
-//! run with nobody at the keys (`govrun run`, a queue run) takes the
+//! agent's `goal_done` call. With a decision model picked the checkpoint
+//! ends it only at its top level and at or above
+//! [`decided::CHECKPOINT_MIN_CONFIDENCE`] (`met · judged by <model>`);
+//! below that you are asked `goal met?` with its reading on the question,
+//! as without one (`met · confirmed by you`). With nobody at the keys
+//! (`govrun run`, a queue run) a claim below the bar goes on and two in a
+//! row stop the goal; without a decision model such a run takes the
 //! agent's word.
 //! After a turn that did not meet it the harness sends the next turn
 //! itself, as an ordinary turn: asks wait for the user (or go to the
@@ -22,6 +25,7 @@ use std::path::{Path, PathBuf};
 use govrun_agent::goal_tool::GoalCheck;
 use govrun_agent::user_run::{OUTPUT_CLOSE, OUTPUT_OPEN, RunEnd};
 use govrun_core::{Event, EventKind};
+use govrun_govern::decided;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -61,6 +65,15 @@ pub fn still_waiting(waited: bool, _stop: &str) -> bool {
 /// to go on.
 pub const PAUSED_WAITING: &str =
     "paused after 30 turns in a row of only waiting · /goal <text> starts it again";
+
+/// Why a goal with no check stopped with nobody at the keys: the agent
+/// claimed it [`UNCONFIRMED_CLAIMS`] times in a row and the checkpoint
+/// would not confirm it; and how to go on.
+pub const UNCONFIRMED: &str = "the decision model would not confirm it: 2 claims in a row below the bar · /goal <text> starts it again, with you to confirm";
+
+/// Claims in a row below the checkpoint's bar that stop a goal with
+/// nobody at the keys.
+pub const UNCONFIRMED_CLAIMS: u32 = 2;
 
 /// Goal turns in a row that only waited before the goal pauses for you.
 pub const WAITING_TURNS_MAX: u32 = 30;
@@ -263,7 +276,8 @@ pub enum State {
 pub enum MetBy {
     /// The check command exited 0.
     Check,
-    /// `goal_done`, and the checkpoint scored the top level.
+    /// `goal_done`, and the checkpoint scored the top level at or above
+    /// [`decided::CHECKPOINT_MIN_CONFIDENCE`].
     Decision,
     /// `goal_done` with no decision model (an unattended run: nobody
     /// is there to confirm it).
@@ -663,8 +677,14 @@ pub struct Run {
     checking: bool,
     /// What the loop found, until its `RunDone`.
     proof: Option<GoalProof>,
-    /// The checkpoint's level for the last turn.
-    level: Option<String>,
+    /// The checkpoint's score for the last turn.
+    level: Option<govrun_govern::decided::CheckpointScore>,
+    /// Claims in a row the checkpoint scored below its bar with nobody at
+    /// the keys (see [`UNCONFIRMED_CLAIMS`]). A turn with no claim starts
+    /// it over; a claim the `no-evidence` rule turned away neither counts
+    /// nor starts it over (it was never put to the checkpoint), so below,
+    /// no-evidence, below still stops the goal.
+    below: u32,
     /// A queued task's turn ended inside the loop: the task finishes when
     /// the loop does.
     held: bool,
@@ -963,7 +983,7 @@ impl Harness {
     }
 
     /// The checkpoint scored the last turn.
-    pub(crate) fn goal_level_in(&mut self, level: Option<String>) {
+    pub(crate) fn goal_level_in(&mut self, level: Option<govrun_govern::decided::CheckpointScore>) {
         self.goal.level = level;
     }
 
@@ -996,12 +1016,24 @@ impl Harness {
                 // The turn waited, or ran out of calls, with the goal
                 // open: still waiting, not a failure.
                 let idle = still_waiting(waited, &self.goal.last_stop);
-                let needs = self
+                let model = self
                     .gate_now()
-                    .is_some_and(|g| g.decision_routing().checkpoint_model().is_some());
-                let top = govrun_govern::decided::checkpoint_top();
-                match (done, needs, self.goal.level.clone()) {
-                    (None, _, _) if idle => {
+                    .and_then(|g| g.decision_routing().checkpoint_model())
+                    .map(|m| govrun_core::decision_short(m.model()));
+                let needs = model.is_some();
+                let score = self.goal.level.clone();
+                // The decision model's reading, for the note on `goal met?`.
+                let reading = match (&score, &model) {
+                    (Some(s), _) => Some(s.reading()),
+                    (None, Some(m)) => {
+                        Some(format!("{}: {}", crate::pane::shown(m), decided::NO_ANSWER))
+                    }
+                    (None, None) => None,
+                };
+                let attended = self.cannot_ask().is_none();
+                match (done, needs) {
+                    (None, _) if idle => {
+                        self.goal.below = 0;
                         return self.goal_next(
                             STILL_WAITING.to_string(),
                             String::new(),
@@ -1009,39 +1041,69 @@ impl Harness {
                             false,
                         );
                     }
-                    (None, _, _) => {
+                    (None, _) => {
+                        self.goal.below = 0;
                         let r = "goal_done not called".to_string();
                         (r.clone(), r, None)
                     }
                     // `no-evidence`: the claim came with no test or build
                     // run in the turn, so it does not count.
-                    (Some(_), _, _) if no_evidence && !proof.files_changed => {
+                    (Some(_), _) if no_evidence && !proof.files_changed => {
                         (NOT_SHOWN.to_string(), NOT_SHOWN.to_string(), None)
                     }
-                    (Some(_), _, _) if no_evidence => {
+                    (Some(_), _) if no_evidence => {
                         let r =
                             format!("no-evidence: {}", govrun_agent::behaviour::NO_EVIDENCE_NOTE);
                         (r.clone(), r, None)
                     }
+                    // The checkpoint's top level, confidently: the decision
+                    // model ends it.
+                    (Some(_), true) if score.as_ref().is_some_and(|s| s.ends_goal()) => {
+                        return self.goal_met(MetBy::Decision);
+                    }
+                    // Below the bar with you at the keys: you decide, with
+                    // its reading on the question.
+                    (Some(d), true) if attended => {
+                        return self.goal_confirm(
+                            &d.evidence,
+                            proof.files_changed,
+                            reading.as_deref(),
+                        );
+                    }
+                    // Below the bar with nobody at the keys: it goes on,
+                    // told what the checkpoint said, and stops after
+                    // [`UNCONFIRMED_CLAIMS`] such claims in a row.
+                    (Some(_), true) => {
+                        self.goal.below += 1;
+                        if self.goal.below >= UNCONFIRMED_CLAIMS {
+                            self.take_no_progress();
+                            return self.goal_stop(UNCONFIRMED, "goal");
+                        }
+                        let words = score
+                            .as_ref()
+                            .map_or_else(|| decided::NO_ANSWER.to_string(), |s| s.words());
+                        let level = score
+                            .as_ref()
+                            .and_then(|s| s.level.clone())
+                            .unwrap_or_else(|| "nothing".to_string());
+                        (
+                            format!("checkpoint scored {words}"),
+                            format!("checkpoint scored {}", crate::pane::shown(&level)),
+                            None,
+                        )
+                    }
                     // Nobody is at the keys (`govrun run`, a queue run):
                     // the agent's word, as before.
-                    (Some(_), false, _) if self.cannot_ask().is_some() => {
+                    (Some(_), false) if !attended => {
                         return self.goal_met(MetBy::AgentWord);
                     }
                     // You decide: one question, answered by you only.
-                    (Some(d), false, _) => {
-                        return self.goal_confirm(&d.evidence, proof.files_changed);
-                    }
-                    (Some(_), true, Some(l)) if l == top => {
-                        return self.goal_met(MetBy::Decision);
-                    }
-                    (Some(_), true, l) => {
-                        let r = format!(
-                            "checkpoint scored {}",
-                            l.as_deref()
-                                .map_or("nothing".to_string(), crate::pane::shown)
+                    (Some(d), false) => {
+                        return self.goal_confirm(
+                            &d.evidence,
+                            proof.files_changed,
+                            reading.as_deref(),
                         );
-                        (r.clone(), r, None)
                     }
                 }
             }
@@ -1049,8 +1111,10 @@ impl Harness {
         self.goal_next(reason, sig, check, proof.files_changed);
     }
 
-    /// Asks you `goal met? <goal>` with the agent's evidence.
-    fn goal_confirm(&mut self, evidence: &str, files_changed: bool) {
+    /// Asks you `goal met? <goal>` with the agent's evidence, and the
+    /// decision model's reading first when it scored the turn
+    /// (`jev: mostly 0.41 · low confidence`). Only you answer it.
+    fn goal_confirm(&mut self, evidence: &str, files_changed: bool, reading: Option<&str>) {
         let Some(g) = self.goal.current.clone() else {
             return;
         };
@@ -1062,7 +1126,8 @@ impl Harness {
             summary: format!("goal met? {}", clip(&g.spec.text, TEXT_COLS)),
             subject: String::new(),
             reason: Some(format!(
-                "the agent says: {}",
+                "{}the agent says: {}",
+                reading.map_or(String::new(), |r| format!("{} · ", crate::pane::shown(r))),
                 crate::pane::shown(&clip(evidence, 120))
             )),
             decision: None,

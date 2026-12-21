@@ -142,7 +142,7 @@ export TYPESAFE_API_KEY=...        # or OPENAI_API_KEY for gpt-6-luna
 /decide is this migration safe to run now? | yes/no
 /decide how risky is this diff? | low .. high @diff
 /decide delegate low                # let it answer low-risk approval asks
-/decide review on                   # the agent checks risky steps with it (advice only)
+/decide review on                   # acting steps wait until the agent asks it (advice only)
 ```
 
 An answer reads `decided: which module owns retries? → api (0.91) · jev · $0.0001`, and that line goes into the next turn's context.

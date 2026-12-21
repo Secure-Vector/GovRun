@@ -4,6 +4,8 @@
 
 ### Decision model
 
+- With review on, GovRun holds a step that acts outside (a click, a send, a submit, a delete, an MCP tool that is not plainly a read) until the agent has asked the decision model about it; one question covers the next three such steps. Reads, edits and ordinary shell commands are never held. If the decision model cannot be reached the step goes ahead and a line says so. A held step is recorded as held, not as a failure.
+- The decision model ends a goal by itself only when it scores it done with confidence 0.90 or more. Otherwise you are asked `goal met?` with its reading beside the question; an unattended run stops after two claims it would not confirm.
 - `/decide review on` (off by default): the agent asks the decision model before a step it cannot undo, before it claims a goal is met, and when it is unsure between options. The answers are advice only and never change a gate verdict; at most 12 a turn; each one shows under Decisions and in the audit.
 - After you answer no to `goal met?`, you can type one line saying what is missing; it goes to the agent in your words.
 - `s` on the ask for a script this session wrote keeps your answer while the command and the file are unchanged and nothing but reading has happened since.

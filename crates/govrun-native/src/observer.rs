@@ -179,8 +179,9 @@ pub enum PaneEvent {
     /// (`None` when the goal has no check) and whether the turn changed
     /// files. A `RunDone` follows it.
     GoalProof(Box<GoalProof>),
-    /// The turn-end checkpoint scored this level (`None`: no score).
-    CheckpointLevel(Option<String>),
+    /// The turn-end checkpoint's score: its level (`None`: no score), its
+    /// confidence and the model's short name.
+    CheckpointLevel(govrun_govern::decided::CheckpointScore),
     /// The turn waits out a usage limit: the waiting line; `None` when
     /// the wait ended.
     LimitWait(Option<String>),

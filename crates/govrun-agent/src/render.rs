@@ -113,10 +113,11 @@ pub const DELEGATION: &str = "Delegating work to subagents:
 /// How to use the decision model while review is on. Sent only while
 /// review is on and the `decide` tool is offered, as the last system block
 /// (uncached). Advice only: it changes no gate verdict.
-pub const REVIEW: &str = "Checking with the decision model (review is on):
-- Before an action that cannot be taken back, before you call goal_done, and when you are truly unsure between options, ask the decision model with the decide tool and give it the state it needs to judge.
-- Its answer is advice, not permission. If you go against it, say so and why in one line.
-- Do not ask it about routine steps.";
+pub const REVIEW: &str = "Review is on:
+- Before a step that acts outside (clicking, sending, submitting, a move in a game, a deploy, a delete), call decide first: say what you are about to do, the alternatives if any, and the state it needs to judge.
+- The harness holds such steps until you have asked. Reads, edits and other routine commands need no question.
+- The answer is advice, not permission. If you go against it, say so and why in one line.
+- Also ask before you call goal_done.";
 
 /// [`system`], with the [`DELEGATION`] block after the conduct block when
 /// `delegation` is set (the tool set holds `agent`).

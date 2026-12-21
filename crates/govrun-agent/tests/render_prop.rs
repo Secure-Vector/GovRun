@@ -296,7 +296,19 @@ fn review_guidance_is_sent_only_while_review_is_on() {
     let r = render::REVIEW;
     assert!(r.split_whitespace().count() < 120);
     assert!(r.is_ascii());
-    for w in ["decide", "goal_done", "advice", "routine"] {
+    // The harness holds acting steps until the agent asks: the block says
+    // so, names the kinds of step, and says what to send.
+    for w in [
+        "decide",
+        "goal_done",
+        "advice",
+        "routine",
+        "holds",
+        "clicking",
+        "a move in a game",
+        "alternatives",
+        "not permission",
+    ] {
         assert!(r.contains(w), "{w}");
     }
     // No slash command of any kind: the model is never told one.

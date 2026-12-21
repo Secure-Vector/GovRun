@@ -120,11 +120,13 @@ fn goal_done(id: &str) -> Response {
 struct Fake {
     id: String,
     levels: Arc<Mutex<VecDeque<String>>>,
+    calls: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 #[async_trait::async_trait]
 impl DecisionModel for Fake {
     async fn decide(&self, req: &DecisionRequest) -> Result<DecisionResponse, ProviderError> {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let level = {
             let mut l = self.levels.lock().unwrap();
             if l.len() > 1 {
@@ -132,6 +134,11 @@ impl DecisionModel for Fake {
             } else {
                 l.front().cloned().unwrap_or_else(|| "partial".into())
             }
+        };
+        // `mostly@0.41`: the level and its confidence (0.9 by default).
+        let (level, confidence) = match level.split_once('@') {
+            Some((l, c)) => (l.to_string(), c.parse::<f32>().unwrap()),
+            None => (level, 0.9),
         };
         let answers = req
             .questions
@@ -144,7 +151,7 @@ impl DecisionModel for Fake {
                         index: levels.iter().position(|x| *x == level).unwrap_or(0),
                         level: level.clone(),
                         probabilities: Vec::new(),
-                        confidence: Some(0.9),
+                        confidence: Some(confidence),
                     },
                     _ => AnswerKind::Refusal,
                 },
@@ -182,6 +189,7 @@ struct Rig {
     seen: Arc<Mutex<Vec<String>>>,
     tools: Arc<Mutex<Vec<Vec<String>>>>,
     levels: Arc<Mutex<VecDeque<String>>>,
+    calls: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 fn rig(user_text: &str) -> Rig {
@@ -200,6 +208,7 @@ fn rig(user_text: &str) -> Rig {
         seen: Arc::default(),
         tools: Arc::default(),
         levels: Arc::default(),
+        calls: Arc::default(),
     }
 }
 
@@ -231,11 +240,12 @@ fn setup(r: &Rig, script: Vec<Response>, enforce: bool, resume: Option<String>) 
     s.idle_limit = Some(None);
     s.images = Some(Default::default());
     s.user_config = Some(r.user.clone());
-    let levels = r.levels.clone();
+    let (levels, calls) = (r.levels.clone(), r.calls.clone());
     s.decisions = Some(Arc::new(move |info: &DecisionInfo, _var: &str| {
         Ok(Arc::new(Fake {
             id: info.id.clone(),
             levels: levels.clone(),
+            calls: calls.clone(),
         }) as Arc<dyn DecisionModel>)
     }));
     s
@@ -514,29 +524,14 @@ fn a_claim_with_nothing_shown_gets_a_neutral_reason_and_the_audit_keeps_the_note
 }
 
 #[test]
-fn goal_done_with_a_decision_model_needs_the_top_checkpoint_level() {
+fn a_confident_top_checkpoint_ends_the_goal_judged_by_the_model() {
     let r = rig(USER_MODEL);
-    *r.levels.lock().unwrap() = VecDeque::from(vec!["mostly".to_string(), "done".to_string()]);
-    let mut h = harness(
-        &r,
-        vec![
-            goal_done("g1"),
-            text("Claimed."),
-            goal_done("g2"),
-            text("Claimed again."),
-        ],
-        false,
-    );
+    *r.levels.lock().unwrap() = VecDeque::from(vec!["done".to_string()]);
+    let mut h = harness(&r, vec![goal_done("g1"), text("Claimed.")], false);
     slash(&mut h, "/goal tidy the README");
-    let seen = r.seen.lock().unwrap().clone();
-    assert!(
-        seen.iter()
-            .any(|s| s.contains("not met · checkpoint scored mostly · continue")),
-        "{seen:#?}"
-    );
     assert_eq!(state(&h), Some(State::Met), "{:#?}", lines(&h));
     assert!(
-        has(&h, "goal met · judged by jev-latest · 2 turns"),
+        has(&h, "goal met · judged by jev-latest · 1 turn"),
         "{:#?}",
         lines(&h)
     );
@@ -549,6 +544,189 @@ fn goal_done_with_a_decision_model_needs_the_top_checkpoint_level() {
             .any(|f| f.contains("end · met · judged by jev-latest")),
         "{:#?}",
         goal_flags(&events)
+    );
+}
+
+/// A goal with no check whose claim the checkpoint scores `level`: the
+/// harness, after `/goal tidy the README`.
+fn claimed_with(level: &str) -> (Rig, Harness) {
+    let r = rig(USER_MODEL);
+    *r.levels.lock().unwrap() = VecDeque::from(vec![level.to_string()]);
+    let h = {
+        let mut h = harness(
+            &r,
+            vec![goal_done("g1"), text("Claimed."), text("Working on it.")],
+            false,
+        );
+        slash(&mut h, "/goal tidy the README");
+        h
+    };
+    (r, h)
+}
+
+#[test]
+fn a_checkpoint_below_the_top_asks_you_and_only_your_yes_ends_it() {
+    // The live run: the game was over, the agent showed it, the decision
+    // model scored `mostly` at low confidence each time.
+    let (r, mut h) = claimed_with("mostly@0.41");
+    assert!(
+        has(
+            &h,
+            "checkpoint: done against the task → mostly (0.41) · low confidence"
+        ),
+        "{:#?}",
+        lines(&h)
+    );
+    let ask = h.pane.ask.clone().expect("goal met? is asked");
+    assert_eq!(ask.summary, "goal met? tidy the README");
+    assert_eq!(
+        ask.reason.as_deref(),
+        Some("jev: mostly 0.41 · low confidence · the agent says: README rewritten")
+    );
+    assert!(ask.decision.is_none(), "not a gate ask's risk reading");
+    // Nothing answers it for you: auto-approve is on, the decision model
+    // is not asked again, no turn runs.
+    let (calls, asked) = (
+        r.seen.lock().unwrap().len(),
+        r.calls.load(std::sync::atomic::Ordering::SeqCst),
+    );
+    h.settle(Duration::from_millis(300));
+    assert_eq!(state(&h), Some(State::Running));
+    assert_eq!(
+        r.seen.lock().unwrap().len(),
+        calls,
+        "no turn while it waits"
+    );
+    assert_eq!(
+        r.calls.load(std::sync::atomic::Ordering::SeqCst),
+        asked,
+        "the decision model never answers it"
+    );
+    assert_eq!(
+        h.pane.ask.as_ref().map(|a| a.ask_id.as_str()),
+        Some("govrun:goal")
+    );
+    h.answer(&ask.ask_id, true);
+    h.settle(WAIT);
+    assert_eq!(state(&h), Some(State::Met));
+    assert!(
+        has(&h, "goal met · confirmed by you · 1 turn"),
+        "{:#?}",
+        lines(&h)
+    );
+}
+
+#[test]
+fn your_no_after_a_low_checkpoint_sends_the_goal_on_with_what_is_missing() {
+    let (r, mut h) = claimed_with("mostly@0.41");
+    let ask = h.pane.ask.clone().expect("goal met? is asked");
+    h.answer(&ask.ask_id, false);
+    h.settle(WAIT);
+    assert_eq!(
+        h.pane.ask.as_ref().map(|a| a.summary.as_str()),
+        Some("what is missing?")
+    );
+    type_text(&mut h, "the result is not on the page yet");
+    key(&mut h, crossterm::event::KeyCode::Enter);
+    let next = continue_message(&r);
+    assert!(next.contains("the result is not on the page yet"), "{next}");
+    assert_ne!(state(&h), Some(State::Met));
+}
+
+#[test]
+fn a_top_checkpoint_with_low_confidence_asks_you_too() {
+    let (_r, h) = claimed_with("done@0.6");
+    let ask = h.pane.ask.clone().expect("goal met? is asked");
+    assert_eq!(
+        ask.reason.as_deref(),
+        Some("jev: done 0.60 · low confidence · the agent says: README rewritten")
+    );
+    assert_eq!(state(&h), Some(State::Running));
+}
+
+#[test]
+fn unattended_two_claims_below_the_bar_stop_the_goal_with_one_line() {
+    let r = rig(USER_MODEL);
+    *r.levels.lock().unwrap() = VecDeque::from(vec!["mostly@0.41".to_string()]);
+    let mut h = harness(
+        &r,
+        vec![
+            goal_done("g1"),
+            text("Claimed."),
+            goal_done("g2"),
+            text("Claimed again."),
+            goal_done("g3"),
+            text("And again."),
+        ],
+        false,
+    );
+    slash(&mut h, "/queue tidy --goal tidy the README");
+    slash(&mut h, "/queue start");
+    h.settle(WAIT);
+    // Nobody is at the keys: never `goal met?`.
+    assert!(h.pane.ask.is_none(), "{:?}", h.pane.ask);
+    // The first claim goes on, and the agent is told what the checkpoint
+    // said.
+    let seen = r.seen.lock().unwrap().clone();
+    assert!(
+        seen.iter()
+            .any(|m| m
+                .contains("not met · checkpoint scored mostly 0.41 · low confidence · continue")),
+        "{seen:#?}"
+    );
+    // The second stops it, not the turn cap.
+    assert_eq!(state(&h), Some(State::Stopped), "{:#?}", lines(&h));
+    assert_eq!(h.goal.current.as_ref().unwrap().turns, 2);
+    assert!(
+        has(&h, govrun_native::goal::UNCONFIRMED),
+        "{:#?}",
+        lines(&h)
+    );
+    assert!(govrun_native::goal::UNCONFIRMED.contains("/goal"));
+    assert_ne!(h.queue.tasks[0].state, govrun_native::queue::State::Done);
+}
+
+#[test]
+fn unattended_a_no_evidence_turn_between_two_low_claims_still_stops_it() {
+    let r = rig(USER_MODEL);
+    *r.levels.lock().unwrap() = VecDeque::from(vec!["mostly@0.41".to_string()]);
+    let mut h = harness(
+        &r,
+        vec![
+            goal_done("g1"),
+            text("Claimed."),
+            // Claimed with nothing shown: turned away before the
+            // checkpoint counts it.
+            tool("g2", "goal_done", json!({"evidence": "it works"})),
+            text("ok"),
+            goal_done("g3"),
+            text("Claimed again."),
+            goal_done("g4"),
+            text("And again."),
+        ],
+        false,
+    );
+    slash(&mut h, "/queue tidy --goal tidy the README");
+    slash(&mut h, "/queue start");
+    h.settle(WAIT);
+    assert!(h.pane.ask.is_none(), "{:?}", h.pane.ask);
+    let seen = r.seen.lock().unwrap().clone();
+    assert!(
+        seen.iter()
+            .any(|m| m.contains("not shown yet: say what you observed that proves it")),
+        "{seen:#?}"
+    );
+    assert_eq!(state(&h), Some(State::Stopped), "{:#?}", lines(&h));
+    assert_eq!(
+        h.goal.current.as_ref().unwrap().turns,
+        3,
+        "{:#?}",
+        lines(&h)
+    );
+    assert!(
+        has(&h, govrun_native::goal::UNCONFIRMED),
+        "{:#?}",
+        lines(&h)
     );
 }
 

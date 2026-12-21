@@ -290,7 +290,7 @@ pub enum VoiceArg {
 }
 
 /// `/help decide`'s second line: what `/decide review` does.
-pub const DECIDE_REVIEW_HELP: &str = "  /decide review on|off · the agent asks the decision model before steps it cannot undo · advice only, off by default";
+pub const DECIDE_REVIEW_HELP: &str = "  /decide review on|off · acting steps wait until the agent asks the decision model · advice only, off by default";
 
 /// The palette's, `?`'s and the `/decide` card's line for `/decide`.
 pub const DECIDE_LINE: &str = "ask a decision model (Jev or GPT-6 Luna) one question; it answers with a choice, yes/no or a score, never text";
@@ -313,7 +313,7 @@ pub enum DecisionArg {
     /// named be asked, for this repository.
     Confirm,
     /// `/decide review [on|off]`: the agent checks with the decision model
-    /// before steps it cannot undo; alone it prints the state.
+    /// before steps that act outside; alone it prints the state.
     Review(Option<String>),
 }
 

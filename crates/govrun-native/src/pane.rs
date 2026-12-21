@@ -1069,6 +1069,8 @@ pub struct PaneState {
     /// `/decide review on` with a decision model picked: the drawer's
     /// Decisions header says `review on`.
     pub decision_review: bool,
+    /// Review's consultations and held steps this session (asked, held).
+    pub decision_review_counts: (u32, u32),
     /// The open `@` list: the input before the `@`, and the files read
     /// when it opened.
     pub mention: Option<(String, crate::mention::Files)>,
@@ -1364,6 +1366,7 @@ impl PaneState {
             decide_held: None,
             decision_mode: None,
             decision_review: false,
+            decision_review_counts: (0, 0),
             mention: None,
             chips: Vec::new(),
             attach_offer: None,
