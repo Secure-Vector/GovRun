@@ -55,7 +55,17 @@ export TYPESAFE_API_KEY=...        # or OPENAI_API_KEY for gpt-6-luna
 /decide which module owns retries? | auth, billing, api
 /decide is this migration safe to run now? | yes/no
 /decide delegate low                # let it answer low-risk approval asks
+/decide review on                   # the agent asks it before a step that acts outside
 ```
+
+Review, step by step:
+
+1. `/decide model`, pick one. If its key is not set, the key card opens.
+2. `/decide review on`. It is off by default.
+3. Work as usual. Before a click, a send, a submit or a delete, GovRun holds the step until the agent has asked the decision model; reads, edits and ordinary shell commands are never held.
+4. The governance section counts it: `Decisions (jev-latest · review on · 14 asked · 5 held)`.
+
+Its answers are advice, never permission: an ask still comes to you, and a refusal stays refused. It ends a goal by itself only when it is confident; otherwise you are asked `goal met?`.
 
 It answers with a choice, yes/no or a score, never text. A call it scored carries a small orange `d` in the governance column. Calls are priced at the vendor's rate; GovRun is not affiliated with TypeSafe AI or OpenAI. Details in the [security model](docs/security-model.md#decision-approvals).
 
