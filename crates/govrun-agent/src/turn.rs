@@ -1829,7 +1829,7 @@ impl Agent {
 
             // 5b  RUN: allowed calls; reads concurrently, results in call order.
             t.tool_base = t.tool_time;
-            t.ran_wall = Some(std::time::SystemTime::now());
+            t.ran_wall = Some(crate::mcp_files::fs_now());
             let ran_at = (self.clock)();
             let outcomes = self.run(&chunk[..checked], &slots, presets, cancel).await;
             t.tool_time += (self.clock)().saturating_duration_since(ran_at);

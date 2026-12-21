@@ -11,9 +11,9 @@
 //! is a symlink; the file, opened once without following a link at its
 //! end or waiting on a pipe, is a regular file with one name (no hard
 //! link); this call wrote it (modified after the call started, with two
-//! seconds' slack, and created after it where the platform keeps a
-//! creation time, else in a root dot-folder this server's earlier results
-//! named); it is UTF-8 text, not an image; the gate's read checks pass
+//! seconds' slack, and created after it, the start read from the file
+//! system's own clock, where the platform keeps a creation time, else in
+//! a root dot-folder this server's earlier results named); it is UTF-8 text, not an image; the gate's read checks pass
 //! with no question ([`govrun_govern::Gate::quiet_read_ok`]); and it fits
 //! in [`INLINE_MAX`] bytes for the whole call, first links first (the
 //! rest stay links). The text is redacted like a `read`, appended before the
@@ -151,6 +151,43 @@ pub fn dot_dir(link: &str) -> Option<String> {
 
 /// Coarse filesystems keep modification times to the second or two.
 const MTIME_SLACK: Duration = Duration::from_secs(2);
+/// The time now as the file system would stamp a new file. A new file's
+/// times come from the kernel's coarse clock, which on Linux can trail
+/// `SystemTime::now()` by a tick; a call's start is taken from the same
+/// clock so "created after the call started" needs no slack.
+pub fn fs_now() -> SystemTime {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static N: AtomicU64 = AtomicU64::new(0);
+    let name = format!(
+        "govrun-clock-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    );
+    let path = std::env::temp_dir().join(name);
+    let stamp = std::fs::File::create(&path)
+        .and_then(|f| f.metadata())
+        .and_then(|m| m.modified());
+    let _ = std::fs::remove_file(&path);
+    stamp.unwrap_or_else(|_| SystemTime::now())
+}
+
+/// Written by this call: modified after it started and, where the
+/// platform keeps one, created after it; else in a dot-folder this
+/// server's earlier results named (`in_known`).
+fn written_by_call(
+    modified: SystemTime,
+    created: Option<SystemTime>,
+    started: SystemTime,
+    in_known: bool,
+) -> bool {
+    if modified + MTIME_SLACK < started {
+        return false;
+    }
+    match created {
+        Some(c) => c >= started,
+        None => in_known,
+    }
+}
 
 /// Opens `path` itself, never a link at its end, and never waits on a
 /// pipe or a device.
@@ -208,17 +245,14 @@ fn one(
             return None;
         }
     }
-    // Written by this call: modified after it started and, where the
-    // platform keeps one, created after it; else in a dot-folder this
-    // server's earlier results named.
-    if meta.modified().ok()? + MTIME_SLACK < started {
+    let in_known = dot_dir(link).is_some_and(|d| known.contains(&d));
+    if !written_by_call(
+        meta.modified().ok()?,
+        meta.created().ok(),
+        started,
+        in_known,
+    ) {
         return None;
-    }
-    match meta.created() {
-        Ok(c) if c < started => return None,
-        Ok(_) => {}
-        Err(_) if !dot_dir(link).is_some_and(|d| known.contains(&d)) => return None,
-        Err(_) => {}
     }
     let mut bytes = Vec::new();
     std::io::Read::read_to_end(
@@ -238,6 +272,37 @@ fn one(
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, SystemTime};
+
+    /// A call's start comes from the file system's own clock, so a file
+    /// created right after it is never read as older than the start, and
+    /// one from before the call never counts.
+    #[test]
+    fn a_file_created_right_after_the_start_stamp_counts_with_no_slack() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..50 {
+            let started = super::fs_now();
+            let p = dir.path().join(format!("f{i}"));
+            std::fs::write(&p, "x").unwrap();
+            let m = std::fs::metadata(&p).unwrap();
+            let born = m.created().ok();
+            assert!(
+                super::written_by_call(m.modified().unwrap(), born, started, false)
+                    || born.is_none(),
+                "{i}: {born:?} before {started:?}"
+            );
+        }
+        let started = SystemTime::now();
+        let old = started - Duration::from_secs(60);
+        assert!(!super::written_by_call(started, Some(old), started, false));
+        assert!(!super::written_by_call(old, Some(started), started, false));
+        assert!(!super::written_by_call(started, None, started, false));
+        assert!(super::written_by_call(started, None, started, true));
+        // One tick before the start is before the start: no slack.
+        let tick = started - Duration::from_millis(4);
+        assert!(!super::written_by_call(started, Some(tick), started, false));
+    }
+
     #[test]
     fn only_relative_links_inside_are_taken() {
         let t = "- [Snapshot](.playwright-mcp/page.yml) [x](https://a.b/c) [y](/etc/hosts) \
