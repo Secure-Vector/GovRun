@@ -148,6 +148,8 @@ pub fn output_cap(model: &ModelInfo, wanted: u32) -> u32 {
     } else {
         MIN_OUTPUT_TOKENS.min(model.max_output)
     };
+    // The same floor the budget check reads (`ModelInfo::min_output`).
+    debug_assert!(!model.uses_responses() || floor == model.min_output());
     model.clamp_output(wanted).max(floor)
 }
 

@@ -36,7 +36,7 @@ pub use apply::{
     Applied, AppliedItem, LEARNED_HEADING, SAVED_PATH, Saved, Skipped, guard_path, load_saved,
     save_report, write_atomic,
 };
-pub use deep::{DEEP_PATH, DEEP_SOURCE, Deep, DeepError, deep, learn_deep};
+pub use deep::{DEEP_PATH, DEEP_SOURCE, Deep, DeepError, deep, deep_within, learn_deep};
 pub use input::{
     BRIEF_PATH, DIGEST_PATH, FactRef, Inputs, JOURNAL_PATH, Line, ModelChoice, POLICY_PATH,
     SESSIONS_DIR, Session, is_learned_heading, parse_line, parse_since, tokens_of_bytes,

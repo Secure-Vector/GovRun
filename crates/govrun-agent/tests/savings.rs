@@ -183,10 +183,11 @@ fn costly(id: &str, path: &str, output: u32) -> govrun_provider::Response {
 
 #[tokio::test]
 async fn the_budget_warns_once_then_cuts_the_turn_and_no_call_follows_until_raised() {
-    // $0.09, then $0.18: past 80 % of $0.10 after the first call, past
-    // the limit after the second.
+    // $0.08, then $0.17: past 80 % of $0.10 after the first call, past
+    // the limit after the second (its reply billed past the allowance it
+    // was capped to: the after-call stop is the backstop).
     let rig = Rig::new(vec![
-        Ok(costly("c1", "a.txt", 9_000)),
+        Ok(costly("c1", "a.txt", 8_000)),
         Ok(costly("c2", "b.txt", 9_000)),
         Ok(text("after the raise")),
     ]);
@@ -207,7 +208,7 @@ async fn the_budget_warns_once_then_cuts_the_turn_and_no_call_follows_until_rais
     assert_eq!(
         warnings,
         vec![
-            "budget: $0.09 of $0.10 this session · the turn stops at the limit · /budget raises it"
+            "budget: $0.08 of $0.10 this session · the turn stops at the limit · /budget raises it"
         ]
     );
     assert_eq!(rig.provider.requests().len(), 2);
@@ -228,6 +229,7 @@ fn outside(other: Arc<AtomicU64>, children: Arc<AtomicU64>) -> govrun_agent::Out
     govrun_agent::OutsideSpend {
         other: Arc::new(move || other.load(Ordering::Relaxed)),
         children: Arc::new(move || children.load(Ordering::Relaxed)),
+        reserved: Arc::new(|| 0),
     }
 }
 

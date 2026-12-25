@@ -1027,6 +1027,19 @@ impl ModelInfo {
         self.api == ProviderKind::Openai && self.wire == OpenaiWire::Responses
     }
 
+    /// The smallest reply allowance the provider sends whatever is asked:
+    /// a Responses model's raised cap ([`crate::responses::MIN_OUTPUT_TOKENS`],
+    /// never past the model's own limit); 0 for the others.
+    pub fn min_output(&self) -> u32 {
+        if !self.uses_responses() {
+            0
+        } else if self.max_output == 0 {
+            crate::responses::MIN_OUTPUT_TOKENS
+        } else {
+            crate::responses::MIN_OUTPUT_TOKENS.min(self.max_output)
+        }
+    }
+
     /// Output cap to request: `wanted`, bounded by the model limit if known.
     pub fn clamp_output(&self, wanted: u32) -> u32 {
         if self.max_output == 0 {
@@ -1475,6 +1488,24 @@ mod tests {
     /// provider in the vendor table.
     /// Every model row says whether the model takes images, so none is
     /// left to the default by accident; Claude rows all do.
+    #[test]
+    fn a_responses_model_has_a_minimum_reply_allowance() {
+        let c = Catalog::bundled();
+        let r = c.iter().find(|m| m.uses_responses()).unwrap();
+        let limit = if r.max_output == 0 {
+            u32::MAX
+        } else {
+            r.max_output
+        };
+        assert_eq!(
+            r.min_output(),
+            crate::responses::MIN_OUTPUT_TOKENS.min(limit)
+        );
+        // What the provider sends for a tiny cap is that minimum.
+        assert_eq!(crate::responses::output_cap(r, 1), r.min_output());
+        assert_eq!(c.get("claude-sonnet-5").unwrap().min_output(), 0);
+    }
+
     #[test]
     fn every_model_row_says_whether_it_takes_images() {
         for row in CATALOG_TOML.split("\n[[model]]\n").skip(1) {

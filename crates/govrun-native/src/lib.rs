@@ -713,14 +713,17 @@ pub fn spend_check(
 }
 
 /// Spend outside the agent's own calls that its budget counts: the
-/// summarizer's and every subagent's.
+/// summarizer's and every subagent's, and what live subagents still hold
+/// of their shares.
 fn outside_spend(
     summary_cost: Arc<AtomicU64>,
     team: Option<govrun_team::Team>,
 ) -> govrun_agent::OutsideSpend {
+    let held = team.clone();
     govrun_agent::OutsideSpend {
         other: Arc::new(move || summary_cost.load(Ordering::Relaxed)),
         children: Arc::new(move || team.as_ref().map_or(0, |t| t.children_cost())),
+        reserved: Arc::new(move || held.as_ref().map_or(0, |t| t.children_reserved())),
     }
 }
 
@@ -9280,6 +9283,7 @@ pub fn run_headless(h: HeadlessArgs) -> Result<(String, u64), String> {
         agent.set_outside_spend(govrun_agent::OutsideSpend {
             other: Arc::new(move || sc.load(Ordering::Relaxed)),
             children: Arc::new(|| 0),
+            reserved: Arc::new(|| 0),
         });
         let turn = agent.run_turn(&h.prompt, CancellationToken::new()).await;
         let cost = agent.session_cost() + summary_cost.load(Ordering::Relaxed);

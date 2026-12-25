@@ -22,7 +22,7 @@ pub use ledger::{
 };
 pub use spill::{DirSpill, MemSpill, SpillHandle, SpillStore, find_spill, spill_path};
 pub use summary::{
-    Decision, FakeSummarizer, GOAL_MAX_CHARS, ITEM_CHARS, SECTION_KEEP, StructuredSummary,
-    Summarizer,
+    BudgetLeftFn, Decision, FakeSummarizer, GOAL_MAX_CHARS, ITEM_CHARS, SECTION_KEEP,
+    StructuredSummary, Summarizer,
 };
 pub use tokens::{Heuristic, Recalibrate, TokenCounter};

@@ -334,19 +334,17 @@ async fn the_budget_is_a_share_of_what_the_parent_has_left() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_child_over_its_budget_stops_with_its_partial_text() {
     let rig = Rig::new(TeamPolicy::default());
-    rig.factory.plan(
-        "costly",
-        vec![
-            call(
-                "partial finding: a.rs looks relevant",
-                &[("r1", "read", json!({"path": "a.rs"}))],
-            ),
-            say("never reached"),
-        ],
-        Duration::ZERO,
+    // The first call fits the pre-call check on $0.05, and its reply is
+    // billed past the allowance it was capped to: the after-call stop.
+    let mut first = call(
+        "partial finding: a.rs looks relevant",
+        &[("r1", "read", json!({"path": "a.rs"}))],
     );
+    first.usage.output = 50_000;
+    rig.factory
+        .plan("costly", vec![first, say("never reached")], Duration::ZERO);
     let mut i = input("costly");
-    i.budget_usd = Some(0.000_001);
+    i.budget_usd = Some(0.05);
     let c = rig.team.spawn(i, &view(&rig, 0, None)).unwrap();
     // By name: it may already have stopped before the wait begins.
     let rows = rig.team.wait(std::slice::from_ref(&c.name), &go()).await;
@@ -1207,6 +1205,111 @@ async fn agent_wait_gives_up_after_its_timeout_with_a_still_running_result() {
     assert!(started.elapsed() >= Duration::from_secs(5));
     assert!(!waited.starts_with("error"), "{waited}");
     let _ = report;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_live_childs_unspent_share_is_reserved() {
+    // What a live child still holds is not the parent's to spend.
+    let rig = Rig::new(TeamPolicy::default());
+    let reached = Arc::new(tokio::sync::Barrier::new(2));
+    let released = Arc::new(tokio::sync::Barrier::new(2));
+    rig.factory.plan_with(
+        "work",
+        Plan {
+            replies: vec![
+                call("", &[("c1", "read", json!({"path": "nothing.txt"}))]),
+                say("done"),
+            ],
+            hold: Some((reached.clone(), released.clone())),
+            ..Plan::default()
+        },
+    );
+    assert_eq!(rig.team.children_reserved(), 0);
+    let p = view(&rig, 0, Some(1_000_000));
+    let m = rig.team.spawn(input("work"), &p).unwrap();
+    tokio::time::timeout(Duration::from_secs(20), reached.wait())
+        .await
+        .expect("the child's first call within 20 s");
+    let share = rig.factory.specs()[0].budget_micro_usd.unwrap();
+    let spent = rig.team.children_cost();
+    assert_eq!(rig.team.children_reserved(), share - spent);
+    released.wait().await;
+    tokio::time::timeout(
+        Duration::from_secs(20),
+        rig.team.wait(std::slice::from_ref(&m.name), &go()),
+    )
+    .await
+    .expect("the child ends within 20 s");
+    assert_eq!(
+        rig.team.children_reserved(),
+        0,
+        "a finished child holds nothing"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_childs_own_room_counts_what_its_children_hold_and_spent() {
+    // Depth 2: a child's outside spend is its own children's, so its cap
+    // check counts what they spent and still hold.
+    let rig = Rig::new(TeamPolicy::default());
+    let held = |t: &str| {
+        let reached = Arc::new(tokio::sync::Barrier::new(2));
+        let released = Arc::new(tokio::sync::Barrier::new(2));
+        rig.factory.plan_with(
+            t,
+            Plan {
+                replies: vec![
+                    call("", &[("c1", "read", json!({"path": "nothing.txt"}))]),
+                    say("done"),
+                ],
+                hold: Some((reached.clone(), released.clone())),
+                ..Plan::default()
+            },
+        );
+        (reached, released)
+    };
+    let (a_in, a_out) = held("a");
+    let (b_in, b_out) = held("b");
+    let a = rig
+        .team
+        .spawn(input("a"), &view(&rig, 0, Some(1_000_000)))
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(20), a_in.wait())
+        .await
+        .expect("a's first call within 20 s");
+    let a_share = rig.factory.specs()[0].budget_micro_usd.unwrap();
+    let under_a = ParentView {
+        id: a.id,
+        gate: Some(Arc::new(govrun_govern::Gate::new(
+            govrun_govern::Policy::default(),
+            govrun_govern::Mode::Observe,
+            &rig.ws,
+            a.id,
+            Box::new(govrun_govern::VecSink::default()),
+        ))),
+        ..view(&rig, 1, Some(a_share))
+    };
+    rig.team.spawn(input("b"), &under_a).unwrap();
+    tokio::time::timeout(Duration::from_secs(20), b_in.wait())
+        .await
+        .expect("b's first call within 20 s");
+    let b_share = rig.factory.specs()[1].budget_micro_usd.unwrap();
+    let o = rig.team.outside_spend_for(a.id);
+    let (children, reserved) = ((o.children)(), (o.reserved)());
+    assert!(children > 0, "b's first call is a's children's spend");
+    assert_eq!(children + reserved, b_share, "b's share, spent or held");
+    assert_eq!((o.other)(), 0);
+    // The top agent's view: a's share, spent or held, at any depth.
+    assert_eq!(
+        rig.team.children_reserved() + rig.team.children_cost(),
+        a_share
+    );
+    b_out.wait().await;
+    a_out.wait().await;
+    tokio::time::timeout(Duration::from_secs(20), rig.team.wait(&[], &go()))
+        .await
+        .expect("both end within 20 s");
+    assert_eq!((rig.team.outside_spend_for(a.id).reserved)(), 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]

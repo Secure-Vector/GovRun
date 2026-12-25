@@ -62,6 +62,7 @@
 - Running a script written this session asks every time, as before. A script run through another spelling of its path (a link, `/private/var` for `/var`, a short name on Windows) is now recognised and asks too.
 - Tool calls to an MCP server read apart from GovRun's own tools: `mcp <server> · <tool>` in the governance section, the timeline, the receipt and the ask. The Tool Calls header counts them: `Tool Calls (12 · 5 external)`.
 - An ask says why it asked on its live line (`ask · bash · rm -rf build · policy rule 2: deletes`).
+- The session budget is checked before each call, so a call is capped or not sent when it could pass the limit. This covers summaries, retries after a usage-limit wait and the shares running subagents still hold.
 
 ## 0.1.0
 

@@ -4,7 +4,9 @@
 use std::sync::Mutex;
 
 use govrun_core::EventKind;
-use govrun_learn::{DEEP_PATH, DEEP_SOURCE, Finding, FindingKind, Proposal, Report, deep};
+use govrun_learn::{
+    DEEP_PATH, DEEP_SOURCE, Finding, FindingKind, Proposal, Report, deep, deep_within,
+};
 use govrun_provider::{
     Block, Catalog, ModelInfo, Provider, ProviderError, Request, Response, StopReason, StreamSink,
     Usage,
@@ -147,4 +149,61 @@ async fn deep_makes_no_call_on_an_empty_report_and_reports_a_failed_call() {
         .await
         .unwrap_err();
     assert!(none.events.is_empty());
+}
+
+#[tokio::test]
+async fn deep_is_not_sent_when_it_could_pass_the_budget() {
+    let ws = tempfile::tempdir().unwrap();
+    let p = Scripted {
+        model: model(),
+        answer: Ok("never".into()),
+        seen: Mutex::new(Vec::new()),
+    };
+    let e = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        deep_within(ws.path(), &report(), &p, &model(), Some((10, 4_000_000))),
+    )
+    .await
+    .expect("within 20 s")
+    .unwrap_err();
+    assert!(p.seen.lock().unwrap().is_empty(), "the call was sent");
+    assert_eq!(
+        e.message,
+        "budget: the next call could pass $4.00 · stopped before sending it"
+    );
+    assert!(e.events.is_empty());
+    assert_eq!(e.cost_micro_usd, 0);
+    assert!(!ws.path().join(DEEP_PATH).exists());
+}
+
+#[tokio::test]
+async fn deep_reply_is_capped_to_what_is_left() {
+    let ws = tempfile::tempdir().unwrap();
+    let p = Scripted {
+        model: model(),
+        answer: Ok("1. accept finding 1".into()),
+        seen: Mutex::new(Vec::new()),
+    };
+    // A few hundred input tokens; a 2k reply at $10/M is $0.02: $0.012
+    // left caps it.
+    tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        deep_within(
+            ws.path(),
+            &report(),
+            &p,
+            &model(),
+            Some((12_000, 4_000_000)),
+        ),
+    )
+    .await
+    .expect("within 20 s")
+    .unwrap();
+    let sent = p.seen.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1);
+    assert!(
+        sent[0].max_output < 2_000 && sent[0].max_output >= 256,
+        "{}",
+        sent[0].max_output
+    );
 }

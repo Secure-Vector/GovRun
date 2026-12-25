@@ -347,10 +347,12 @@ async fn budget_stops_before_the_next_tool_runs() {
         "",
         &[("w1", "write", json!({"path": "b.txt", "content": "x"}))],
     );
-    first.usage = usage(1_000);
+    // $0.05 billed against $0.02: the input fits the pre-call check, the
+    // reply is billed past the allowance it was capped to.
+    first.usage = usage(5_000);
     let rig = Rig::new(vec![Ok(first)]);
     let mut agent = rig.agent(Setup {
-        cfg: Box::new(|c| c.max_cost_micro_usd = Some(1)),
+        cfg: Box::new(|c| c.max_cost_micro_usd = Some(20_000)),
         ..Setup::default()
     });
     let r = agent.run_turn("write", go()).await.unwrap();

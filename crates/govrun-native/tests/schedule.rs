@@ -681,9 +681,12 @@ fn with_no_budget_the_confirmation_says_so_and_session_end_drops_the_schedules()
 fn a_scheduled_turn_that_did_not_start_leaves_schedule_done_unoffered() {
     let r = rig();
     let mut h = harness(&r, vec![text("spent"), text("typed")], false);
-    slash(&mut h, "/budget 0.000001");
+    // Spend first, then set a budget below what was spent: the budget is
+    // reached before the scheduled turn (a budget set first stops the
+    // first call before it is sent).
     h.act(PaneAction::Submit("spend it".into()));
     h.settle(WAIT);
+    slash(&mut h, "/budget 0.000001");
     slash(&mut h, "/schedule-task in 5s look");
     later(&mut h, 5);
     let n = calls(&r);

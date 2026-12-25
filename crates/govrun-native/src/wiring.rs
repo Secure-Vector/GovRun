@@ -1373,6 +1373,7 @@ pub fn build(input: BuildInput) -> Result<Built, String> {
                 cancel: cancel.clone(),
                 observer: observer.clone(),
                 timeout,
+                budget_left: Arc::default(),
             }) as Arc<dyn Summarizer + Send + Sync>
         })
     };
@@ -1465,6 +1466,9 @@ pub struct ProviderSummarizer {
     pub cancel: Arc<Mutex<CancellationToken>>,
     pub observer: Arc<dyn TurnObserver>,
     pub timeout: Duration,
+    /// What the session may still spend, set by the agent
+    /// ([`Summarizer::set_budget_left`]); unset means no limit is known.
+    pub budget_left: Arc<Mutex<Option<govrun_context::BudgetLeftFn>>>,
 }
 
 const SUMMARY_INSTRUCTIONS: &str = "Summarize the conversation entries below for a coding agent that will continue the work. \
@@ -1479,6 +1483,8 @@ enum Fallback {
     TimedOut,
     Cancelled,
     Failed,
+    /// The call could pass the budget: not sent.
+    Budget,
 }
 
 impl ProviderSummarizer {
@@ -1502,6 +1508,29 @@ impl ProviderSummarizer {
         }
         let estimate = govrun_context::TokenCounter::count(&Heuristic, SUMMARY_INSTRUCTIONS)
             .saturating_add(govrun_context::TokenCounter::count(&Heuristic, &body));
+        // The agent's pre-call check: never a summary that could pass the
+        // budget; its reply is capped to what is left.
+        let mut max_output = self.model.clamp_output(SUMMARY_MAX_OUTPUT);
+        let left = self
+            .budget_left
+            .lock()
+            .ok()
+            .and_then(|f| f.clone())
+            .and_then(|f| f());
+        if let Some(left) = left {
+            // An uncalibrated count: the wider margin.
+            match govrun_agent::afford_with_margin(
+                &self.model,
+                estimate,
+                max_output,
+                left,
+                govrun_agent::OUTPUT_FLOOR,
+                125,
+            ) {
+                govrun_agent::Afford::Send(n) => max_output = n,
+                govrun_agent::Afford::Stop => return Err(Fallback::Budget),
+            }
+        }
         let req = Request {
             system: vec![SystemBlock {
                 text: SUMMARY_INSTRUCTIONS.to_string(),
@@ -1510,7 +1539,7 @@ impl ProviderSummarizer {
             }],
             messages: vec![Message::user_text(body)],
             tools: Vec::new(),
-            max_output: self.model.clamp_output(SUMMARY_MAX_OUTPUT),
+            max_output,
             effort: None,
             deadline: None,
         };
@@ -1594,6 +1623,9 @@ impl Summarizer for ProviderSummarizer {
                     )),
                     Fallback::Cancelled => Some("summarizer cancelled: heuristic summary".into()),
                     Fallback::Failed => Some("summarizer failed: heuristic summary".into()),
+                    Fallback::Budget => Some(
+                        "summarizer: the call could pass the budget · heuristic summary".into(),
+                    ),
                     Fallback::NoRuntime => None,
                 };
                 if let Some(n) = note {
@@ -1601,6 +1633,12 @@ impl Summarizer for ProviderSummarizer {
                 }
                 heuristic_summary(entries, previous)
             }
+        }
+    }
+
+    fn set_budget_left(&self, left: govrun_context::BudgetLeftFn) {
+        if let Ok(mut slot) = self.budget_left.lock() {
+            *slot = Some(left);
         }
     }
 }
@@ -2260,5 +2298,139 @@ mod demote_settings_tests {
         let mut d = Budget::default();
         assert!(demote_settings(&mut d, None, None).is_empty());
         assert_eq!(d.demote_at_pct, 40);
+    }
+}
+
+#[cfg(test)]
+mod summary_budget_tests {
+    use super::*;
+    use govrun_provider::{Response, StopReason, StreamSink, Usage};
+
+    /// A priced provider that records each request and answers with a
+    /// JSON summary using the whole reply allowance it was given.
+    struct Priced {
+        model: ModelInfo,
+        sent: Mutex<Vec<u32>>,
+    }
+
+    #[async_trait::async_trait]
+    impl Provider for Priced {
+        fn model(&self) -> &ModelInfo {
+            &self.model
+        }
+        async fn complete(
+            &self,
+            req: &Request,
+            _sink: &mut dyn StreamSink,
+        ) -> Result<Response, govrun_provider::ProviderError> {
+            self.sent.lock().unwrap().push(req.max_output);
+            Ok(Response {
+                usage_reported: true,
+                blocks: vec![Block::Text(r#"{"goal":"model summary","done":[],"in_progress":[],"decisions":[],"files_touched":[],"open_items":[],"verified_commands":[]}"#.into())],
+                stop: StopReason::EndTurn,
+                usage: Usage {
+                    input: 100,
+                    output: req.max_output,
+                    cache_read: 0,
+                    cache_write: 0,
+                },
+                model: self.model.id.clone(),
+            })
+        }
+    }
+
+    fn summarizer(left: u64) -> (Arc<Priced>, ProviderSummarizer, Arc<AtomicU64>) {
+        let model = Catalog::bundled().get("claude-sonnet-5").unwrap().clone();
+        let provider = Arc::new(Priced {
+            model: model.clone(),
+            sent: Mutex::new(Vec::new()),
+        });
+        let dir = std::env::temp_dir();
+        let gate = Arc::new(Gate::new(
+            Policy::default(),
+            Mode::Observe,
+            dir,
+            Uuid::new_v4(),
+            Box::new(govrun_govern::VecSink::default()),
+        ));
+        let cost = Arc::new(AtomicU64::new(0));
+        let s = ProviderSummarizer {
+            provider: provider.clone(),
+            model,
+            gate,
+            cost: cost.clone(),
+            cancel: Arc::new(Mutex::new(CancellationToken::new())),
+            observer: Arc::new(govrun_agent::NullObserver),
+            timeout: Duration::from_secs(20),
+            budget_left: Arc::default(),
+        };
+        s.set_budget_left(Arc::new(move || Some(left)));
+        (provider, s, cost)
+    }
+
+    fn entries() -> Ledger {
+        let mut l = Ledger::new(Budget::default(), Heuristic);
+        l.push(
+            Layer::RecentWindow,
+            EntryKind::UserTurn,
+            "fix the login bug ".repeat(200),
+            None,
+        );
+        l
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_summary_that_could_pass_the_budget_is_not_sent() {
+        let (provider, s, cost) = summarizer(10);
+        let l = entries();
+        let es: Vec<&Entry> = l.entries().iter().collect();
+        let out = s.summarize(&es, None);
+        assert!(
+            provider.sent.lock().unwrap().is_empty(),
+            "the summary call was sent"
+        );
+        assert_eq!(out, heuristic_summary(&es, None));
+        assert_eq!(cost.load(Ordering::Relaxed), 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_summary_estimate_gets_the_uncalibrated_margin() {
+        let l = entries();
+        let es: Vec<&Entry> = l.entries().iter().collect();
+        let body: String = es
+            .iter()
+            .map(|e| format!("[{:?}] {}\n", e.kind, e.text))
+            .collect();
+        let est = u64::from(
+            govrun_context::TokenCounter::count(&Heuristic, SUMMARY_INSTRUCTIONS)
+                + govrun_context::TokenCounter::count(&Heuristic, &body),
+        );
+        // Enough for the input at +10 % and a 256-token reply ($2.50/M
+        // in, $10/M out), not at +25 %.
+        let at_110 = (est * 110).div_ceil(100) * 5 / 2 + 1;
+        let left = at_110 + 2_560;
+        assert!((est * 125).div_ceil(100) * 5 / 2 + 2_560 > left);
+        let (provider, s, _) = summarizer(left);
+        let _ = s.summarize(&es, None);
+        assert!(
+            provider.sent.lock().unwrap().is_empty(),
+            "sent with only a 10 % margin"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_summary_reply_is_capped_to_what_is_left() {
+        // Input ~1k tokens at $2.50/M plus 25 % (~3.5k micro-USD); 800
+        // reply tokens at $10/M would be 8k: 9k left caps the reply.
+        let left = 9_000;
+        let (provider, s, cost) = summarizer(left);
+        let l = entries();
+        let es: Vec<&Entry> = l.entries().iter().collect();
+        let out = s.summarize(&es, None);
+        let sent = provider.sent.lock().unwrap().clone();
+        assert_eq!(sent.len(), 1);
+        assert!(sent[0] < SUMMARY_MAX_OUTPUT, "not capped: {}", sent[0]);
+        assert_eq!(out.goal, "model summary");
+        assert!(cost.load(Ordering::Relaxed) <= left);
     }
 }

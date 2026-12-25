@@ -228,7 +228,7 @@ pub const BUDGET_ERROR: &str = "budget";
 /// What the caps do not see: the call that crosses a cap still completes
 /// (so the run can pass it by that one call), and provider retries and
 /// calls that fail mid-stream are not counted.
-pub const CAP_NOTE: &str = "a cap can be passed by at most one call; retries and calls that fail mid-stream are not counted";
+pub const CAP_NOTE: &str = "the spend cap is checked before each call; retries and calls that fail mid-stream are not counted";
 
 /// A cap on the whole bench run (`--max-cost`, `--max-calls`): the spend
 /// and the provider requests of every task so far, against the caps.
@@ -237,6 +237,9 @@ pub struct SpendCap {
     pub max_cost_micro: Option<u64>,
     pub max_calls: Option<u32>,
     spent: Mutex<(u64, u32)>,
+    /// Set when the agent stopped a turn because its next call could pass
+    /// what is left: the cap is spent for every later run.
+    exhausted: std::sync::atomic::AtomicBool,
 }
 
 impl SpendCap {
@@ -247,6 +250,7 @@ impl SpendCap {
                 max_cost_micro,
                 max_calls,
                 spent: Mutex::new((0, 0)),
+                exhausted: std::sync::atomic::AtomicBool::new(false),
             })
         })
     }
@@ -264,10 +268,18 @@ impl SpendCap {
     /// True once the run's spend or its requests reached a cap.
     pub fn reached(&self) -> bool {
         let (cost, calls) = self.spent();
-        self.max_cost_micro.is_some_and(|m| cost >= m) || self.max_calls.is_some_and(|m| calls >= m)
+        self.exhausted.load(std::sync::atomic::Ordering::Relaxed)
+            || self.max_cost_micro.is_some_and(|m| cost >= m)
+            || self.max_calls.is_some_and(|m| calls >= m)
     }
 
     /// What is left of the spend cap, for the agent's own budget stop.
+    /// The agent would not send its next call within what is left.
+    fn exhaust(&self) {
+        self.exhausted
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
     fn cost_left(&self) -> Option<u64> {
         self.max_cost_micro
             .map(|m| m.saturating_sub(self.spent().0))
@@ -278,7 +290,9 @@ impl SpendCap {
     pub fn stop_line(&self, ran: usize) -> String {
         let (cost, _) = self.spent();
         let which = match self.max_cost_micro {
-            Some(m) if cost >= m => format!("the spend cap {}", govrun_core::money::usd_text(m)),
+            Some(m) if cost >= m || self.exhausted.load(std::sync::atomic::Ordering::Relaxed) => {
+                format!("the spend cap {}", govrun_core::money::usd_text(m))
+            }
             _ => format!("the call cap {}", self.max_calls.unwrap_or(0)),
         };
         let noun = if ran == 1 { "run" } else { "runs" };
@@ -1524,6 +1538,11 @@ async fn drive_in(
         row.turns += 1;
         let report = report?;
         row.tool_calls += report.tool_calls;
+        // A budget stop is the cap: the agent's budget is what the cap
+        // left, so its next call could have passed the cap.
+        if let (govrun_agent::StopCause::Budget, Some(c)) = (report.stop, env.cap.as_ref()) {
+            c.exhaust();
+        }
         if env.cap.as_ref().is_some_and(|c| c.reached()) {
             // Checked once more below: a task that passed at the cap keeps
             // its pass.
@@ -2798,13 +2817,15 @@ mod tests {
         // at the same time in this process.
         task.name = "fix-bug-cap".into();
         let configs = [BenchConfig::Baseline, BenchConfig::Full];
-        // The first call costs 2 400 micro-dollars: a spend cap of $0.002
-        // is reached by it, and so is a call cap of 1.
+        // The first call costs 2 400 micro-dollars. A spend cap of $0.014
+        // covers the first call's worst case but not the second's after
+        // it (the agent stops before sending it); a call cap of 1 is
+        // reached by the first call.
         for (cost, calls, line) in [
             (
-                Some(2_000u64),
+                Some(14_000u64),
                 None,
-                "stopped at the spend cap $0.0020 after 1 run",
+                "stopped at the spend cap $0.01 after 1 run",
             ),
             (None, Some(1u32), "stopped at the call cap 1 after 1 run"),
         ] {

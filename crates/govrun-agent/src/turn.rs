@@ -186,6 +186,8 @@ struct Turn {
     images: u32,
     /// A provider "prompt too long" was already answered with a refit.
     overflow_retried: bool,
+    /// The pre-call budget check stopped the turn and said so.
+    budget_noted: bool,
     /// A behaviour rule's word for the next call's row (`error ·
     /// phantom-path`), set once the call ran.
     row_tag: Option<&'static str>,
@@ -271,7 +273,77 @@ pub(crate) const DEMOTE_BATCH_TOKENS: u32 = govrun_context::DEMOTE_BATCH_TOKENS;
 const LEGEND_MIN_WINDOW: u32 = 8_192;
 
 /// Output tokens a request must leave room for, at least.
-pub(crate) const OUTPUT_FLOOR: u32 = 256;
+pub const OUTPUT_FLOOR: u32 = 256;
+
+/// The pre-call budget check's verdict: send with this reply allowance,
+/// or stop before sending.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Afford {
+    Send(u32),
+    Stop,
+}
+
+/// Whether a call of `input_tokens` (our estimate) asking for up to
+/// `max_output` reply tokens fits in `remaining` micro-USD on model `m`,
+/// at its worst: the estimate plus 10 % (it can undercount), at the
+/// higher of the uncached and the cache-write input price. The reply
+/// allowance is cut to what is left after the input; below `floor` (and
+/// below what was asked) the call is not worth sending, and below the
+/// provider's own minimum ([`ModelInfo::min_output`]) it would not be
+/// kept. A model with no price is never stopped or capped.
+pub fn afford(
+    m: &ModelInfo,
+    input_tokens: u32,
+    max_output: u32,
+    remaining: u64,
+    floor: u32,
+) -> Afford {
+    afford_with_margin(m, input_tokens, max_output, remaining, floor, 110)
+}
+
+/// [`afford`] with the input estimate raised by `margin_pct` percent
+/// instead of 110: 125 for a count no provider has calibrated (the
+/// summarizer's and `/learn deep`'s heuristic counts).
+pub fn afford_with_margin(
+    m: &ModelInfo,
+    input_tokens: u32,
+    max_output: u32,
+    remaining: u64,
+    floor: u32,
+    margin_pct: u64,
+) -> Afford {
+    let in_price = m.input_per_mtok.max(m.cache_write_per_mtok).max(0.0);
+    let out_price = m.output_per_mtok.max(0.0);
+    if in_price == 0.0 && out_price == 0.0 {
+        return Afford::Send(max_output);
+    }
+    // tokens * (USD per million tokens) is micro-USD; `as` saturates.
+    let worst_tokens = u64::from(input_tokens)
+        .saturating_mul(margin_pct.max(100))
+        .saturating_add(99)
+        / 100;
+    let input_cost = (worst_tokens as f64 * in_price).ceil() as u64;
+    if in_price > 0.0 && input_cost >= remaining {
+        return Afford::Stop;
+    }
+    let left = remaining.saturating_sub(input_cost);
+    if out_price == 0.0 {
+        return Afford::Send(max_output);
+    }
+    // The provider may send more than asked (a Responses model's raised
+    // cap): what it sends is what can be billed.
+    let min = m.min_output();
+    let fits = (left as f64 / out_price).floor();
+    if fits >= f64::from(max_output.max(min)) {
+        return Afford::Send(max_output);
+    }
+    let fits = fits as u32;
+    if fits < floor.max(min) {
+        Afford::Stop
+    } else {
+        Afford::Send(fits)
+    }
+}
 
 /// The smallest window the output floor is enforced for (the smallest
 /// real local-model window).
@@ -433,6 +505,11 @@ impl Agent {
             match self.fitted(req, window, &mut t).await {
                 Ok(r) => req = r,
                 Err(stop) => break stop,
+            }
+            // The spend limit before the call: never send one that could
+            // pass it (its reply allowance is capped to what is left).
+            if let Err(stop) = self.afford_call(&mut req, &mut t) {
+                break stop;
             }
 
             // 3  CALL: one provider call. Rate limits and overload are
@@ -893,7 +970,8 @@ impl Agent {
         );
         let window = (u64::from(self.ledger.budget().window) * 80 / 100) as u32;
         let req = self.compose(t);
-        let req = self.fitted(req, window, t).await?;
+        let mut req = self.fitted(req, window, t).await?;
+        self.afford_call(&mut req, t)?;
         match self.call(&req, t, cancel).await {
             Ok(r) => Ok(r),
             Err(CallFailed::Stop(s)) => Err(s),
@@ -920,6 +998,60 @@ impl Agent {
             .max_cost_micro_usd
             .is_some_and(|max| self.session_cost >= max)
             || self.budget.reached(self.budget_spent()).is_some()
+    }
+
+    /// What may still be spent before the next call, with the limit that
+    /// binds: the agent's own cap or the user's budget, whichever leaves
+    /// less. `None` with no limit.
+    pub(crate) fn call_room(&self) -> Option<(u64, u64)> {
+        (self.room_fn())()
+    }
+
+    /// What may still be spent before the next priced call, with the
+    /// limit that binds (`(remaining, limit)`); `None` with no limit. A
+    /// priced call made for this agent outside its turn (`/learn deep`)
+    /// is checked against it with [`afford`].
+    pub fn budget_room(&self) -> Option<(u64, u64)> {
+        self.call_room()
+    }
+
+    /// The pre-call budget check on a composed request of
+    /// `input_tokens`: the reply allowance capped to what is left, or the
+    /// budget note and `Err` when the call could pass the limit.
+    pub(crate) fn afford_request(&self, input_tokens: u32, max_output: u32) -> Result<u32, String> {
+        let Some((remaining, limit)) = self.call_room() else {
+            return Ok(max_output);
+        };
+        match afford(
+            &self.model,
+            input_tokens,
+            max_output,
+            remaining,
+            OUTPUT_FLOOR,
+        ) {
+            Afford::Send(n) => Ok(n),
+            Afford::Stop => Err(format!(
+                "budget: the next call could pass {} · stopped before sending it",
+                govrun_core::savings::usd2(limit)
+            )),
+        }
+    }
+
+    /// [`Agent::afford_request`] on the turn's request (its estimate is
+    /// the ledger's): caps `req.max_output`, or notes and stops the turn.
+    /// The note stands for the stop: `close` adds no second line.
+    fn afford_call(&mut self, req: &mut Request, t: &mut Turn) -> Result<(), StopCause> {
+        match self.afford_request(t.sent_estimate, req.max_output) {
+            Ok(n) => {
+                req.max_output = n;
+                Ok(())
+            }
+            Err(note) => {
+                self.observer.note(NoteKind::Budget, &note);
+                t.budget_noted = true;
+                Err(StopCause::Budget)
+            }
+        }
     }
 
     /// The user's budget after a priced call: the 80 % line, once per
@@ -1066,11 +1198,14 @@ impl Agent {
         let _ = tokio::task::spawn_blocking(move || gate.model_call_started(in_flight)).await;
         let mut started = Instant::now();
         let mut limit: Option<LimitState> = None;
+        // A retry after a limit wait, re-capped to what is left then.
+        let mut resend: Option<Request> = None;
         let result = loop {
+            let sending = resend.as_ref().unwrap_or(req);
             let r = tokio::select! {
                 biased;
                 _ = cancel.cancelled() => None,
-                r = provider.complete(req, &mut sink) => Some(r),
+                r = provider.complete(sending, &mut sink) => Some(r),
             };
             let Some(r) = r else {
                 // The request went out and nothing came back to price it:
@@ -1108,6 +1243,20 @@ impl Agent {
                                 self.observer.status(self.status_line(t));
                                 return Err(CallFailed::Stop(StopCause::Budget));
                             }
+                            // The same pre-call check as the first send:
+                            // re-capped to what is left now, or not sent.
+                            let mut next = resend.take().unwrap_or_else(|| req.clone());
+                            match self.afford_request(t.sent_estimate, next.max_output) {
+                                Ok(n) => next.max_output = n,
+                                Err(note) => {
+                                    self.observer.limit_wait(None);
+                                    self.observer.note(NoteKind::Budget, &note);
+                                    t.budget_noted = true;
+                                    self.observer.status(self.status_line(t));
+                                    return Err(CallFailed::Stop(StopCause::Budget));
+                                }
+                            }
+                            resend = Some(next);
                             self.observer.call_started();
                             started = Instant::now();
                         }
@@ -3830,6 +3979,8 @@ impl Agent {
         match stop {
             // The context notes were written where the turn ended.
             StopCause::EndTurn | StopCause::ProviderError | StopCause::ContextWindow => {}
+            // The pre-call check's own line already said why.
+            StopCause::Budget if t.budget_noted => {}
             StopCause::Budget | StopCause::MaxToolCalls => self
                 .observer
                 .note(NoteKind::Budget, &format!("turn stopped: {}", stop.word())),
@@ -4349,6 +4500,7 @@ impl Turn {
             cut_input: 0,
             streamed_output: 0,
             overflow_retried: false,
+            budget_noted: false,
             images: 0,
             row_tag: None,
         }
@@ -4913,5 +5065,112 @@ mod tests {
         assert!(!super::is_context_overflow(
             &govrun_provider::ProviderError::Overloaded
         ));
+    }
+
+    fn priced(input: f64, output: f64, cache_write: f64) -> govrun_provider::ModelInfo {
+        let mut m = govrun_provider::Catalog::bundled()
+            .get("claude-sonnet-5")
+            .unwrap()
+            .clone();
+        m.input_per_mtok = input;
+        m.output_per_mtok = output;
+        m.cache_read_per_mtok = input / 10.0;
+        m.cache_write_per_mtok = cache_write;
+        m
+    }
+
+    #[test]
+    fn a_call_is_capped_or_stopped_by_what_is_left() {
+        use super::{Afford, afford};
+        // $2/M in, $2.50/M cache write, $10/M out.
+        let m = priced(2.0, 10.0, 2.5);
+        // 1000 tokens: 1000 * 1.10 * 2.5 = 2750 micro-USD worst case.
+        assert_eq!(afford(&m, 1_000, 16_000, 2_750, 256), Afford::Stop);
+        // 2750 + 100 tokens * 10 = 3750.
+        assert_eq!(afford(&m, 1_000, 16_000, 3_750, 256), Afford::Stop);
+        assert_eq!(
+            afford(&m, 1_000, 16_000, 2_750 + 2_560, 256),
+            Afford::Send(256)
+        );
+        assert_eq!(
+            afford(&m, 1_000, 16_000, 2_750 + 5_009, 256),
+            Afford::Send(500)
+        );
+        assert_eq!(
+            afford(&m, 1_000, 16_000, u64::MAX, 256),
+            Afford::Send(16_000)
+        );
+        // A reply already below the floor that fits is sent as is.
+        assert_eq!(
+            afford(&m, 1_000, 100, 2_750 + 1_000, 256),
+            Afford::Send(100)
+        );
+        // The uncached price binds when it is the higher one; the 10 %
+        // margin rounds up to whole tokens (1 token counts as 2).
+        let m = priced(3.0, 15.0, 0.0);
+        assert_eq!(afford(&m, 1, 16_000, 6, 1), Afford::Stop);
+        assert_eq!(afford(&m, 1, 16_000, 6 + 15, 1), Afford::Send(1));
+        // No price: never stopped or capped.
+        let free = priced(0.0, 0.0, 0.0);
+        assert_eq!(
+            afford(&free, 1_000_000, 16_000, 0, 256),
+            Afford::Send(16_000)
+        );
+        // Priced input, free output: only the input is checked.
+        let m = priced(2.0, 0.0, 0.0);
+        assert_eq!(afford(&m, 1_000, 16_000, 2_201, 256), Afford::Send(16_000));
+        assert_eq!(
+            afford(&m, u32::MAX, 16_000, u64::MAX - 1, 256),
+            Afford::Send(16_000)
+        );
+    }
+
+    #[test]
+    fn a_cap_under_the_providers_minimum_is_not_sent() {
+        use super::{Afford, afford};
+        let mut m = govrun_provider::Catalog::bundled()
+            .iter()
+            .find(|m| m.uses_responses())
+            .unwrap()
+            .clone();
+        m.input_per_mtok = 2.0;
+        m.output_per_mtok = 10.0;
+        m.cache_read_per_mtok = 0.2;
+        m.cache_write_per_mtok = 0.0;
+        let min = u64::from(m.min_output());
+        assert!(min > 16_000);
+        // 1000 tokens: 2200 micro-USD of input; the provider sends at
+        // least `min` reply tokens whatever is asked.
+        assert_eq!(
+            afford(&m, 1_000, 16_000, 2_200 + 10 * min, 256),
+            Afford::Send(16_000)
+        );
+        assert_eq!(
+            afford(&m, 1_000, 16_000, 2_200 + 10 * min - 10, 256),
+            Afford::Stop
+        );
+        assert_eq!(
+            afford(&m, 1_000, 16_000, 2_200 + 10 * 16_000, 256),
+            Afford::Stop
+        );
+    }
+
+    #[test]
+    fn an_uncalibrated_estimate_gets_a_wider_margin() {
+        use super::{Afford, afford_with_margin};
+        let m = priced(2.0, 10.0, 2.5);
+        // 1000 tokens at 125 %: 1250 * 2.5 = 3125 micro-USD.
+        assert_eq!(
+            afford_with_margin(&m, 1_000, 16_000, 3_125, 256, 125),
+            Afford::Stop
+        );
+        assert_eq!(
+            afford_with_margin(&m, 1_000, 16_000, 3_125 + 2_560, 256, 125),
+            Afford::Send(256)
+        );
+        assert_eq!(
+            afford_with_margin(&m, 1_000, 16_000, 2_750 + 2_560, 256, 110),
+            Afford::Send(256)
+        );
     }
 }

@@ -777,6 +777,7 @@ async fn the_soft_cap_summarizers_spend_is_in_the_replayed_cost() {
     agent.set_outside_spend(govrun_agent::OutsideSpend {
         other: Arc::new(move || seen.load(std::sync::atomic::Ordering::Relaxed)),
         children: Arc::new(|| 0),
+        reserved: Arc::new(|| 0),
     });
     agent.set_soft_cap(20).unwrap();
     for t in 1..=8 {
