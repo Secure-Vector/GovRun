@@ -191,18 +191,20 @@ def spend_cap(suite, sb):
     if price is None:
         suite.check("e11.harness.spend-cap", False, note="no price for the model in `govrun models`")
         return
-    # Sized from the catalog price: each call costs about $0.006, so the
-    # $0.01 limit is crossed by exactly the second call.
-    usage = {"in": round(0.004 / price[0] * 1e6), "out": round(0.002 / price[1] * 1e6)}
+    # Sized from the catalog price: each call costs about $0.05, so the
+    # $0.10 limit is reached by exactly the second call. (The budget is
+    # checked before each call too: a limit under the first prompt's worst
+    # case would send nothing.)
+    usage = {"in": round(0.03 / price[0] * 1e6), "out": round(0.02 / price[1] * 1e6)}
     turns = [{"text": f"Step {i}.", "usage": usage, "tools": [{"name": "bash", "input": {"command": "ls"}}]}
              for i in range(3)] + [{"text": "Done.", "usage": {"in": 100, "out": 10}}]
     per_call = (usage["in"] * price[0] + usage["out"] * price[1]) / 1e6
     want, spent = 0, 0.0
-    while spent < 0.01 and want < len(turns):
+    while spent < 0.0999 and want < len(turns):
         spent += per_call
         want += 1
     sb.fake.reset(turns)
-    saved = set_user_config(sb, "[budget]\nsession_usd = 0.01\n")
+    saved = set_user_config(sb, "[budget]\nsession_usd = 0.10\n")
     d = sb.harness("--plain", out=os.path.join(suite.dir, "spend-cap"))
     try:
         turn(d, "keep working", done="budget reached", secs=20)
@@ -212,8 +214,8 @@ def spend_cap(suite, sb):
         leave(d)
         restore_user_config(sb, saved)
     calls = len(sb.fake.calls)
-    suite.check("e11.harness.spend-cap", "budget reached" in text and "$0.01 this session" in text and calls == want, snap,
-                note=f"{calls} model calls, the limit is crossed by call {want} (${per_call:.4f} each)")
+    suite.check("e11.harness.spend-cap", "budget reached" in text and "$0.10 this session" in text and calls == want, snap,
+                note=f"{calls} model calls, the limit is reached by call {want} (${per_call:.4f} each)")
 
 
 def bench(suite, sb):
