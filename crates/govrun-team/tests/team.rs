@@ -1313,6 +1313,85 @@ async fn a_childs_own_room_counts_what_its_children_hold_and_spent() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn rows_are_pruned_leaves_first_so_a_live_members_figure_holds() {
+    // Live P, its finished child X, X's finished child Y: X is older than
+    // Y, but Y goes first, so P's figure never loses Y's spend.
+    let rig = Rig::new(TeamPolicy::default());
+    let hold = |t: &str| {
+        let reached = Arc::new(tokio::sync::Barrier::new(2));
+        let released = Arc::new(tokio::sync::Barrier::new(2));
+        rig.factory.plan_with(
+            t,
+            Plan {
+                replies: vec![
+                    call("", &[("c1", "read", json!({"path": "nothing.txt"}))]),
+                    say("done"),
+                ],
+                hold: Some((reached.clone(), released.clone())),
+                ..Plan::default()
+            },
+        );
+        (reached, released)
+    };
+    let under = |id: uuid::Uuid, depth: u8| ParentView {
+        id,
+        gate: Some(Arc::new(govrun_govern::Gate::new(
+            govrun_govern::Policy::default(),
+            govrun_govern::Mode::Observe,
+            &rig.ws,
+            id,
+            Box::new(govrun_govern::VecSink::default()),
+        ))),
+        ..view(&rig, depth, None)
+    };
+    let wait20 = Duration::from_secs(20);
+    let (p_in, p_out) = hold("p");
+    let (x_in, x_out) = hold("x");
+    let p = rig
+        .team
+        .spawn(input("p"), &view(&rig, 0, Some(1_000_000)))
+        .unwrap();
+    tokio::time::timeout(wait20, p_in.wait())
+        .await
+        .expect("p within 20 s");
+    let x = rig.team.spawn(input("x"), &under(p.id, 1)).unwrap();
+    tokio::time::timeout(wait20, x_in.wait())
+        .await
+        .expect("x within 20 s");
+    let y = rig.team.spawn(input("y"), &under(x.id, 2)).unwrap();
+    tokio::time::timeout(wait20, rig.team.wait(std::slice::from_ref(&y.name), &go()))
+        .await
+        .expect("y ends within 20 s");
+    x_out.wait().await;
+    tokio::time::timeout(wait20, rig.team.wait(std::slice::from_ref(&x.name), &go()))
+        .await
+        .expect("x ends within 20 s");
+    let o = rig.team.outside_spend_for(p.id);
+    let before = (o.children)();
+    assert!(before > 0);
+    // Fill the list one row at a time; P's figure holds at every step.
+    tokio::time::timeout(wait20, async {
+        while rig.team.get(&x.name).is_some() || rig.team.get(&y.name).is_some() {
+            let m = rig
+                .team
+                .spawn(input("filler"), &view(&rig, 0, None))
+                .unwrap();
+            rig.team.wait(std::slice::from_ref(&m.name), &go()).await;
+            assert_eq!(
+                (o.children)(),
+                before,
+                "x listed: {}, y listed: {}",
+                rig.team.get(&x.name).is_some(),
+                rig.team.get(&y.name).is_some()
+            );
+        }
+    })
+    .await
+    .expect("x and y pruned within 20 s");
+    p_out.wait().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_pruned_grandchilds_spend_stays_in_its_parents_figure() {
     // A running child's finished child is pruned off the list: what it
     // spent still counts against the child, so it is never spent twice.

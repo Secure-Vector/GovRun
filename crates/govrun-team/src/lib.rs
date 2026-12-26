@@ -1693,17 +1693,26 @@ impl Team {
 
     /// Keeps the list bounded: past [`MAX_MEMBERS`] rows, the oldest
     /// finished rows go, collected ones first.
+    /// Rows go leaves first: a row with children still listed stays, so
+    /// a member's subtree walk always reaches every listed descendant
+    /// (each pruned row's spend is kept under its parent). A finished row
+    /// whose descendants are all finished has a finished leaf below it,
+    /// so pruning goes on; when every finished row still has a running
+    /// descendant (or nothing is finished), nothing is prunable and the
+    /// list grows past [`MAX_MEMBERS`] until rows finish, as it does when
+    /// every member is running.
     fn prune(s: &mut TeamState) {
         while s.slots.len() >= MAX_MEMBERS {
+            let parents: std::collections::HashSet<Uuid> =
+                s.slots.iter().filter_map(|x| x.member.parent).collect();
+            let prunable = |x: &Slot| {
+                !x.member.status.is_live() && x.charged && !parents.contains(&x.member.id)
+            };
             let at = s
                 .slots
                 .iter()
-                .position(|x| !x.member.status.is_live() && x.collected && x.charged)
-                .or_else(|| {
-                    s.slots
-                        .iter()
-                        .position(|x| !x.member.status.is_live() && x.charged)
-                });
+                .position(|x| prunable(x) && x.collected)
+                .or_else(|| s.slots.iter().position(prunable));
             match at {
                 Some(i) => {
                     let row = s.slots.remove(i);
