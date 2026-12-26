@@ -521,6 +521,25 @@ pub type Clock = Arc<dyn Fn() -> std::time::Instant + Send + Sync>;
 /// Reads one spend in micro-dollars.
 pub type SpendFn = Arc<dyn Fn() -> u64 + Send + Sync>;
 
+/// What may still be spent, the limit that binds, and which of the
+/// user's limits it is (`None`: the agent's own cap).
+pub(crate) type RoomFn =
+    Arc<dyn Fn() -> Option<(u64, u64, Option<govrun_core::budget::Kind>)> + Send + Sync>;
+
+/// The pre-call stop's note: `budget: the next call could pass $4.00 ·
+/// stopped before sending it`, ending with how to raise the user's limit
+/// when it is the one that binds (not a subagent's share or a run cap).
+pub fn precall_note(limit: u64, kind: Option<govrun_core::budget::Kind>) -> String {
+    let base = format!(
+        "budget: the next call could pass {} · stopped before sending it",
+        govrun_core::money::usd_exact(limit)
+    );
+    match kind {
+        Some(k) => format!("{base} · {}", govrun_core::budget::raise_hint(k)),
+        None => base,
+    }
+}
+
 /// Spend made outside the agent's own model calls that its budget counts.
 #[derive(Clone)]
 pub struct OutsideSpend {
@@ -1116,7 +1135,7 @@ impl Agent {
     /// shares live subagents still hold, whichever leaves less. `None`
     /// with no limit. The pre-call check reads it, and so does the
     /// summarizer (see [`Agent::share_room`]).
-    pub(crate) fn room_fn(&self) -> Arc<dyn Fn() -> Option<(u64, u64)> + Send + Sync> {
+    pub(crate) fn room_fn(&self) -> RoomFn {
         let max = self.cfg.max_cost_micro_usd;
         let live = self.spent_live.clone();
         let shared = self.budget_shared.clone();
@@ -1126,14 +1145,16 @@ impl Agent {
             let (other, children, reserved) = outside
                 .as_ref()
                 .map_or((0, 0, 0), |o| ((o.other)(), (o.children)(), (o.reserved)()));
-            // The own cap covers this agent's children too: their shares
-            // came out of it (spent, or still held).
+            // The own cap covers this agent's children too (their shares
+            // came out of it, spent or still held) and the spend made for
+            // it outside its calls (the summarizer's).
             let own = max.map(|m| {
                 let left = m
                     .saturating_sub(session)
+                    .saturating_sub(other)
                     .saturating_sub(children)
                     .saturating_sub(reserved);
-                (left, m)
+                (left, m, None)
             });
             let b = shared.lock().map(|b| *b).unwrap_or_default();
             let spent = session
@@ -1141,8 +1162,8 @@ impl Agent {
                 .saturating_add(other)
                 .saturating_add(children);
             let user = b
-                .binding(spent)
-                .map(|(left, limit)| (left.saturating_sub(reserved), limit));
+                .binding_kind(spent)
+                .map(|(left, limit, kind)| (left.saturating_sub(reserved), limit, Some(kind)));
             match (own, user) {
                 (Some(o), Some(u)) if u.0 < o.0 => Some(u),
                 (Some(o), _) => Some(o),
@@ -1156,7 +1177,7 @@ impl Agent {
     pub(crate) fn share_room(&self) {
         let room = self.room_fn();
         self.summarizer
-            .set_budget_left(Arc::new(move || room().map(|(left, _)| left)));
+            .set_budget_left(Arc::new(move || room().map(|(left, _, _)| left)));
     }
 
     /// Adds `micro` to the session spend.

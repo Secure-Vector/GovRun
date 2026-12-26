@@ -81,6 +81,14 @@ pub enum Kind {
     Month,
 }
 
+/// How the user raises the `kind` limit, as the budget lines end.
+pub fn raise_hint(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Session => "/budget raises it",
+        Kind::Month => "[budget] month_usd in the config raises it",
+    }
+}
+
 impl Kind {
     fn scope(self) -> &'static str {
         match self {
@@ -196,10 +204,17 @@ impl SpendBudget {
     /// The limit that leaves the least to spend, having spent `spent`, as
     /// `(remaining, limit)`; the session's on a tie, `None` with no limit.
     pub fn binding(&self, spent: u64) -> Option<(u64, u64)> {
-        let s = self.session_limit().map(|l| (l.saturating_sub(spent), l));
+        self.binding_kind(spent).map(|(r, l, _)| (r, l))
+    }
+
+    /// [`SpendBudget::binding`] with which limit it is.
+    pub fn binding_kind(&self, spent: u64) -> Option<(u64, u64, Kind)> {
+        let s = self
+            .session_limit()
+            .map(|l| (l.saturating_sub(spent), l, Kind::Session));
         let m = self
             .month_limit()
-            .map(|l| (l.saturating_sub(self.month_spent(spent)), l));
+            .map(|l| (l.saturating_sub(self.month_spent(spent)), l, Kind::Month));
         match (s, m) {
             (Some(s), Some(m)) if m.0 < s.0 => Some(m),
             (Some(s), _) => Some(s),
@@ -244,10 +259,7 @@ impl SpendBudget {
     /// · /budget raises it`
     pub fn warn_line(&self, kind: Kind, spent: u64) -> String {
         let (s, l) = self.against(kind, spent).unwrap_or((spent, 0));
-        let how = match kind {
-            Kind::Session => "/budget raises it",
-            Kind::Month => "[budget] month_usd in the config raises it",
-        };
+        let how = raise_hint(kind);
         format!(
             "budget: {} of {} {} · the turn stops at the limit · {how}",
             usd2(s),

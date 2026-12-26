@@ -403,6 +403,8 @@ impl TeamState {
         let mut ids = vec![root];
         let mut total = 0u64;
         while let Some(id) = ids.pop() {
+            // Rows pruned off the list under `id` still count.
+            total = total.saturating_add(self.pruned_under.get(&id).copied().unwrap_or(0));
             for x in &self.slots {
                 if x.member.id == id {
                     total = total.saturating_add(x.spent());
@@ -415,13 +417,16 @@ impl TeamState {
         total
     }
 
-    /// What `parent`'s children spent, at any depth (rows still listed).
+    /// What `parent`'s children spent, at any depth (pruned rows too).
     fn descendants_spent(&self, parent: Uuid) -> u64 {
         self.slots
             .iter()
             .filter(|x| x.member.parent == Some(parent))
             .map(|x| self.subtree_spent(x.member.id))
-            .fold(0, u64::saturating_add)
+            .fold(
+                self.pruned_under.get(&parent).copied().unwrap_or(0),
+                u64::saturating_add,
+            )
     }
 
     /// What `parent`'s live children still hold of their shares.
@@ -443,6 +448,9 @@ pub(crate) struct TeamState {
     /// What each parent's finished children spent, in micro-dollars (kept
     /// when their rows are pruned).
     spent: HashMap<Uuid, u64>,
+    /// What rows pruned off the list spent, with their own pruned rows,
+    /// by the parent they were under: a member's figure keeps them.
+    pruned_under: HashMap<Uuid, u64>,
     /// What the rows pruned off the list spent, and how many there were,
     /// so the session total never drops when a row goes.
     pruned_cost: u64,
@@ -1700,6 +1708,11 @@ impl Team {
                 Some(i) => {
                     let row = s.slots.remove(i);
                     s.pruned_cost = s.pruned_cost.saturating_add(row.spent());
+                    let below = s.pruned_under.remove(&row.member.id).unwrap_or(0);
+                    if let Some(parent) = row.member.parent {
+                        let kept = s.pruned_under.entry(parent).or_insert(0);
+                        *kept = kept.saturating_add(row.spent()).saturating_add(below);
+                    }
                     s.pruned_count = s.pruned_count.saturating_add(1);
                     let gone = row.member.id;
                     s.parked.remove(&gone);

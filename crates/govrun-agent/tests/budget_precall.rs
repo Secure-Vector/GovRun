@@ -119,7 +119,7 @@ async fn the_session_budget_stops_a_call_before_it_is_sent() {
     assert!(
         notes
             .iter()
-            .any(|n| n == "budget: the next call could pass $0.01 · stopped before sending it"),
+            .any(|n| n == "budget: the next call could pass $0.01 · stopped before sending it · /budget raises it"),
         "{notes:?}"
     );
 }
@@ -320,4 +320,52 @@ async fn the_own_cap_counts_what_children_spent_and_hold() {
         .unwrap();
     assert_eq!(r.stop, StopCause::Budget);
     assert!(rig.provider.requests().is_empty(), "the call was sent");
+}
+
+/// The own cap (a bench run's cap, a child's share) counts the spend
+/// made for the agent outside its calls: the summarizer's.
+#[tokio::test]
+async fn the_own_cap_counts_the_summarizers_spend() {
+    let rig = Rig::new(vec![Ok(text("never"))]);
+    let mut agent = rig.agent(Setup {
+        cfg: Box::new(|c| c.max_cost_micro_usd = Some(D / 10)),
+        ..Setup::default()
+    });
+    let summaries = Arc::new(AtomicU64::new(0));
+    let s = summaries.clone();
+    agent.set_outside_spend(OutsideSpend {
+        other: Arc::new(move || s.load(Ordering::Relaxed)),
+        children: Arc::new(|| 0),
+        reserved: Arc::new(|| 0),
+    });
+    summaries.store(99_000, Ordering::Relaxed);
+    assert_eq!(agent.budget_room(), Some((1_000, D / 10)));
+}
+
+/// The note names how to raise the limit that binds, as the 80 % warning
+/// does: the month's is in the config.
+#[tokio::test]
+async fn the_month_budget_note_says_where_it_is_raised() {
+    let rig = Rig::new(vec![Ok(text("never"))]);
+    let mut agent = rig.agent(Setup::default());
+    agent.set_spend_budget(SpendBudget::new(
+        Limits {
+            session: Some(D),
+            month: Some(2 * D),
+        },
+        Limits::default(),
+        2 * D - D / 100,
+    ));
+    let big = "word ".repeat(5_000);
+    let r = tokio::time::timeout(WAIT, agent.run_turn(&big, go()))
+        .await
+        .expect("turn within 20 s")
+        .unwrap();
+    assert_eq!(r.stop, StopCause::Budget);
+    let notes = rig.observer.notes(NoteKind::Budget);
+    assert!(
+        notes.iter().any(|n| n
+            == "budget: the next call could pass $2.00 · stopped before sending it · [budget] month_usd in the config raises it"),
+        "{notes:?}"
+    );
 }

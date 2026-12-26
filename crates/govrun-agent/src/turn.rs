@@ -1004,7 +1004,13 @@ impl Agent {
     /// binds: the agent's own cap or the user's budget, whichever leaves
     /// less. `None` with no limit.
     pub(crate) fn call_room(&self) -> Option<(u64, u64)> {
-        (self.room_fn())()
+        (self.room_fn())().map(|(left, limit, _)| (left, limit))
+    }
+
+    /// The note a pre-call stop shows now ([`crate::precall_note`] for
+    /// the limit that binds); `None` with no limit.
+    pub fn budget_stop_note(&self) -> Option<String> {
+        (self.room_fn())().map(|(_, limit, kind)| crate::precall_note(limit, kind))
     }
 
     /// What may still be spent before the next priced call, with the
@@ -1019,7 +1025,7 @@ impl Agent {
     /// `input_tokens`: the reply allowance capped to what is left, or the
     /// budget note and `Err` when the call could pass the limit.
     pub(crate) fn afford_request(&self, input_tokens: u32, max_output: u32) -> Result<u32, String> {
-        let Some((remaining, limit)) = self.call_room() else {
+        let Some((remaining, limit, kind)) = (self.room_fn())() else {
             return Ok(max_output);
         };
         match afford(
@@ -1030,10 +1036,7 @@ impl Agent {
             OUTPUT_FLOOR,
         ) {
             Afford::Send(n) => Ok(n),
-            Afford::Stop => Err(format!(
-                "budget: the next call could pass {} · stopped before sending it",
-                govrun_core::savings::usd2(limit)
-            )),
+            Afford::Stop => Err(crate::precall_note(limit, kind)),
         }
     }
 

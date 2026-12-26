@@ -17,6 +17,20 @@ pub fn usd_text(micro_usd: u64) -> String {
     }
 }
 
+/// A limit in micro-dollars as exact text: at least two decimals, more
+/// only as needed (`$0.05`, `$0.014`, `$4.00`), so a cap reads as set.
+pub fn usd_exact(micro_usd: u64) -> String {
+    let whole = micro_usd / 1_000_000;
+    let frac = format!("{:06}", micro_usd % 1_000_000);
+    let frac = frac.trim_end_matches('0');
+    let frac = if frac.len() < 2 {
+        format!("{frac:0<2}")
+    } else {
+        frac.to_string()
+    };
+    format!("${whole}.{frac}")
+}
+
 /// [`usd_text`] for a spend already in dollars (audit files carry
 /// `cost_usd` as a float); negative or non-finite reads as nothing.
 pub fn usd_text_f64(usd: f64) -> String {
@@ -37,6 +51,16 @@ pub fn micro_of(usd: f64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_limit_reads_exactly() {
+        assert_eq!(usd_exact(14_000), "$0.014");
+        assert_eq!(usd_exact(2_000), "$0.002");
+        assert_eq!(usd_exact(50_000), "$0.05");
+        assert_eq!(usd_exact(4_000_000), "$4.00");
+        assert_eq!(usd_exact(1), "$0.000001");
+        assert_eq!(usd_exact(0), "$0.00");
+    }
 
     #[test]
     fn spend_reads_the_same_everywhere() {

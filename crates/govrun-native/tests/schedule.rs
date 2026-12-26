@@ -425,13 +425,35 @@ fn ctrl_c_pauses_the_schedule_and_resume_starts_it_again() {
 }
 
 #[test]
+fn a_budget_with_no_room_for_the_next_call_pauses_truthfully() {
+    // $0.001 is not reached, but no call fits in it.
+    let r = rig();
+    let mut h = harness(&r, vec![], false);
+    slash(&mut h, "/budget 0.001");
+    slash(&mut h, "/schedule-task every 5s spend");
+    later(&mut h, 5);
+    later(&mut h, 5);
+    assert!(
+        has(
+            &h,
+            "schedule #1 paused · the budget leaves no room for the next call · /budget <usd>, then /schedule-task resume 1"
+        ),
+        "{:#?}",
+        lines(&h)
+    );
+    assert_eq!(calls(&r), 0, "no call was sent");
+}
+
+#[test]
 fn it_pauses_at_the_budget_and_after_three_failed_turns() {
     let r = rig();
     let mut h = harness(&r, vec![], false);
-    slash(&mut h, "/budget 0.000001");
     slash(&mut h, "/schedule-task every 5s spend");
     later(&mut h, 5);
-    // The budget was already reached, or the first turn reached it.
+    // A run has spent; a limit under that spend is reached (a limit
+    // above it that no call fits in pauses with its own words, below).
+    assert!(calls(&r) > 0);
+    slash(&mut h, "/budget 0.000001");
     later(&mut h, 5);
     later(&mut h, 5);
     assert!(

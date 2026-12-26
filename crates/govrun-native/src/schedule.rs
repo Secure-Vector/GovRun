@@ -253,6 +253,9 @@ pub enum End {
     ByYou,
     /// The session budget stopped it.
     Budget,
+    /// The pre-call check stopped it: the next call could pass the
+    /// budget, which is not reached yet.
+    NoRoom,
 }
 
 impl End {
@@ -317,7 +320,7 @@ fn no_such(id: u32) -> String {
 
 /// The line and audit words for pausing `id` for `why`.
 fn paused_outcome(id: u32, why: &str) -> Outcome {
-    let how = if why == BUDGET_WHY {
+    let how = if why == BUDGET_WHY || why == NO_ROOM_WHY {
         format!("/budget <usd>, then /schedule-task resume {id}")
     } else if why.ends_with("its limit") {
         format!("/schedule-task resume {id} runs it again")
@@ -333,6 +336,10 @@ fn paused_outcome(id: u32, why: &str) -> Outcome {
 
 /// Why a schedule paused at the session budget.
 pub const BUDGET_WHY: &str = "session budget reached";
+
+/// Why a schedule paused when the budget, not yet reached, leaves no
+/// room for the next call (the pre-call check stopped the turn).
+pub const NO_ROOM_WHY: &str = "the budget leaves no room for the next call";
 
 impl Book {
     /// Adds a schedule whose first run is `first` from `now`.
@@ -435,11 +442,12 @@ impl Book {
         match end {
             End::Ok => s.fails = 0,
             End::Failed | End::ByYou => s.fails += 1,
-            End::Budget => {}
+            End::Budget | End::NoRoom => {}
         }
         let why = match end {
             End::ByYou => Some("stopped by you".to_string()),
             End::Budget => Some(BUDGET_WHY.to_string()),
+            End::NoRoom => Some(NO_ROOM_WHY.to_string()),
             End::Failed if s.fails >= FAILS_STOP => {
                 Some(format!("{FAILS_STOP} failed turns in a row"))
             }
@@ -798,7 +806,11 @@ impl Harness {
         if self.schedule.running.is_none() {
             return;
         }
-        let end = stop.map_or(End::Failed, |s| End::from_stop(s, self.idle_fired));
+        let mut end = stop.map_or(End::Failed, |s| End::from_stop(s, self.idle_fired));
+        // A budget stop below the limit: the next call did not fit.
+        if end == End::Budget && self.pane.budget_reached_line().is_none() {
+            end = End::NoRoom;
+        }
         let now = self.pane.now();
         let id = self.schedule.running;
         let done = self.schedule_board(false);
@@ -1185,6 +1197,17 @@ mod tests {
             o.line.as_deref(),
             Some(
                 "schedule #1 paused · session budget reached · /budget <usd>, then /schedule-task resume 1"
+            )
+        );
+        // Only the pre-call check stopped it: the limit is not reached.
+        let mut b = Book::default();
+        add(&mut b, "every 5s x", t0);
+        b.start(1);
+        let o = b.end(End::NoRoom, t0).unwrap();
+        assert_eq!(
+            o.line.as_deref(),
+            Some(
+                "schedule #1 paused · the budget leaves no room for the next call · /budget <usd>, then /schedule-task resume 1"
             )
         );
         let mut b = Book::default();

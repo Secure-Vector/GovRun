@@ -291,7 +291,7 @@ impl SpendCap {
         let (cost, _) = self.spent();
         let which = match self.max_cost_micro {
             Some(m) if cost >= m || self.exhausted.load(std::sync::atomic::Ordering::Relaxed) => {
-                format!("the spend cap {}", govrun_core::money::usd_text(m))
+                format!("the spend cap {}", govrun_core::money::usd_exact(m))
             }
             _ => format!("the call cap {}", self.max_calls.unwrap_or(0)),
         };
@@ -1419,6 +1419,18 @@ async fn drive(
     out
 }
 
+/// The spend a bench agent's cap counts outside its own calls: the
+/// summarizer's (and decision calls') this run. No team in the bench.
+fn cap_outside_spend(
+    summary_cost: Arc<std::sync::atomic::AtomicU64>,
+) -> govrun_agent::OutsideSpend {
+    govrun_agent::OutsideSpend {
+        other: Arc::new(move || summary_cost.load(std::sync::atomic::Ordering::Relaxed)),
+        children: Arc::new(|| 0),
+        reserved: Arc::new(|| 0),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn drive_in(
     env: &RunEnv,
@@ -1481,6 +1493,7 @@ async fn drive_in(
         remember: None,
     };
     let built = wiring::build(input)?;
+    let summary_cost = built.summary_cost.clone();
     let mut cfg = built.cfg;
     let mut deps = built.deps;
     cfg.max_turns = 0;
@@ -1514,6 +1527,8 @@ async fn drive_in(
         }
     }
     let mut agent = Agent::from_deps(cfg, deps).map_err(|e| e.to_string())?;
+    // The summarizer's calls this run come off the cap's room too.
+    agent.set_outside_spend(cap_outside_spend(summary_cost));
     if let Some(h) = history {
         let audit_dir = h.join("audit");
         agent.on_task_start_block(
@@ -2071,6 +2086,15 @@ pub fn write_results(r: &Results, out: &Path) -> Result<Vec<String>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_summarizers_spend_counts_against_the_cap_within_a_run() {
+        let cost = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let o = cap_outside_spend(cost.clone());
+        cost.store(1_234, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!((o.other)(), 1_234);
+        assert_eq!(((o.children)(), (o.reserved)()), (0, 0));
+    }
     #[cfg(unix)]
     use govrun_provider::{Block, StopReason, StreamEvent};
     #[cfg(unix)]
@@ -2825,7 +2849,7 @@ mod tests {
             (
                 Some(14_000u64),
                 None,
-                "stopped at the spend cap $0.01 after 1 run",
+                "stopped at the spend cap $0.014 after 1 run",
             ),
             (None, Some(1u32), "stopped at the call cap 1 after 1 run"),
         ] {

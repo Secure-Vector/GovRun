@@ -161,7 +161,11 @@ async fn deep_is_not_sent_when_it_could_pass_the_budget() {
     };
     let e = tokio::time::timeout(
         std::time::Duration::from_secs(20),
-        deep_within(ws.path(), &report(), &p, &model(), Some((10, 4_000_000))),
+        deep_within(ws.path(), &report(), &p, &model(), Some((
+            10,
+            "budget: the next call could pass $4.00 · stopped before sending it · /budget raises it"
+                .to_string(),
+        ))),
     )
     .await
     .expect("within 20 s")
@@ -169,7 +173,7 @@ async fn deep_is_not_sent_when_it_could_pass_the_budget() {
     assert!(p.seen.lock().unwrap().is_empty(), "the call was sent");
     assert_eq!(
         e.message,
-        "budget: the next call could pass $4.00 · stopped before sending it"
+        "budget: the next call could pass $4.00 · stopped before sending it · /budget raises it"
     );
     assert!(e.events.is_empty());
     assert_eq!(e.cost_micro_usd, 0);
@@ -193,7 +197,7 @@ async fn deep_reply_is_capped_to_what_is_left() {
             &report(),
             &p,
             &model(),
-            Some((12_000, 4_000_000)),
+            Some((12_000, String::new())),
         ),
     )
     .await

@@ -133,8 +133,8 @@ pub async fn deep(
 }
 
 /// [`deep`] under a spend limit: `room` is what may still be spent and
-/// the limit that binds (`Agent::budget_room`). A call that could pass it
-/// is not sent (the error is the budget note, with no audit row); else
+/// the note a stop shows (`Agent::budget_stop_note`). A call that could
+/// pass it is not sent (the error is that note, with no audit row); else
 /// its reply is capped to what is left. The estimate is a byte count, so
 /// it gets the wider margin of an uncalibrated count.
 pub async fn deep_within(
@@ -142,7 +142,7 @@ pub async fn deep_within(
     report: &Report,
     provider: &dyn Provider,
     model: &ModelInfo,
-    room: Option<(u64, u64)>,
+    room: Option<(u64, String)>,
 ) -> Result<Deep, DeepError> {
     if report.is_empty() {
         return Err(DeepError::before_call(
@@ -153,7 +153,7 @@ pub async fn deep_within(
         .map_err(|e| DeepError::before_call(redact(&format!("learn deep: {e}"))))?;
     let body = redact(&report.render_markdown());
     let mut max_output = model.clamp_output(DEEP_MAX_OUTPUT);
-    if let Some((left, limit)) = room {
+    if let Some((left, note)) = room {
         let input = tokens_of_bytes((DEEP_INSTRUCTIONS.len() + body.len()) as u64);
         match govrun_agent::afford_with_margin(
             model,
@@ -165,10 +165,7 @@ pub async fn deep_within(
         ) {
             govrun_agent::Afford::Send(n) => max_output = n,
             govrun_agent::Afford::Stop => {
-                return Err(DeepError::before_call(format!(
-                    "budget: the next call could pass {} · stopped before sending it",
-                    govrun_core::savings::usd2(limit)
-                )));
+                return Err(DeepError::before_call(note));
             }
         }
     }
@@ -253,7 +250,9 @@ pub async fn deep_within(
 /// caller can add it to the spend on either path.
 pub async fn learn_deep(agent: &govrun_agent::Agent, report: &Report) -> Result<Deep, DeepError> {
     let provider = agent.provider();
-    let room = agent.budget_room();
+    let room = agent
+        .budget_room()
+        .map(|(left, _)| (left, agent.budget_stop_note().unwrap_or_default()));
     match deep_within(
         agent.workspace(),
         report,

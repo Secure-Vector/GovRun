@@ -1313,6 +1313,70 @@ async fn a_childs_own_room_counts_what_its_children_hold_and_spent() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_pruned_grandchilds_spend_stays_in_its_parents_figure() {
+    // A running child's finished child is pruned off the list: what it
+    // spent still counts against the child, so it is never spent twice.
+    let rig = Rig::new(TeamPolicy::default());
+    let reached = Arc::new(tokio::sync::Barrier::new(2));
+    let released = Arc::new(tokio::sync::Barrier::new(2));
+    rig.factory.plan_with(
+        "a",
+        Plan {
+            replies: vec![
+                call("", &[("c1", "read", json!({"path": "nothing.txt"}))]),
+                say("done"),
+            ],
+            hold: Some((reached.clone(), released.clone())),
+            ..Plan::default()
+        },
+    );
+    let a = rig
+        .team
+        .spawn(input("a"), &view(&rig, 0, Some(1_000_000)))
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(20), reached.wait())
+        .await
+        .expect("a's first call within 20 s");
+    let a_share = rig.factory.specs()[0].budget_micro_usd.unwrap();
+    let under_a = ParentView {
+        id: a.id,
+        gate: Some(Arc::new(govrun_govern::Gate::new(
+            govrun_govern::Policy::default(),
+            govrun_govern::Mode::Observe,
+            &rig.ws,
+            a.id,
+            Box::new(govrun_govern::VecSink::default()),
+        ))),
+        ..view(&rig, 1, Some(a_share))
+    };
+    let g = rig.team.spawn(input("g"), &under_a).unwrap();
+    tokio::time::timeout(
+        Duration::from_secs(20),
+        rig.team.wait(std::slice::from_ref(&g.name), &go()),
+    )
+    .await
+    .expect("g ends within 20 s");
+    let o = rig.team.outside_spend_for(a.id);
+    let before = ((o.children)(), (o.reserved)(), rig.team.children_reserved());
+    assert!(before.0 > 0, "g's spend is a's children's");
+    // Fill the list until g's row is pruned.
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while rig.team.get(&g.name).is_some() {
+            let m = rig
+                .team
+                .spawn(input("filler"), &view(&rig, 0, None))
+                .unwrap();
+            rig.team.wait(std::slice::from_ref(&m.name), &go()).await;
+        }
+    })
+    .await
+    .expect("g pruned within 20 s");
+    let after = ((o.children)(), (o.reserved)(), rig.team.children_reserved());
+    assert_eq!(after, before, "(children, reserved, top reserved)");
+    released.wait().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_running_sub_agents_spend_reaches_the_total_before_it_ends() {
     // A running child's priced calls reach the session total as
     // they are priced, not only when it ends.
