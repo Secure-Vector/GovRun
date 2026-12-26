@@ -347,10 +347,12 @@ async fn budget_stops_before_the_next_tool_runs() {
         "",
         &[("w1", "write", json!({"path": "b.txt", "content": "x"}))],
     );
-    first.usage = usage(1_000);
+    // $0.05 billed against $0.02: the input fits the pre-call check, the
+    // reply is billed past the allowance it was capped to.
+    first.usage = usage(5_000);
     let rig = Rig::new(vec![Ok(first)]);
     let mut agent = rig.agent(Setup {
-        cfg: Box::new(|c| c.max_cost_micro_usd = Some(1)),
+        cfg: Box::new(|c| c.max_cost_micro_usd = Some(20_000)),
         ..Setup::default()
     });
     let r = agent.run_turn("write", go()).await.unwrap();
@@ -771,6 +773,62 @@ async fn cancel_stops_a_running_bash_command() {
     let r = agent.run_turn("wait", cancel).await.unwrap();
     assert_eq!(r.stop, StopCause::Interrupted);
     assert!(started.elapsed() < Duration::from_secs(10));
+}
+
+/// An MCP tool whose server never answers.
+struct SilentMcp;
+
+#[async_trait::async_trait]
+impl govrun_tools::Tool for SilentMcp {
+    fn spec(&self) -> govrun_provider::ToolSpec {
+        govrun_provider::ToolSpec {
+            name: "mcp__slow__wait".into(),
+            description: "waits".into(),
+            input_schema: json!({"type": "object"}),
+            cache: false,
+        }
+    }
+    fn intent(
+        &self,
+        _call: &govrun_tools::ToolCall,
+        _fence: &govrun_tools::Fence,
+    ) -> Result<govrun_tools::Intent, govrun_tools::ToolError> {
+        Ok(govrun_tools::Intent {
+            kind: govrun_tools::ToolKind::Mcp,
+            paths: Vec::new(),
+            writes: false,
+            network: None,
+            shape: None,
+            summary: "slow.wait".into(),
+        })
+    }
+    async fn run(
+        &self,
+        _call: &govrun_tools::ToolCall,
+        _cx: &govrun_tools::ToolCx<'_>,
+    ) -> Result<govrun_tools::ToolOutcome, govrun_tools::ToolError> {
+        std::future::pending().await
+    }
+}
+
+#[tokio::test]
+async fn cancel_stops_a_running_mcp_call() {
+    let rig = Rig::new(vec![Ok(tools("", &[("m1", "mcp__slow__wait", json!({}))]))]);
+    let mut agent = rig.agent(Setup {
+        tools: vec![Arc::new(SilentMcp)],
+        ..Setup::default()
+    });
+    let cancel = go();
+    let c = cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        c.cancel();
+    });
+    let r = tokio::time::timeout(Duration::from_secs(10), agent.run_turn("wait", cancel))
+        .await
+        .expect("the turn waited on the MCP call after Ctrl-C")
+        .unwrap();
+    assert_eq!(r.stop, StopCause::Interrupted);
 }
 
 #[tokio::test]

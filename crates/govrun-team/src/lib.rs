@@ -396,12 +396,61 @@ impl Slot {
     }
 }
 
+impl TeamState {
+    /// Member `root`'s spend with its descendants' (their shares came out
+    /// of its own).
+    fn subtree_spent(&self, root: Uuid) -> u64 {
+        let mut ids = vec![root];
+        let mut total = 0u64;
+        while let Some(id) = ids.pop() {
+            // Rows pruned off the list under `id` still count.
+            total = total.saturating_add(self.pruned_under.get(&id).copied().unwrap_or(0));
+            for x in &self.slots {
+                if x.member.id == id {
+                    total = total.saturating_add(x.spent());
+                }
+                if x.member.parent == Some(id) {
+                    ids.push(x.member.id);
+                }
+            }
+        }
+        total
+    }
+
+    /// What `parent`'s children spent, at any depth (pruned rows too).
+    fn descendants_spent(&self, parent: Uuid) -> u64 {
+        self.slots
+            .iter()
+            .filter(|x| x.member.parent == Some(parent))
+            .map(|x| self.subtree_spent(x.member.id))
+            .fold(
+                self.pruned_under.get(&parent).copied().unwrap_or(0),
+                u64::saturating_add,
+            )
+    }
+
+    /// What `parent`'s live children still hold of their shares.
+    fn reserved_under(&self, parent: Uuid) -> u64 {
+        self.slots
+            .iter()
+            .filter(|x| x.member.parent == Some(parent) && x.member.status.is_live())
+            .filter_map(|x| {
+                x.budget
+                    .map(|b| b.saturating_sub(self.subtree_spent(x.member.id)))
+            })
+            .fold(0, u64::saturating_add)
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct TeamState {
     slots: Vec<Slot>,
     /// What each parent's finished children spent, in micro-dollars (kept
     /// when their rows are pruned).
     spent: HashMap<Uuid, u64>,
+    /// What rows pruned off the list spent, with their own pruned rows,
+    /// by the parent they were under: a member's figure keeps them.
+    pruned_under: HashMap<Uuid, u64>,
     /// What the rows pruned off the list spent, and how many there were,
     /// so the session total never drops when a row goes.
     pruned_cost: u64,
@@ -1205,6 +1254,10 @@ impl Team {
             slot.live = Some(agent.spend_handle());
         }
         agent.set_incoming(mail::source(self, spec.id));
+        // Its own children's spend and held shares count against its cap.
+        if agent.outside_spend().is_none() {
+            agent.set_outside_spend(self.outside_spend_for(spec.id));
+        }
         self.lock().observers.insert(spec.id, observer);
         let task = handback::with_not_done_ask(&spec.task);
         self.drive(spec.id, agent, task, cancel);
@@ -1640,21 +1693,35 @@ impl Team {
 
     /// Keeps the list bounded: past [`MAX_MEMBERS`] rows, the oldest
     /// finished rows go, collected ones first.
+    /// Rows go leaves first: a row with children still listed stays, so
+    /// a member's subtree walk always reaches every listed descendant
+    /// (each pruned row's spend is kept under its parent). A finished row
+    /// whose descendants are all finished has a finished leaf below it,
+    /// so pruning goes on; when every finished row still has a running
+    /// descendant (or nothing is finished), nothing is prunable and the
+    /// list grows past [`MAX_MEMBERS`] until rows finish, as it does when
+    /// every member is running.
     fn prune(s: &mut TeamState) {
         while s.slots.len() >= MAX_MEMBERS {
+            let parents: std::collections::HashSet<Uuid> =
+                s.slots.iter().filter_map(|x| x.member.parent).collect();
+            let prunable = |x: &Slot| {
+                !x.member.status.is_live() && x.charged && !parents.contains(&x.member.id)
+            };
             let at = s
                 .slots
                 .iter()
-                .position(|x| !x.member.status.is_live() && x.collected && x.charged)
-                .or_else(|| {
-                    s.slots
-                        .iter()
-                        .position(|x| !x.member.status.is_live() && x.charged)
-                });
+                .position(|x| prunable(x) && x.collected)
+                .or_else(|| s.slots.iter().position(prunable));
             match at {
                 Some(i) => {
                     let row = s.slots.remove(i);
                     s.pruned_cost = s.pruned_cost.saturating_add(row.spent());
+                    let below = s.pruned_under.remove(&row.member.id).unwrap_or(0);
+                    if let Some(parent) = row.member.parent {
+                        let kept = s.pruned_under.entry(parent).or_insert(0);
+                        *kept = kept.saturating_add(row.spent()).saturating_add(below);
+                    }
                     s.pruned_count = s.pruned_count.saturating_add(1);
                     let gone = row.member.id;
                     s.parked.remove(&gone);
@@ -1685,6 +1752,32 @@ impl Team {
             model: agent.model().id.clone(),
             budget_left: agent.budget_left_fn(),
         });
+    }
+
+    /// What the top agent's live children still hold of the budget
+    /// shares they were given and have not spent: not the top agent's to
+    /// spend while they run.
+    pub fn children_reserved(&self) -> u64 {
+        self.lock().reserved_under(self.root_task)
+    }
+
+    /// The outside spend of member `id`'s own agent: what its children
+    /// spent (at any depth) and what its live children still hold, so its
+    /// cap check counts them as the top agent's does. Reads the team while
+    /// it lives (a weak handle: no cycle through a parked agent).
+    pub fn outside_spend_for(&self, id: Uuid) -> govrun_agent::OutsideSpend {
+        let (a, b) = (Arc::downgrade(&self.inner), Arc::downgrade(&self.inner));
+        let read = |w: &std::sync::Weak<Mutex<TeamState>>, f: &dyn Fn(&TeamState) -> u64| {
+            w.upgrade().map_or(0, |m| {
+                let s = m.lock().unwrap_or_else(|e| e.into_inner());
+                f(&s)
+            })
+        };
+        govrun_agent::OutsideSpend {
+            other: Arc::new(|| 0),
+            children: Arc::new(move || read(&a, &|s| s.descendants_spent(id))),
+            reserved: Arc::new(move || read(&b, &|s| s.reserved_under(id))),
+        }
     }
 
     /// What every member spent on its own calls, summed under the lock

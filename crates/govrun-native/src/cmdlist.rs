@@ -28,6 +28,14 @@ pub struct Row {
     pub desc: &'static str,
 }
 
+impl Row {
+    /// A form row (`<what to achieve>`): what free text the command
+    /// takes, shown first; picking it inserts nothing.
+    pub fn is_hint(&self) -> bool {
+        self.name.starts_with('<')
+    }
+}
+
 /// What the list shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -127,7 +135,14 @@ pub fn view(input: &str, mru: &[String]) -> Option<View> {
     let tail_l = tail.to_lowercase();
     let rows: Vec<Row> = slash::arg_words(&key)
         .iter()
-        .filter(|(w, _, _)| w.starts_with(&tail_l))
+        // A form row (`<task>`) shows until text is typed.
+        .filter(|(w, _, _)| {
+            if w.starts_with('<') {
+                tail_l.is_empty()
+            } else {
+                w.starts_with(&tail_l)
+            }
+        })
         .map(|&(name, hint, desc)| Row { name, hint, desc })
         .collect();
     if !rows.is_empty() {
@@ -404,6 +419,37 @@ mod tests {
         assert!(view("/cost ", &[]).is_none());
         assert!(view("hello /mo", &[]).is_none());
         assert!(view("/mo\nx", &[]).is_none());
+    }
+
+    #[test]
+    fn a_command_that_takes_free_text_shows_its_form_first() {
+        let names = |i: &str| -> Vec<&str> {
+            view(i, &[]).map_or(Vec::new(), |v| v.rows.iter().map(|r| r.name).collect())
+        };
+        assert_eq!(names("/goal "), ["<what to achieve>", "off"]);
+        let g = view("/goal ", &[]).unwrap();
+        assert!(g.rows[0].is_hint() && !g.rows[1].is_hint());
+        assert_eq!(g.rows[0].hint, "--check \"<command>\"");
+        assert_eq!(g.rows[0].desc, "keep working until the check passes");
+        // Typing filters the words; the form row goes once text is typed.
+        assert_eq!(names("/goal o"), ["off"]);
+        assert_eq!(names("/budget ")[..2], ["<usd>", "off"]);
+        assert_eq!(names("/queue ")[0], "<task>");
+        assert_eq!(names("/decide ")[0], "<question>");
+        assert_eq!(names("/help ")[0], "<command>");
+        assert_eq!(names("/copy ")[0], "<n>");
+        assert_eq!(
+            names("/schedule-task "),
+            ["every", "in", "at", "list", "stop", "resume"]
+        );
+        // Every form row says what it is for.
+        for (head, words) in slash::ARGS {
+            for (w, hint, desc) in *words {
+                if w.starts_with('<') {
+                    assert!(!hint.is_empty() && !desc.is_empty(), "{head} {w}");
+                }
+            }
+        }
     }
 
     #[test]

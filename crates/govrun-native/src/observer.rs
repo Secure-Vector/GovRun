@@ -77,8 +77,27 @@ pub enum PaneEvent {
         verdict: String,
     },
     Status(StatusLine),
+    /// A destination row reached the audit: the drawer's Egress list.
+    /// `named` when the call only named it (not a connection seen).
+    Egress {
+        host: String,
+        port: u16,
+        named: bool,
+    },
     /// A model call went out: the dots show until its first token.
     CallStarted,
+    /// The model began writing a call to this tool (its name only):
+    /// `preparing <tool>` with the time until the call starts.
+    ToolPreparing(String),
+    /// The loop's automatic compaction started (`true`) or ended.
+    Compacting(bool),
+    /// The provider was rate limited: retry `retry` of `of` goes out
+    /// after `wait`.
+    RateLimited {
+        retry: u32,
+        of: u32,
+        wait: std::time::Duration,
+    },
     Context(String),
     Ask(AskView),
     Note(NoteKind, String),
@@ -149,6 +168,10 @@ pub enum PaneEvent {
     Fatal(String),
     /// A decision call made outside the loop (`/decide test`).
     Decision(crate::pane::DecisionRow),
+    /// The `decided:` line of a question the user asked with `/decide`:
+    /// the quiet transcript always shows it (an agent's own consultation
+    /// is in the drawer's Decisions).
+    UserDecided(String),
     /// `/receipt`: the session's receipt, one transcript message.
     Receipt(Box<crate::receipt::Receipt>),
     /// Work sent off the pane's thread (a slash command's read) is done.
@@ -160,8 +183,9 @@ pub enum PaneEvent {
     /// (`None` when the goal has no check) and whether the turn changed
     /// files. A `RunDone` follows it.
     GoalProof(Box<GoalProof>),
-    /// The turn-end checkpoint scored this level (`None`: no score).
-    CheckpointLevel(Option<String>),
+    /// The turn-end checkpoint's score: its level (`None`: no score), its
+    /// confidence and the model's short name.
+    CheckpointLevel(govrun_govern::decided::CheckpointScore),
     /// The turn waits out a usage limit: the waiting line; `None` when
     /// the wait ended.
     LimitWait(Option<String>),
@@ -271,6 +295,52 @@ impl ChannelObserver {
     }
 }
 
+/// An audit sink that tells the pane each destination row once it is
+/// written (the drawer's live Egress list). The row is written first, a
+/// row that was not written is not told, and the inner sink's answer is
+/// returned as it is.
+pub struct EgressTap {
+    inner: std::sync::Arc<dyn govrun_govern::AuditSink>,
+    tx: Mutex<EventTx>,
+}
+
+impl EgressTap {
+    pub fn new(inner: std::sync::Arc<dyn govrun_govern::AuditSink>, tx: EventTx) -> EgressTap {
+        EgressTap {
+            inner,
+            tx: Mutex::new(tx),
+        }
+    }
+}
+
+impl govrun_govern::AuditSink for EgressTap {
+    fn append(&self, event: &govrun_core::Event) -> std::io::Result<()> {
+        let r = self.inner.append(event);
+        // Listed only once it is in the audit.
+        if r.is_ok()
+            && let govrun_core::EventKind::NetworkDestination {
+                host, port, source, ..
+            } = &event.kind
+            && let Ok(tx) = self.tx.lock()
+        {
+            let _ = tx.send(PaneEvent::Egress {
+                host: host.clone(),
+                port: *port,
+                named: source.is_named(),
+            });
+        }
+        r
+    }
+
+    fn health(&self) -> Option<std::sync::Arc<govrun_audit::AuditHealth>> {
+        self.inner.health()
+    }
+
+    fn location(&self) -> Option<std::path::PathBuf> {
+        self.inner.location()
+    }
+}
+
 impl TurnObserver for ChannelObserver {
     fn text_delta(&self, s: &str) {
         self.send(PaneEvent::Text(s.to_string()));
@@ -301,6 +371,18 @@ impl TurnObserver for ChannelObserver {
 
     fn call_started(&self) {
         self.send(PaneEvent::CallStarted);
+    }
+
+    fn tool_preparing(&self, tool: &str) {
+        self.send(PaneEvent::ToolPreparing(tool.to_string()));
+    }
+
+    fn compacting(&self, on: bool) {
+        self.send(PaneEvent::Compacting(on));
+    }
+
+    fn rate_limited(&self, retry: u32, of: u32, wait: std::time::Duration) {
+        self.send(PaneEvent::RateLimited { retry, of, wait });
     }
 
     fn decision_call(
@@ -469,5 +551,76 @@ mod effort_tests {
             ..Totals::default()
         };
         assert_eq!(t.effort_status(), "effort n/a");
+    }
+}
+
+#[cfg(test)]
+mod egress_tap_tests {
+    use super::*;
+    use govrun_core::{DestSource, Event, EventKind};
+    use govrun_govern::{AuditSink, VecSink};
+    use std::sync::Arc;
+
+    struct Broken;
+    impl AuditSink for Broken {
+        fn append(&self, _: &Event) -> std::io::Result<()> {
+            Err(std::io::Error::other("disk full"))
+        }
+    }
+
+    #[test]
+    fn a_destination_row_that_was_not_written_is_not_listed() {
+        let (tx, rx) = channel();
+        let tap = EgressTap::new(Arc::new(Broken), tx);
+        let r = tap.append(&Event {
+            id: uuid::Uuid::new_v4(),
+            task_id: uuid::Uuid::new_v4(),
+            at: chrono::Utc::now(),
+            kind: EventKind::NetworkDestination {
+                host: "example.com".into(),
+                port: 443,
+                initiator: "bash".into(),
+                source: DestSource::Named,
+            },
+            prev: None,
+        });
+        assert!(r.is_err());
+        assert_eq!(rx.try_iter().count(), 0);
+    }
+
+    #[test]
+    fn a_destination_row_is_written_then_told_to_the_pane() {
+        let inner = Arc::new(VecSink::default());
+        let (tx, rx) = channel();
+        let tap = EgressTap::new(inner.clone(), tx);
+        let ev = |kind| Event {
+            id: uuid::Uuid::new_v4(),
+            task_id: uuid::Uuid::new_v4(),
+            at: chrono::Utc::now(),
+            kind,
+            prev: None,
+        };
+        tap.append(&ev(EventKind::NetworkDestination {
+            host: "example.com".into(),
+            port: 443,
+            initiator: "bash".into(),
+            source: DestSource::Named,
+        }))
+        .unwrap();
+        tap.append(&ev(EventKind::UsageMissing {
+            provider: "p".into(),
+            model: "m".into(),
+        }))
+        .unwrap();
+        assert_eq!(inner.kinds().len(), 2);
+        let told: Vec<PaneEvent> = rx.try_iter().map(|(_, e)| e).collect();
+        assert_eq!(
+            told,
+            [PaneEvent::Egress {
+                host: "example.com".into(),
+                port: 443,
+                named: true,
+            }]
+        );
     }
 }

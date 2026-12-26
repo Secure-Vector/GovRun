@@ -1,7 +1,7 @@
     •╲     ╱•
      ▄█████▄     █▀▀ █▀█ █ █ █▀▄ █ █ █▄ █
     █ ◉ _ ◉ █    █▄█ █▄█ ▀▄▀ █▀▄ █▄█ █ ▀█
-     ▀█████▀     0.1.0 · harness by SecureVector
+     ▀█████▀     0.1.1 · harness by SecureVector
 
     auto-approve on · rm -rf, deletes outside the workspace, sudo, publish
     and force push still ask · /manual answers every ask yourself               Governance              auto-approve
@@ -9,13 +9,13 @@
   › read the files
                                                                                 ▾ Tool Calls (3)
     Reading the files.                                                            ● read · …ADME.md · record…  <timer>
-    ● read  README.md                                               recorded      ● read · main.py · recorded  <timer>
-    │ 4 lines                                                                     ✗ read · …ssing.txt · error  <timer>
-    ● read  main.py                                                 recorded    ▸ Timeline (5 steps · <elapsed>)
-    │ 7 lines                                                                   ▸ Context & Cost (claude-sonnet-5)
-    ● read  missing.txt                                               failed    ▸ Egress (in the audit)
-    │ NotFound: not found:…                                                     ▸ Approval Inbox (0)
-    Both files are short.
+    3 calls · read ×3 · 1 failed: read                                            ● read · main.py · recorded  <timer>
+    Both files are short.                                                         ✗ read · …ssing.txt · error  <timer>
+                                                                                ▸ Timeline (5 steps · <elapsed>)
+                                                                                ▸ Context & Cost (claude-sonnet-5)
+                                                                                ▸ Egress (none yet)
+                                                                                ▸ Approval Inbox (0)
+
 
 
 

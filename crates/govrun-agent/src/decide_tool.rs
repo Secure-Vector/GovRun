@@ -154,15 +154,41 @@ impl Tool for DecideTool {
         if let Err(why) = form.check() {
             return Ok(failed(&why));
         }
+        let scope = crate::scope::current();
+        let note = |line: &str| {
+            if let Some(s) = &scope {
+                s.observer.note(NoteKind::Decision, line);
+            }
+        };
+        // Review on: a consultation that got no answer lifts the hold on
+        // the next steps all the same, with one line.
+        let not_consulted = || {
+            if self.routing.review_consult_failed() {
+                note(crate::review::NOT_CONSULTED);
+            }
+        };
         let Some(model) = self.routing.tool_model() else {
             let reason = match self.routing.unavailable() {
                 Some(0) => "the decision model is unavailable: no answer".to_string(),
                 Some(status) => format!("the decision model is unavailable: {status}"),
                 None => "no decision model is picked for this session".to_string(),
             };
+            not_consulted();
             return Ok(failed(&reason));
         };
-        let scope = crate::scope::current();
+        // Review on: a consultation needs the state to judge; one with
+        // next to none is refused, is not sent, and covers no step.
+        if self.routing.review() && input.state.trim().chars().count() < crate::review::STATE_MIN {
+            return Ok(failed(crate::review::NO_STATE));
+        }
+        // Review on: a turn's calls are capped; the rest get no answer and
+        // no step is held for the rest of the turn.
+        if !self.routing.take_review_call() {
+            if self.routing.review_cap_reached() {
+                note(&crate::review::cap_line());
+            }
+            return Ok(failed(govrun_govern::decide::REVIEW_LIMIT));
+        }
         let (state, cut) = decided::capped_state(&input.state);
         let levels = match &form {
             Form::Score(l) => l.len(),
@@ -209,15 +235,11 @@ impl Tool for DecideTool {
             None => task.await,
         };
         let Ok(result) = joined else {
+            not_consulted();
             return Ok(failed("the call did not finish"));
         };
         // A failure never stops the turn: the agent gets a typed null with
         // the reason, and the LLM goes on.
-        let note = |line: &str| {
-            if let Some(s) = &scope {
-                s.observer.note(NoteKind::Decision, line);
-            }
-        };
         let resp = match result {
             Ok(Ok(r)) => r,
             Ok(Err(e)) => {
@@ -226,6 +248,7 @@ impl Tool for DecideTool {
                     note(&line);
                 }
                 note(&decided::no_answer_line(&input.question, &reason));
+                not_consulted();
                 return Ok(failed(&reason));
             }
             Err(_) => {
@@ -236,9 +259,11 @@ impl Tool for DecideTool {
                     &input.question,
                     decided::DEADLINE_REASON,
                 ));
+                not_consulted();
                 return Ok(failed(decided::DEADLINE_REASON));
             }
         };
+        self.routing.review_consulted();
         if gate.is_none() {
             self.routing.answered();
         }

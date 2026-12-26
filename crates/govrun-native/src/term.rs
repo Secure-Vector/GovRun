@@ -89,10 +89,11 @@ pub struct ScreenPlan {
 /// The plan for `caps`: a plain terminal (`TERM=dumb`) gets neither the
 /// alternate screen nor mouse reporting. `takes_mouse` is true when this pane
 /// receives mouse reports (full screen, or hosted in a launcher tile).
-pub fn screen_plan(caps: govrun_tui::TermCaps, takes_mouse: bool) -> ScreenPlan {
+/// `mouse_off` is the session's own setting (its config or `GOVRUN_NO_MOUSE`).
+pub fn screen_plan(caps: govrun_tui::TermCaps, takes_mouse: bool, mouse_off: bool) -> ScreenPlan {
     ScreenPlan {
         alternate: caps.alternate_screen(),
-        mouse: takes_mouse && caps.mouse() && !govrun_core::config::mouse_released(),
+        mouse: takes_mouse && caps.mouse() && !mouse_off,
     }
 }
 
@@ -358,7 +359,7 @@ mod tests {
             "a hosted tile never sets the title"
         );
         // A dumb terminal (no alternate screen) gets no escape at all.
-        let dumb = screen_plan(govrun_tui::TermCaps::plain(), false);
+        let dumb = screen_plan(govrun_tui::TermCaps::plain(), false, false);
         let mut plain = Vec::new();
         let owns = owns_title(true, false, dumb.alternate);
         assert!(!set_title_with(&flag, &mut plain, owns, "x").unwrap());
@@ -545,7 +546,7 @@ mod tests {
             }
         };
         let dumb = govrun_tui::TermCaps::from_env(&env(&[("TERM", "dumb")]), true);
-        let plan = screen_plan(dumb, true);
+        let plan = screen_plan(dumb, true, false);
         assert_eq!(
             plan,
             ScreenPlan {
@@ -558,18 +559,20 @@ mod tests {
         assert!(out.is_empty(), "{:?}", String::from_utf8_lossy(&out));
         // A usual terminal: both full screen; mouse only when the pane takes reports.
         let xterm = govrun_tui::TermCaps::from_env(&env(&[("TERM", "xterm-256color")]), true);
-        let plan = screen_plan(xterm, true);
+        let plan = screen_plan(xterm, true, false);
         let mut out = Vec::new();
         write_enter(&mut out, plan).unwrap();
         let text = String::from_utf8_lossy(&out);
         for seq in ["\x1b[?1049h", "\x1b[?2004h", "\x1b[?1000h"] {
             assert!(text.contains(seq), "{seq:?} in {text:?}");
         }
-        assert!(!screen_plan(xterm, false).mouse);
+        assert!(!screen_plan(xterm, false, false).mouse);
         // Hosted in a tile the pane takes mouse reports (true), except on a
         // dumb terminal.
-        assert!(screen_plan(xterm, true).mouse);
-        assert!(!screen_plan(dumb, true).mouse);
+        assert!(screen_plan(xterm, true, false).mouse);
+        assert!(!screen_plan(dumb, true, false).mouse);
+        // The session's own setting (its config) releases the mouse.
+        assert!(!screen_plan(xterm, true, true).mouse);
     }
 
     #[test]
@@ -577,7 +580,7 @@ mod tests {
         let term = |k: &str| (k == "TERM").then(|| "xterm-256color".to_string());
         let xterm = govrun_tui::TermCaps::from_env(&term, true);
         let mut out = Vec::new();
-        write_enter(&mut out, screen_plan(xterm, true)).unwrap();
+        write_enter(&mut out, screen_plan(xterm, true, false)).unwrap();
         let text = String::from_utf8_lossy(&out);
         // Clicks and the wheel, drags with a button held, SGR coordinates.
         for seq in ["\x1b[?1000h", "\x1b[?1002h", "\x1b[?1006h"] {

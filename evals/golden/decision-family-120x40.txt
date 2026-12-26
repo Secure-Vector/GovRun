@@ -1,7 +1,7 @@
     •╲     ╱•
      ▄█████▄     █▀▀ █▀█ █ █ █▀▄ █ █ █▄ █
     █ ◉ _ ◉ █    █▄█ █▄█ ▀▄▀ █▀▄ █▄█ █ ▀█
-     ▀█████▀     0.1.0 · harness by SecureVector
+     ▀█████▀     0.1.1 · harness by SecureVector
 
   pick a model · arrows move, ←/→ provider group, type to filter
   filter: jev · 2 of 166                                                        Governance              auto-approve
@@ -10,7 +10,7 @@
   ▸ jev-latest   $0.042 in / free out per 1M tokens · key: TYPESAFE_API_KEY…    ▸ Tool Calls (0)
     jev-preview  $0.042 in / free out per 1M tokens · key: TYPESAFE_API_KEY…    ▸ Timeline (no turns yet)
                                                                                 ▸ Context & Cost (claude-sonnet-5)
-                                                                                ▸ Egress (in the audit)
+                                                                                ▸ Egress (none yet)
                                                                                 ▸ Approval Inbox (0)
 
 

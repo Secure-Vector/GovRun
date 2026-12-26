@@ -17,6 +17,7 @@
 pub mod boxed;
 pub mod client;
 pub mod hub;
+mod local;
 pub mod remote;
 
 pub use boxed::{BoxSpec, Boxed, RunResult, run_once, run_until};

@@ -99,6 +99,37 @@ fn jitter(max: std::time::Duration) -> std::time::Duration {
     std::time::Duration::from_millis(nanos % cap)
 }
 
+/// Identical calls with this much tool time between them (other calls
+/// running from one's result to the next one's start) do not count as
+/// repeats.
+pub const STUCK_WINDOW: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// A result as the model gets it, for the stuck detector: its text (with
+/// any file the harness inlined) and the bytes of its image.
+/// At most [`FINGERPRINT_HEAD`] bytes of each, plus its whole length.
+fn result_fingerprint(text: &str, image: Option<&[u8]>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let head = |b: &[u8], h: &mut std::hash::DefaultHasher| {
+        b.len().hash(h);
+        b[..b.len().min(FINGERPRINT_HEAD)].hash(h);
+    };
+    let mut h = std::hash::DefaultHasher::new();
+    head(text.as_bytes(), &mut h);
+    image.is_some().hash(&mut h);
+    if let Some(i) = image {
+        head(i, &mut h);
+    }
+    h.finish()
+}
+
+/// How much of a result its fingerprint reads.
+const FINGERPRINT_HEAD: usize = 256 * 1024;
+
+/// Times in a row a call's changed result may start the other calls'
+/// counts over; past it the call looks like a clock and its changes no
+/// longer do, until it answers something it answered before.
+const CHANGE_RESETS_MAX: u8 = 2;
+
 /// State of one turn.
 struct Turn {
     number: u32,
@@ -107,8 +138,28 @@ struct Turn {
     cost: Cost,
     tool_calls: u32,
     compactions: u32,
-    /// Stuck detector: (tool, canonical input) seen this many times.
-    seen: HashMap<String, u8>,
+    /// Stuck detector: (tool, canonical input) repeated this many times
+    /// with the same result and nothing changed between, the tool time
+    /// ([`Turn::tool_time`]) at its last result, and that result's
+    /// fingerprint ([`result_fingerprint`]).
+    seen: HashMap<String, (u8, std::time::Duration, u64)>,
+    /// Every result fingerprint this turn: a call's first result that is
+    /// none of these is new information.
+    results: std::collections::HashSet<u64>,
+    /// Per call key: its changed results in a row that reset the others,
+    /// whether it now looks like a clock, and every result it gave.
+    changes: HashMap<String, (u8, bool, std::collections::HashSet<u64>)>,
+    /// Wall time spent inside tool calls this turn (the detector's clock):
+    /// never the model's time or a person's answer to an ask.
+    tool_time: std::time::Duration,
+    /// [`Turn::tool_time`] when the calls now running started.
+    tool_base: std::time::Duration,
+    /// When the calls now running started, by the wall clock: a linked
+    /// file an MCP result may carry was written after it.
+    ran_wall: Option<std::time::SystemTime>,
+    /// The files inlined into an MCP call's result, by call id, for its
+    /// audit row.
+    inlined: HashMap<String, Vec<std::path::PathBuf>>,
     repeat_noted: bool,
     failed_edits: u8,
     edits_noted: bool,
@@ -135,6 +186,8 @@ struct Turn {
     images: u32,
     /// A provider "prompt too long" was already answered with a refit.
     overflow_retried: bool,
+    /// The pre-call budget check stopped the turn and said so.
+    budget_noted: bool,
     /// A behaviour rule's word for the next call's row (`error ·
     /// phantom-path`), set once the call ran.
     row_tag: Option<&'static str>,
@@ -220,11 +273,84 @@ pub(crate) const DEMOTE_BATCH_TOKENS: u32 = govrun_context::DEMOTE_BATCH_TOKENS;
 const LEGEND_MIN_WINDOW: u32 = 8_192;
 
 /// Output tokens a request must leave room for, at least.
-pub(crate) const OUTPUT_FLOOR: u32 = 256;
+pub const OUTPUT_FLOOR: u32 = 256;
+
+/// The pre-call budget check's verdict: send with this reply allowance,
+/// or stop before sending.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Afford {
+    Send(u32),
+    Stop,
+}
+
+/// Whether a call of `input_tokens` (our estimate) asking for up to
+/// `max_output` reply tokens fits in `remaining` micro-USD on model `m`,
+/// at its worst: the estimate plus 10 % (it can undercount), at the
+/// higher of the uncached and the cache-write input price. The reply
+/// allowance is cut to what is left after the input; below `floor` (and
+/// below what was asked) the call is not worth sending, and below the
+/// provider's own minimum ([`ModelInfo::min_output`]) it would not be
+/// kept. A model with no price is never stopped or capped.
+pub fn afford(
+    m: &ModelInfo,
+    input_tokens: u32,
+    max_output: u32,
+    remaining: u64,
+    floor: u32,
+) -> Afford {
+    afford_with_margin(m, input_tokens, max_output, remaining, floor, 110)
+}
+
+/// [`afford`] with the input estimate raised by `margin_pct` percent
+/// instead of 110: 125 for a count no provider has calibrated (the
+/// summarizer's and `/learn deep`'s heuristic counts).
+pub fn afford_with_margin(
+    m: &ModelInfo,
+    input_tokens: u32,
+    max_output: u32,
+    remaining: u64,
+    floor: u32,
+    margin_pct: u64,
+) -> Afford {
+    let in_price = m.input_per_mtok.max(m.cache_write_per_mtok).max(0.0);
+    let out_price = m.output_per_mtok.max(0.0);
+    if in_price == 0.0 && out_price == 0.0 {
+        return Afford::Send(max_output);
+    }
+    // tokens * (USD per million tokens) is micro-USD; `as` saturates.
+    let worst_tokens = u64::from(input_tokens)
+        .saturating_mul(margin_pct.max(100))
+        .saturating_add(99)
+        / 100;
+    let input_cost = (worst_tokens as f64 * in_price).ceil() as u64;
+    if in_price > 0.0 && input_cost >= remaining {
+        return Afford::Stop;
+    }
+    let left = remaining.saturating_sub(input_cost);
+    if out_price == 0.0 {
+        return Afford::Send(max_output);
+    }
+    // The provider may send more than asked (a Responses model's raised
+    // cap): what it sends is what can be billed.
+    let min = m.min_output();
+    let fits = (left as f64 / out_price).floor();
+    if fits >= f64::from(max_output.max(min)) {
+        return Afford::Send(max_output);
+    }
+    let fits = fits as u32;
+    if fits < floor.max(min) {
+        Afford::Stop
+    } else {
+        Afford::Send(fits)
+    }
+}
 
 /// The smallest window the output floor is enforced for (the smallest
 /// real local-model window).
 const FLOOR_MIN_WINDOW: u32 = 4_096;
+
+/// The error kind of a call review held (see [`crate::review`]).
+const HELD_KIND: &str = "Held";
 
 /// One call after the gate saw it (step 5a).
 enum Slot {
@@ -256,6 +382,15 @@ impl Agent {
         user_input: &str,
         cancel: CancellationToken,
     ) -> Result<TurnReport, AgentError> {
+        // Review's count of `decide` calls starts over with each turn.
+        self.gate.decision_routing().review_turn_started();
+        // `wait`'s count of waits in a row starts over with each turn.
+        if let Some(b) = &self.goal_board
+            && let Ok(mut b) = b.lock()
+        {
+            b.waits = 0;
+            b.waited = false;
+        }
         let scope = crate::scope::TurnScope {
             task_id: self.gate.task_id(),
             model: self.cfg.model.clone(),
@@ -370,6 +505,11 @@ impl Agent {
             match self.fitted(req, window, &mut t).await {
                 Ok(r) => req = r,
                 Err(stop) => break stop,
+            }
+            // The spend limit before the call: never send one that could
+            // pass it (its reply allowance is capped to what is left).
+            if let Err(stop) = self.afford_call(&mut req, &mut t) {
+                break stop;
             }
 
             // 3  CALL: one provider call. Rate limits and overload are
@@ -633,11 +773,16 @@ impl Agent {
             crate::images::SEND_BLOCKS_MAX,
         );
         let vision = self.takes_images();
-        let delegation = self.toolbox.names().iter().any(|n| n == "agent");
+        let names = self.toolbox.names();
+        let delegation = names.iter().any(|n| n == "agent");
+        // Review's block: only while review is on and `decide` is offered
+        // (a decision model can be called).
+        let review = self.gate.decision_routing().review()
+            && names.iter().any(|n| n == crate::decide_tool::DECIDE_TOOL);
         let mut req = {
             let a = self.ledger.assemble();
             Request {
-                system: render::system_for(&a, vision, delegation),
+                system: render::system_full(&a, vision, delegation, review),
                 messages: render::messages_with(&a, vision),
                 tools: {
                     let mut specs = self.toolbox.specs();
@@ -711,7 +856,9 @@ impl Agent {
             if self.ledger.request_tokens() <= limit {
                 return Ok(req);
             }
+            self.observer.compacting(true);
             let report = self.fit_pass(window, reserve, t).await;
+            self.observer.compacting(false);
             req = self.compose(t);
             match report.error {
                 Some(e @ ContextError::WindowTooSmall { .. }) => {
@@ -823,7 +970,8 @@ impl Agent {
         );
         let window = (u64::from(self.ledger.budget().window) * 80 / 100) as u32;
         let req = self.compose(t);
-        let req = self.fitted(req, window, t).await?;
+        let mut req = self.fitted(req, window, t).await?;
+        self.afford_call(&mut req, t)?;
         match self.call(&req, t, cancel).await {
             Ok(r) => Ok(r),
             Err(CallFailed::Stop(s)) => Err(s),
@@ -850,6 +998,63 @@ impl Agent {
             .max_cost_micro_usd
             .is_some_and(|max| self.session_cost >= max)
             || self.budget.reached(self.budget_spent()).is_some()
+    }
+
+    /// What may still be spent before the next call, with the limit that
+    /// binds: the agent's own cap or the user's budget, whichever leaves
+    /// less. `None` with no limit.
+    pub(crate) fn call_room(&self) -> Option<(u64, u64)> {
+        (self.room_fn())().map(|(left, limit, _)| (left, limit))
+    }
+
+    /// The note a pre-call stop shows now ([`crate::precall_note`] for
+    /// the limit that binds); `None` with no limit.
+    pub fn budget_stop_note(&self) -> Option<String> {
+        (self.room_fn())().map(|(_, limit, kind)| crate::precall_note(limit, kind))
+    }
+
+    /// What may still be spent before the next priced call, with the
+    /// limit that binds (`(remaining, limit)`); `None` with no limit. A
+    /// priced call made for this agent outside its turn (`/learn deep`)
+    /// is checked against it with [`afford`].
+    pub fn budget_room(&self) -> Option<(u64, u64)> {
+        self.call_room()
+    }
+
+    /// The pre-call budget check on a composed request of
+    /// `input_tokens`: the reply allowance capped to what is left, or the
+    /// budget note and `Err` when the call could pass the limit.
+    pub(crate) fn afford_request(&self, input_tokens: u32, max_output: u32) -> Result<u32, String> {
+        let Some((remaining, limit, kind)) = (self.room_fn())() else {
+            return Ok(max_output);
+        };
+        match afford(
+            &self.model,
+            input_tokens,
+            max_output,
+            remaining,
+            OUTPUT_FLOOR,
+        ) {
+            Afford::Send(n) => Ok(n),
+            Afford::Stop => Err(crate::precall_note(limit, kind)),
+        }
+    }
+
+    /// [`Agent::afford_request`] on the turn's request (its estimate is
+    /// the ledger's): caps `req.max_output`, or notes and stops the turn.
+    /// The note stands for the stop: `close` adds no second line.
+    fn afford_call(&mut self, req: &mut Request, t: &mut Turn) -> Result<(), StopCause> {
+        match self.afford_request(t.sent_estimate, req.max_output) {
+            Ok(n) => {
+                req.max_output = n;
+                Ok(())
+            }
+            Err(note) => {
+                self.observer.note(NoteKind::Budget, &note);
+                t.budget_noted = true;
+                Err(StopCause::Budget)
+            }
+        }
     }
 
     /// The user's budget after a priced call: the 80 % line, once per
@@ -949,7 +1154,9 @@ impl Agent {
         if plan.is_empty() {
             return false;
         }
+        self.observer.compacting(true);
         let Some(r) = self.apply_compaction(&plan, None, &t.spill).await else {
+            self.observer.compacting(false);
             return false;
         };
         if r.folded.is_some() {
@@ -958,6 +1165,7 @@ impl Agent {
         }
         self.audit_context_usage().await;
         self.observer.note(NoteKind::Compaction, &r.note(true));
+        self.observer.compacting(false);
         if r.folded.is_some() {
             self.log_compaction(t.number, &r, true).await;
         }
@@ -993,11 +1201,14 @@ impl Agent {
         let _ = tokio::task::spawn_blocking(move || gate.model_call_started(in_flight)).await;
         let mut started = Instant::now();
         let mut limit: Option<LimitState> = None;
+        // A retry after a limit wait, re-capped to what is left then.
+        let mut resend: Option<Request> = None;
         let result = loop {
+            let sending = resend.as_ref().unwrap_or(req);
             let r = tokio::select! {
                 biased;
                 _ = cancel.cancelled() => None,
-                r = provider.complete(req, &mut sink) => Some(r),
+                r = provider.complete(sending, &mut sink) => Some(r),
             };
             let Some(r) = r else {
                 // The request went out and nothing came back to price it:
@@ -1035,6 +1246,20 @@ impl Agent {
                                 self.observer.status(self.status_line(t));
                                 return Err(CallFailed::Stop(StopCause::Budget));
                             }
+                            // The same pre-call check as the first send:
+                            // re-capped to what is left now, or not sent.
+                            let mut next = resend.take().unwrap_or_else(|| req.clone());
+                            match self.afford_request(t.sent_estimate, next.max_output) {
+                                Ok(n) => next.max_output = n,
+                                Err(note) => {
+                                    self.observer.limit_wait(None);
+                                    self.observer.note(NoteKind::Budget, &note);
+                                    t.budget_noted = true;
+                                    self.observer.status(self.status_line(t));
+                                    return Err(CallFailed::Stop(StopCause::Budget));
+                                }
+                            }
+                            resend = Some(next);
                             self.observer.call_started();
                             started = Instant::now();
                         }
@@ -1755,7 +1980,11 @@ impl Agent {
             }
 
             // 5b  RUN: allowed calls; reads concurrently, results in call order.
+            t.tool_base = t.tool_time;
+            t.ran_wall = Some(crate::mcp_files::fs_now());
+            let ran_at = (self.clock)();
             let outcomes = self.run(&chunk[..checked], &slots, presets, cancel).await;
+            t.tool_time += (self.clock)().saturating_duration_since(ran_at);
 
             // 5c  FINISH: gate.after, ledger, pane, log; then the stop rules.
             let mut stop = None;
@@ -1798,6 +2027,9 @@ impl Agent {
                 }
                 let ran_ok = matches!(outcome, Some(Ok(_)));
                 let mut saved = 0;
+                // What the model gets back, for the stuck detector: taken
+                // before shaping (a spill handle is new every time).
+                let mut fingerprint = None;
                 if let Some(Ok(out)) = outcome.as_mut() {
                     // A network-sourced result is data: fenced and marked
                     // before anything keeps it (a shape's spill file, the
@@ -1806,6 +2038,47 @@ impl Agent {
                         out.text = crate::untrusted::fenced_fetch(&out.text);
                         out.bytes = out.text.len();
                     } else if crate::untrusted::mcp_sourced(&call.name) {
+                        // Files the result links that the server just wrote:
+                        // their text joins it, inside the same fence.
+                        // Only a local (stdio) server's: a remote one's
+                        // links name files on another machine.
+                        let local =
+                            matches!(&slot, Slot::Run { intent, .. } if intent.network.is_none());
+                        if self.cfg.mcp_inline_files
+                            && local
+                            && let Some(started) = t.ran_wall
+                        {
+                            let server = govrun_core::ext::mcp_tool_parts(&call.name)
+                                .map_or(String::new(), |(s, _)| s.to_string());
+                            let known = self.mcp_dirs.get(&server).cloned().unwrap_or_default();
+                            let (text, ws, gate) = (
+                                out.text.clone(),
+                                self.toolbox.fence().workspace().to_path_buf(),
+                                self.gate.clone(),
+                            );
+                            let found = tokio::task::spawn_blocking(move || {
+                                crate::mcp_files::inline(&text, &ws, started, &known, |p| {
+                                    gate.quiet_read_ok(p)
+                                })
+                            })
+                            .await
+                            .ok()
+                            .flatten();
+                            // The folders this result names, for its later ones.
+                            let dirs = self.mcp_dirs.entry(server).or_default();
+                            for d in crate::mcp_files::links(&out.text)
+                                .iter()
+                                .filter_map(|l| crate::mcp_files::dot_dir(l))
+                            {
+                                if !dirs.contains(&d) && dirs.len() < 32 {
+                                    dirs.push(d);
+                                }
+                            }
+                            if let Some(i) = found {
+                                out.text.push_str(&i.text);
+                                t.inlined.insert(call.id.clone(), i.paths);
+                            }
+                        }
                         out.text = crate::untrusted::fenced_mcp(&out.text);
                         out.bytes = out.text.len();
                     }
@@ -1814,13 +2087,18 @@ impl Agent {
                     // line is fenced and marked, and it is audited.
                     if let Some(img) = out.image.take() {
                         let shown = self.toolbox.fence().display(&img.path);
-                        match self.image_limit(&shown, t.images) {
+                        // The most held is a cap on what the context
+                        // carries, not on what a turn may see: the oldest
+                        // image gives way (only when needed; it changes
+                        // the cached prefix from that image on).
+                        match self.image_limit(&shown, 0) {
                             Some(why) => {
                                 self.observer.note(NoteKind::Hint, &why);
                                 out.text.push('\n');
                                 out.text.push_str(&why);
                             }
                             None => {
+                                self.make_room_for_images(1);
                                 self.admit_image("agent", &shown, &img.prepared);
                                 t.images += 1;
                                 out.text = crate::untrusted::fenced_image(&out.text);
@@ -1829,8 +2107,23 @@ impl Agent {
                         }
                         out.bytes = out.text.len();
                     }
+                    fingerprint = Some((
+                        result_fingerprint(
+                            &out.text,
+                            out.image.as_ref().map(|i| i.prepared.image.data.as_slice()),
+                        ),
+                        !out.text.trim().is_empty() || out.image.is_some(),
+                    ));
                     saved = self.shape(&call, &mut plans[k], out, &t.spill);
                 }
+                let fingerprint = fingerprint.unwrap_or_else(|| {
+                    let said = match (&outcome, &slot) {
+                        (Some(Err(e)), _) => e.to_string(),
+                        (None, Slot::Settled { text, .. }) => text.clone(),
+                        _ => String::new(),
+                    };
+                    (result_fingerprint(&said, None), false)
+                });
                 let out_copy = match &outcome {
                     Some(Ok(o)) => Some(o.clone()),
                     _ => None,
@@ -1844,8 +2137,24 @@ impl Agent {
                 ) {
                     refused += 1;
                 }
+                // Held by review: the agent is told and asks first; it is
+                // not a failure, a refusal or a repeat.
+                let held = matches!(
+                    slot,
+                    Slot::Settled {
+                        error: Some(HELD_KIND),
+                        ..
+                    }
+                );
                 t.row_tag = self.behaviour_after(&call, &slot, &outcome);
                 self.finish(&call, slot, outcome, t).await;
+                if held {
+                    t.tool_calls += 1;
+                    if t.tool_calls >= self.cfg.max_tool_calls_per_turn {
+                        stop = stop.or(Some(StopCause::MaxToolCalls));
+                    }
+                    continue;
+                }
                 if self.strategy_on() {
                     self.strategy_after_call(
                         &originals[k],
@@ -1868,7 +2177,7 @@ impl Agent {
                         self.lost_spills.extend(failed);
                     }
                 }
-                let rule = self.stop_rules(&call, t).await;
+                let rule = self.stop_rules(&call, fingerprint, t).await;
                 stop = stop.or(rule);
             }
             let rest_after = calls[offset + n..].to_vec();
@@ -1972,6 +2281,23 @@ impl Agent {
                 if let Some(ri) = self.toolbox.refused_intent(call, &e) {
                     return self.check_refused(call, ri, e, cancel).await;
                 }
+                // Arguments the tool did not accept: what was wrong in
+                // plain words and the shape it takes (never a value), for
+                // the model and the row; the audit records the refusal.
+                if let ToolError::BadInput(said) = &e {
+                    let spec = self.spec_of(&call.name);
+                    let row = crate::args::row(spec.as_ref(), &call.input, said);
+                    let (tool, how) = (call.name.clone(), row);
+                    self.audit(move |g| g.tool_call_repair(&tool, &how, false))
+                        .await;
+                    self.observer.tool_started(&view(call, None));
+                    return Slot::Settled {
+                        text: format!("error: {}", crate::args::model_text(spec.as_ref(), said)),
+                        verdict: "error",
+                        intent: None,
+                        error: Some(error_kind(&e)),
+                    };
+                }
                 self.observer.tool_started(&view(call, None));
                 return Slot::Settled {
                     text: format!("error: {e}"),
@@ -1982,6 +2308,13 @@ impl Agent {
             }
         };
         self.observer.tool_started(&view(call, Some(&intent)));
+        // `wait` counts the waits in a row: any other call ends the row.
+        if call.name != crate::wait_tool::WAIT_TOOL
+            && let Some(b) = &self.goal_board
+            && let Ok(mut b) = b.lock()
+        {
+            b.waits = 0;
+        }
         // The behaviour rules on the call: the strictest ask, block or
         // stop goes to the gate; the notes are given after it.
         let (hit, noted) = self.behaviour_before(call, &intent);
@@ -2136,6 +2469,35 @@ impl Agent {
             );
             let _ = tokio::task::spawn_blocking(move || gate.record_harness_config(&what)).await;
         }
+        let was_asked = asked_id.is_some();
+        // Review on: an acting step the gate let through without asking a
+        // person waits until the agent has asked the decision model. Never
+        // in place of an ask: a call a person answered is not held.
+        if decision.effect == Effect::Proceed && !was_asked && self.review_holds(call, &intent) {
+            let what = crate::review::held_what(&call.name);
+            self.observer
+                .note(NoteKind::Decision, &format!("review · {what}"));
+            let gate = self.gate.clone();
+            let flag = what.clone();
+            let _ = tokio::task::spawn_blocking(move || gate.review_held_flag(&flag)).await;
+            // The gate's allow is closed with the held marker: readers show
+            // it as held, never as a failed call.
+            let held = error_outcome(govrun_core::HELD_REVIEW);
+            self.gate_after(
+                call,
+                &intent,
+                &held,
+                None,
+                Some(govrun_core::HELD_REVIEW.to_string()),
+            )
+            .await;
+            return Slot::Settled {
+                text: crate::review::HELD.to_string(),
+                verdict: crate::review::HELD_VERDICT,
+                intent: Some(intent),
+                error: Some(HELD_KIND),
+            };
+        }
         // A write or a `cd` outside the workspace the floor named: the
         // folder it opens, when the call goes ahead.
         let session = asked_id.is_some_and(|id| self.asks.take_session(&id));
@@ -2165,6 +2527,24 @@ impl Agent {
                 error: None,
             },
         }
+    }
+
+    /// Whether review holds this call: review on, the decision model
+    /// callable, `decide` offered to this agent, the call acting (see
+    /// [`crate::review::acting`]) and no consultation covering it.
+    fn review_holds(&self, call: &ToolCall, intent: &Intent) -> bool {
+        let routing = self.gate.decision_routing();
+        if routing.review_model().is_none()
+            || !crate::review::acting(&call.name, &govrun_govern::call_shapes(intent))
+            || !self
+                .toolbox
+                .names()
+                .iter()
+                .any(|n| n == crate::decide_tool::DECIDE_TOOL)
+        {
+            return false;
+        }
+        routing.review_hold()
     }
 
     /// The session's one-time dim lines for the web: where search queries
@@ -2312,7 +2692,7 @@ impl Agent {
         cancel: &CancellationToken,
     ) -> Slot {
         self.observer.tool_started(&view(call, Some(&ri)));
-        let decision = self.gate_before(call, &ri, None).await;
+        let decision = self.gate_before_refused(call, &ri).await;
         // A read outside the workspace and its readable folders: ask the
         // user whether its folder may be read this session (every mode,
         // never auto-approved), unless it is never offered.
@@ -2605,10 +2985,14 @@ impl Agent {
             )),
         );
         match self.toolbox.intent(call) {
-            Ok(intent) => Slot::Run {
-                verdict: if auto { "allow (auto)" } else { "allowed" },
-                intent,
-            },
+            Ok(intent) => {
+                // Granted: it runs now, so what it names is recorded.
+                self.gate_named_run(call, &intent).await;
+                Slot::Run {
+                    verdict: if auto { "allow (auto)" } else { "allowed" },
+                    intent,
+                }
+            }
             Err(e) => Slot::Settled {
                 text: format!("error: {e}"),
                 verdict: "error",
@@ -2687,10 +3071,14 @@ impl Agent {
             )),
         );
         match self.toolbox.intent(call) {
-            Ok(intent) => Slot::Run {
-                verdict: "allowed",
-                intent,
-            },
+            Ok(intent) => {
+                // Granted: it runs now, so what it names is recorded.
+                self.gate_named_run(call, &intent).await;
+                Slot::Run {
+                    verdict: "allowed",
+                    intent,
+                }
+            }
             Err(e) => Slot::Settled {
                 text: format!("error: {e}"),
                 verdict: "error",
@@ -2728,6 +3116,9 @@ impl Agent {
                 if let Some(out) = preset {
                     return Box::pin(async move { Some(Ok(out)) });
                 }
+                if let Some(refused) = self.mcp_wait_spent(call) {
+                    return Box::pin(async move { Some(Err(refused)) });
+                }
                 Box::pin(async move {
                     let live = move |l: &str| observer.tool_live(&call.id, &masked(l));
                     let guarded =
@@ -2736,13 +3127,22 @@ impl Agent {
                             .map(|r| r.unwrap_or_else(|p| Err(panicked(p.as_ref()))));
                     // A command, a job's read wait or its stop: Esc ends the
                     // wait (a stop already sent carries on in the background).
-                    if !matches!(call.name.as_str(), "bash" | "job" | "test") {
+                    // An MCP call too: dropping it cancels the request.
+                    let mcp = call.name.starts_with(govrun_core::ext::MCP_TOOL_PREFIX);
+                    if !mcp && !matches!(call.name.as_str(), "bash" | "job" | "test" | "wait") {
                         return Some(guarded.await);
                     }
+                    let why = if mcp {
+                        "interrupted: the MCP call was cancelled"
+                    } else if call.name == crate::wait_tool::WAIT_TOOL {
+                        "interrupted: the wait was stopped"
+                    } else {
+                        "interrupted: the command was stopped"
+                    };
                     tokio::select! {
                         r = guarded => Some(r),
                         _ = cancel.cancelled() => Some(Err(ToolError::Io(
-                            std::io::Error::other("interrupted: the command was stopped"),
+                            std::io::Error::other(why),
                         ))),
                     }
                 })
@@ -2752,6 +3152,27 @@ impl Agent {
             .buffered(self.cfg.parallel_reads.max(1))
             .collect()
             .await
+    }
+
+    /// A waiting-named MCP tool (`browser_wait_for`) counts against the
+    /// goal's waits as the built-in `wait` does: past
+    /// [`crate::wait_tool::WAITS_PER_GOAL`] in a goal run it is refused
+    /// unrun, so polling through an MCP server cannot idle forever.
+    fn mcp_wait_spent(&self, call: &ToolCall) -> Option<ToolError> {
+        if !call.name.starts_with(govrun_core::ext::MCP_TOOL_PREFIX)
+            || !crate::wait_tool::is_waiting(&call.name)
+        {
+            return None;
+        }
+        let board = self.goal_board.as_ref()?;
+        let mut b = board.lock().ok()?;
+        if b.run && b.goal_waits >= crate::wait_tool::WAITS_PER_GOAL {
+            return Some(ToolError::BadInput(
+                crate::wait_tool::MCP_WAITS_SPENT.into(),
+            ));
+        }
+        b.goal_waits = b.goal_waits.saturating_add(1);
+        None
     }
 
     /// 5c for one call: gate.after, the result into L4 (capped or spilled),
@@ -2769,7 +3190,16 @@ impl Agent {
             (Slot::Run { intent, verdict }, Some(Ok(out))) => {
                 bytes = out.bytes as u64;
                 let exit = exit_code(&out.summary);
-                let flags = self.gate_after(call, &intent, &out, exit, None).await;
+                // An MCP call's row lists the files inlined into its result.
+                let audited = match t.inlined.remove(&call.id) {
+                    Some(files) => {
+                        let mut i = intent.clone();
+                        i.paths.extend(files);
+                        i
+                    }
+                    None => intent.clone(),
+                };
+                let flags = self.gate_after(call, &audited, &out, exit, None).await;
                 for f in flags {
                     self.observer
                         .note(NoteKind::Flag, &masked(&format!("{}: {}", f.rule, f.what)));
@@ -2790,8 +3220,36 @@ impl Agent {
                     None,
                 )
             }
+            (Slot::Run { intent, .. }, Some(Err(ToolError::BadInput(said)))) => {
+                // Arguments the run refused: the tool's own words and the
+                // shape for the model; value-free words on the row and in
+                // the audit.
+                let spec = self.spec_of(&call.name);
+                let row = crate::args::row(spec.as_ref(), &call.input, &said);
+                let text = format!("error: {}", crate::args::model_text(spec.as_ref(), &said));
+                let summary = format!("error: {row}");
+                let failed = error_outcome(&summary);
+                bytes = failed.bytes as u64;
+                self.gate_after(call, &intent, &failed, None, Some(row))
+                    .await;
+                (
+                    text,
+                    summary,
+                    "error",
+                    Some(intent),
+                    false,
+                    None,
+                    Some("BadInput"),
+                )
+            }
             (Slot::Run { intent, .. }, Some(Err(e))) => {
                 let text = format!("error: {e}");
+                // A server's stderr in an MCP error is its text: data.
+                let text = if crate::untrusted::mcp_sourced(&call.name) {
+                    crate::untrusted::mcp_error_text(&text)
+                } else {
+                    text
+                };
                 let summary = error_summary(&e);
                 // The gate still records the call, so its start is completed;
                 // the row carries the error, so the column reads `error`
@@ -2834,6 +3292,10 @@ impl Agent {
                         let (clean, _) = govrun_tools::secrets::redact(first);
                         format!("error: Fence: {}", facts::cap(&clean, 120))
                     }
+                    // Arguments not accepted: the plain reason, not the
+                    // variant's name.
+                    Some("BadInput") => format!("error: {}", self.bad_input_row(call, &text)),
+                    Some(HELD_KIND) => crate::review::HELD_ROW.to_string(),
                     Some(kind) => format!("error: {kind}"),
                     None => text.clone(),
                 };
@@ -2930,7 +3392,18 @@ impl Agent {
 
     /// The stop rules after each call: stuck (same call repeated, edits
     /// failing), then the per-turn tool call limit.
-    async fn stop_rules(&mut self, call: &ToolCall, t: &mut Turn) -> Option<StopCause> {
+    ///
+    /// A repeat is the same call with the same result (`fingerprint`, and
+    /// whether that result was a non-empty success) with nothing changed
+    /// since: a call whose result differs from its own last one, or a new
+    /// call's non-empty success never seen this turn, is new information
+    /// and starts every other call's count over.
+    async fn stop_rules(
+        &mut self,
+        call: &ToolCall,
+        fingerprint: (u64, bool),
+        t: &mut Turn,
+    ) -> Option<StopCause> {
         t.tool_calls += 1;
         // The behaviour rules' notes for the model and the transcript,
         // then a rule that ends the turn.
@@ -2943,13 +3416,108 @@ impl Agent {
         }
         let settings = self.gate.behaviour().clone();
 
-        let key = format!("{}:{}", call.name, canonical(&call.input));
-        let seen = t.seen.entry(key).or_insert(0);
-        *seen = seen.saturating_add(1);
+        // A wait (the built-in one, or a waiting-named tool such as an MCP
+        // `browser_wait_for`) is never a repeat: time passed, so the same
+        // look after it is new information, and every count starts over.
+        // Only a wait that ran resets them (a refused one took no time).
+        let waited = crate::wait_tool::is_waiting(&call.name)
+            && t.records
+                .last()
+                .is_some_and(|r| r.ok && r.tool == call.name);
+        if waited {
+            t.seen.clear();
+            t.changes.clear();
+            if let Some(b) = &self.goal_board
+                && let Ok(mut b) = b.lock()
+            {
+                b.waited = true;
+            }
+        }
         let repeat = self.cfg.stuck_repeat;
         let rule = settings.response(bh::Rule::StuckRepeat);
-        if repeat > 0 && *seen >= repeat && rule != bh::Response::Off {
-            let n = *seen;
+        let seen = if crate::wait_tool::is_waiting(&call.name) {
+            0
+        } else {
+            let (fp, ok) = fingerprint;
+            let key = format!("{}:{}", call.name, canonical(&call.input));
+            let new_result = !t.results.contains(&fp);
+            if t.results.len() < 4096 {
+                t.results.insert(fp);
+            }
+            // `changed`: new information here (this key's result differs
+            // from its last, or a new key's is new), before the clock rule.
+            let (count, changed) = match t.seen.get_mut(&key) {
+                // The same result as last time.
+                Some(entry) if entry.2 == fp => {
+                    // Identical calls with long tool work between them
+                    // (other calls ran for a while) are polling, not a
+                    // loop: the count starts over. The model's time and an
+                    // ask's never count.
+                    if entry.0 > 0 && t.tool_base.saturating_sub(entry.1) >= STUCK_WINDOW {
+                        entry.0 = 0;
+                    }
+                    entry.0 = entry.0.saturating_add(1);
+                    entry.1 = t.tool_time;
+                    (entry.0, false)
+                }
+                // A different result: the state changed.
+                Some(entry) => {
+                    *entry = (1, t.tool_time, fp);
+                    (1, true)
+                }
+                None => {
+                    t.seen.insert(key.clone(), (1, t.tool_time, fp));
+                    (1, ok && new_result)
+                }
+            };
+            let first = !t.changes.contains_key(&key);
+            let state = t.changes.entry(key.clone()).or_default();
+            let again = state.2.contains(&fp);
+            if state.2.len() < 256 {
+                state.2.insert(fp);
+            }
+            let changed = if first {
+                // A new call: genuinely new information clears every
+                // call's clock mark.
+                changed
+            } else if !changed {
+                // The same answer again: not a clock.
+                state.0 = 0;
+                state.1 = false;
+                false
+            } else {
+                // Its own answer changed: it resets the others only a few
+                // times in a row, unless it answered this before.
+                if again {
+                    state.0 = 0;
+                    state.1 = false;
+                }
+                state.0 = state.0.saturating_add(1);
+                if state.0 > CHANGE_RESETS_MAX {
+                    state.1 = true;
+                }
+                !state.1
+            };
+            if first && changed {
+                for (k, c) in t.changes.iter_mut() {
+                    if *k != key {
+                        c.0 = 0;
+                        c.1 = false;
+                    }
+                }
+            }
+            if changed {
+                for (k, e) in t.seen.iter_mut() {
+                    if *k != key {
+                        e.0 = 0;
+                    }
+                }
+                t.repeat_noted = false;
+            }
+            count
+        };
+        if repeat > 0 && seen >= repeat && rule != bh::Response::Off {
+            let n = seen;
             if t.repeat_noted {
                 if rule > bh::Response::Note {
                     self.behaviour_trigger(
@@ -3117,6 +3685,25 @@ impl Agent {
         .unwrap_or_else(|_| unavailable())
     }
 
+    /// [`Agent::gate_before`] for a call the fence refused: the same
+    /// decision, no named destination recorded (see
+    /// [`Gate::before_refused`]); a grant that lets it run records them.
+    async fn gate_before_refused(&self, call: &ToolCall, intent: &Intent) -> GateDecision {
+        let gate = self.gate.clone();
+        let (id, i, s) = (call.id.clone(), intent.clone(), subject(call));
+        let input = call.input.clone();
+        tokio::task::spawn_blocking(move || gate.before_refused(&id, &i, &s, &input, None))
+            .await
+            .unwrap_or_else(|_| unavailable())
+    }
+
+    /// The named destinations of a refused call a grant lets run.
+    async fn gate_named_run(&self, call: &ToolCall, intent: &Intent) {
+        let gate = self.gate.clone();
+        let (i, input) = (intent.clone(), call.input.clone());
+        let _ = tokio::task::spawn_blocking(move || gate.record_named_run(&i, &input)).await;
+    }
+
     /// Closes an ask the turn's stop left unanswered: the audit's verdict
     /// row carries `reason: interrupted` and the call reads `not run`.
     async fn gate_resolve_interrupted(&self, ask_id: &str) {
@@ -3258,14 +3845,17 @@ impl Agent {
     ) -> Vec<Flag> {
         let gate = self.gate.clone();
         let (id, i, o) = (call.id.clone(), intent.clone(), outcome.clone());
+        let name = call.name.clone();
         let command = call
             .input
             .get("command")
             .and_then(|c| c.as_str())
             .map(str::to_string);
+        // By the call's own name: a subagent tool shows as a read, and only
+        // the built-in reads keep a kept script's grant.
         tokio::task::spawn_blocking(move || match error {
-            Some(e) => gate.after_with_error(&id, &i, &o, command.as_deref(), &e),
-            None => gate.after_with_command(&id, &i, &o, exit, command.as_deref()),
+            Some(e) => gate.after_as(&name, &id, &i, &o, None, command.as_deref(), Some(&e)),
+            None => gate.after_as(&name, &id, &i, &o, exit, command.as_deref(), None),
         })
         .await
         .unwrap_or_default()
@@ -3392,6 +3982,8 @@ impl Agent {
         match stop {
             // The context notes were written where the turn ended.
             StopCause::EndTurn | StopCause::ProviderError | StopCause::ContextWindow => {}
+            // The pre-call check's own line already said why.
+            StopCause::Budget if t.budget_noted => {}
             StopCause::Budget | StopCause::MaxToolCalls => self
                 .observer
                 .note(NoteKind::Budget, &format!("turn stopped: {}", stop.word())),
@@ -3618,6 +4210,12 @@ impl Agent {
         self.goal_board = Some(board);
     }
 
+    /// The clock the stuck detector reads: whether identical calls came
+    /// close together (tests pass their own).
+    pub fn set_clock(&mut self, clock: crate::Clock) {
+        self.clock = clock;
+    }
+
     /// Triggers today per rule, by id, for `/behaviour`.
     pub fn behaviour_counts(&self) -> Vec<(&'static str, u32)> {
         let st = self.behaviour_state();
@@ -3640,6 +4238,23 @@ impl Agent {
 
     /// The rules on a call before the gate: the strictest ask, block or
     /// stop as the gate's hit; the rest are noted.
+    /// The spec of the tool `name`, when it has one.
+    fn spec_of(&self, name: &str) -> Option<govrun_provider::ToolSpec> {
+        self.toolbox.specs().into_iter().find(|s| s.name == name)
+    }
+
+    /// The row's value-free line for a call whose arguments were not
+    /// accepted.
+    fn bad_input_row(&self, call: &ToolCall, text: &str) -> String {
+        if let Some(said) = crate::args::said_in(text) {
+            return crate::args::row(self.spec_of(&call.name).as_ref(), &call.input, said);
+        }
+        match corrective_reason(text) {
+            Some(why) => format!("{}: {why}", crate::args::NOT_ACCEPTED),
+            None => crate::args::NOT_ACCEPTED.to_string(),
+        }
+    }
+
     fn behaviour_before(
         &self,
         call: &ToolCall,
@@ -3662,6 +4277,14 @@ impl Agent {
         for t in triggers {
             let r = match settings.response(t.rule) {
                 bh::Response::Ask if !self.cfg.behaviour_asks => bh::Response::Note,
+                // Under auto-approve a whole rewrite is noted, not asked:
+                // the user asked for the work and every edit is
+                // checkpointed. The other asking rules still ask.
+                bh::Response::Ask
+                    if t.rule == bh::Rule::WholeRewrite && self.gate.auto_approve() =>
+                {
+                    bh::Response::Note
+                }
                 r => r,
             };
             match r {
@@ -3861,6 +4484,12 @@ impl Turn {
             tool_calls: 0,
             compactions: 0,
             seen: HashMap::new(),
+            results: std::collections::HashSet::new(),
+            changes: HashMap::new(),
+            tool_time: std::time::Duration::ZERO,
+            tool_base: std::time::Duration::ZERO,
+            ran_wall: None,
+            inlined: HashMap::new(),
             repeat_noted: false,
             failed_edits: 0,
             edits_noted: false,
@@ -3874,6 +4503,7 @@ impl Turn {
             cut_input: 0,
             streamed_output: 0,
             overflow_retried: false,
+            budget_noted: false,
             images: 0,
             row_tag: None,
         }
@@ -3935,9 +4565,16 @@ impl StreamSink for ObserverSink {
         self.failed_attempts = self.failed_attempts.saturating_add(1);
     }
 
+    fn retrying(&mut self, retry: u32, of: u32, wait: std::time::Duration) {
+        self.observer.rate_limited(retry, of, wait);
+    }
+
     fn event(&mut self, e: StreamEvent) {
         use govrun_context::TokenCounter;
         match e {
+            // The name only: the input is still being written and the
+            // gate has not seen it.
+            StreamEvent::ToolUseStart { name, .. } => self.observer.tool_preparing(&name),
             StreamEvent::TextDelta(s) => {
                 self.output = self
                     .output
@@ -4048,6 +4685,12 @@ fn verdict_word(d: &GateDecision) -> &'static str {
         (VerdictKind::Allow, _, Source::Auto) => "allow (auto)",
         // The session's decision model answered the ask.
         (VerdictKind::Allow, _, Source::Decision) => "allow (decision)",
+        // A session-written script run the user kept with `s`.
+        (VerdictKind::Allow, _, Source::Session)
+            if d.reason.as_deref() == Some(govrun_govern::KEPT_SCRIPT_REASON) =>
+        {
+            "allow (kept)"
+        }
         (VerdictKind::Allow, _, _) => "allow",
         (VerdictKind::Deny, false, _) => "would deny",
         (VerdictKind::Ask, false, _) => "would ask",
@@ -4117,6 +4760,15 @@ fn git_write_why(p: &std::path::Path) -> &'static str {
     }
 }
 
+/// The reason in a repair's corrective text (`the <tool> call was not
+/// run: <why>. Call <tool> again …`): built from argument names only.
+fn corrective_reason(text: &str) -> Option<String> {
+    let t = text.strip_prefix("error: ").unwrap_or(text);
+    let (_, rest) = t.split_once(" call was not run: ")?;
+    let why = rest.split(". Call ").next().unwrap_or(rest);
+    Some(facts::cap(why, 160))
+}
+
 fn error_kind(e: &ToolError) -> &'static str {
     match e {
         ToolError::Fence(_) => "Fence",
@@ -4150,7 +4802,25 @@ pub(crate) fn error_summary(e: &ToolError) -> String {
         .unwrap_or("");
     let (clean, _) = govrun_tools::secrets::redact(first);
     let clause = facts::cap(&clean, 120);
+    // An io error is its message: no `Io: io:` type words on the row.
+    if matches!(e, ToolError::Io(_)) {
+        return format!("error: {}", plain_error(&format!("{kind}: {clause}")));
+    }
     format!("error: {kind}: {clause}")
+}
+
+/// An io error's line as people read it: the `Io: io:` type words gone,
+/// and a call cut short by Ctrl-C (`interrupted: …`) said plainly:
+/// `stopped by you · the MCP call was cancelled`. Other lines unchanged.
+pub fn plain_error(line: &str) -> String {
+    let rest = line.strip_prefix("Io: ").unwrap_or(line);
+    let Some(rest) = rest.strip_prefix("io: ") else {
+        return line.to_string();
+    };
+    match rest.strip_prefix("interrupted: ") {
+        Some(why) => format!("stopped by you · {why}"),
+        None => rest.to_string(),
+    }
 }
 
 /// The audit row's error marker for a failed call: the first line of the
@@ -4223,6 +4893,90 @@ mod tests {
     use super::exit_code;
 
     #[test]
+    fn a_huge_result_is_fingerprinted_by_its_head_and_length() {
+        let head = "a".repeat(256 * 1024);
+        let one = format!("{head}x");
+        let two = format!("{head}y");
+        assert_eq!(
+            super::result_fingerprint(&one, None),
+            super::result_fingerprint(&two, None)
+        );
+        assert_ne!(
+            super::result_fingerprint(&one, None),
+            super::result_fingerprint(&format!("{one}z"), None)
+        );
+        assert_ne!(
+            super::result_fingerprint("ab", None),
+            super::result_fingerprint("ac", None)
+        );
+    }
+
+    #[test]
+    fn a_dropped_images_line_is_one_short_clean_line() {
+        let name = format!("a\x1b[31m\nb{}.png", "x".repeat(400));
+        let line = crate::render::room_line(&name);
+        assert!(!line.chars().any(char::is_control), "{line:?}");
+        assert!(line.chars().count() <= 220, "{}", line.chars().count());
+        assert!(line.starts_with("[image dropped to make room: a"), "{line}");
+    }
+
+    /// Keeps what the stream sink told the observer, as words.
+    #[derive(Default)]
+    struct Said(std::sync::Mutex<Vec<String>>);
+
+    impl crate::TurnObserver for Said {
+        fn text_delta(&self, s: &str) {
+            self.0.lock().unwrap().push(format!("text {s}"));
+        }
+        fn tool_started(&self, _call: &crate::ToolCallView) {}
+        fn tool_finished(&self, _call: &crate::ToolCallView, _o: &str, _v: &str) {}
+        fn status(&self, _line: crate::StatusLine) {}
+        fn context_line(&self, _line: &str) {}
+        fn ask(&self, _ask: crate::AskView) {}
+        fn note(&self, _kind: crate::NoteKind, _text: &str) {}
+        fn tool_preparing(&self, tool: &str) {
+            self.0.lock().unwrap().push(format!("preparing {tool}"));
+        }
+        fn rate_limited(&self, retry: u32, of: u32, wait: std::time::Duration) {
+            self.0
+                .lock()
+                .unwrap()
+                .push(format!("limited {retry}/{of} {}s", wait.as_secs()));
+        }
+    }
+
+    #[test]
+    fn the_sink_names_a_tool_call_as_it_starts_and_never_its_input() {
+        use govrun_provider::{StreamEvent, StreamSink};
+        let said = std::sync::Arc::new(Said::default());
+        let mut sink = super::ObserverSink {
+            observer: said.clone(),
+            output: 0,
+            failed_attempts: 0,
+        };
+        sink.event(StreamEvent::TextDelta("Let me edit it.".into()));
+        sink.event(StreamEvent::ToolUseStart {
+            id: "t1".into(),
+            name: "edit".into(),
+        });
+        sink.event(StreamEvent::ToolUseInputDelta {
+            id: "t1".into(),
+            partial_json: "{\"path\":\"secret.txt\"".into(),
+        });
+        sink.retrying(1, 3, std::time::Duration::from_secs(12));
+        let seen = said.0.lock().unwrap().clone();
+        assert_eq!(
+            seen,
+            vec![
+                "text Let me edit it.".to_string(),
+                "preparing edit".to_string(),
+                "limited 1/3 12s".to_string(),
+            ]
+        );
+        assert!(sink.output > 0, "the input still counts as output");
+    }
+
+    #[test]
     fn exit_code_from_a_bash_summary() {
         assert_eq!(
             exit_code("bash cargo test → exit 0, 10 bytes, 0 stderr lines"),
@@ -4234,6 +4988,22 @@ mod tests {
         );
         assert_eq!(exit_code("bash sleep → exit timeout, timed_out"), None);
         assert_eq!(exit_code("read a.txt"), None);
+    }
+
+    #[test]
+    fn an_io_error_reads_as_its_message_with_no_type_prefixes() {
+        use govrun_tools::ToolError;
+        let io = |m: &str| ToolError::Io(std::io::Error::other(m.to_string()));
+        assert_eq!(
+            super::error_summary(&io("interrupted: the MCP call was cancelled")),
+            "error: stopped by you · the MCP call was cancelled"
+        );
+        assert_eq!(
+            super::error_summary(&io("permission denied")),
+            "error: permission denied"
+        );
+        let s = super::error_summary(&io("interrupted: the wait was stopped"));
+        assert!(!s.contains("Io:") && !s.contains("io:"), "{s}");
     }
 
     #[test]
@@ -4298,5 +5068,112 @@ mod tests {
         assert!(!super::is_context_overflow(
             &govrun_provider::ProviderError::Overloaded
         ));
+    }
+
+    fn priced(input: f64, output: f64, cache_write: f64) -> govrun_provider::ModelInfo {
+        let mut m = govrun_provider::Catalog::bundled()
+            .get("claude-sonnet-5")
+            .unwrap()
+            .clone();
+        m.input_per_mtok = input;
+        m.output_per_mtok = output;
+        m.cache_read_per_mtok = input / 10.0;
+        m.cache_write_per_mtok = cache_write;
+        m
+    }
+
+    #[test]
+    fn a_call_is_capped_or_stopped_by_what_is_left() {
+        use super::{Afford, afford};
+        // $2/M in, $2.50/M cache write, $10/M out.
+        let m = priced(2.0, 10.0, 2.5);
+        // 1000 tokens: 1000 * 1.10 * 2.5 = 2750 micro-USD worst case.
+        assert_eq!(afford(&m, 1_000, 16_000, 2_750, 256), Afford::Stop);
+        // 2750 + 100 tokens * 10 = 3750.
+        assert_eq!(afford(&m, 1_000, 16_000, 3_750, 256), Afford::Stop);
+        assert_eq!(
+            afford(&m, 1_000, 16_000, 2_750 + 2_560, 256),
+            Afford::Send(256)
+        );
+        assert_eq!(
+            afford(&m, 1_000, 16_000, 2_750 + 5_009, 256),
+            Afford::Send(500)
+        );
+        assert_eq!(
+            afford(&m, 1_000, 16_000, u64::MAX, 256),
+            Afford::Send(16_000)
+        );
+        // A reply already below the floor that fits is sent as is.
+        assert_eq!(
+            afford(&m, 1_000, 100, 2_750 + 1_000, 256),
+            Afford::Send(100)
+        );
+        // The uncached price binds when it is the higher one; the 10 %
+        // margin rounds up to whole tokens (1 token counts as 2).
+        let m = priced(3.0, 15.0, 0.0);
+        assert_eq!(afford(&m, 1, 16_000, 6, 1), Afford::Stop);
+        assert_eq!(afford(&m, 1, 16_000, 6 + 15, 1), Afford::Send(1));
+        // No price: never stopped or capped.
+        let free = priced(0.0, 0.0, 0.0);
+        assert_eq!(
+            afford(&free, 1_000_000, 16_000, 0, 256),
+            Afford::Send(16_000)
+        );
+        // Priced input, free output: only the input is checked.
+        let m = priced(2.0, 0.0, 0.0);
+        assert_eq!(afford(&m, 1_000, 16_000, 2_201, 256), Afford::Send(16_000));
+        assert_eq!(
+            afford(&m, u32::MAX, 16_000, u64::MAX - 1, 256),
+            Afford::Send(16_000)
+        );
+    }
+
+    #[test]
+    fn a_cap_under_the_providers_minimum_is_not_sent() {
+        use super::{Afford, afford};
+        let mut m = govrun_provider::Catalog::bundled()
+            .iter()
+            .find(|m| m.uses_responses())
+            .unwrap()
+            .clone();
+        m.input_per_mtok = 2.0;
+        m.output_per_mtok = 10.0;
+        m.cache_read_per_mtok = 0.2;
+        m.cache_write_per_mtok = 0.0;
+        let min = u64::from(m.min_output());
+        assert!(min > 16_000);
+        // 1000 tokens: 2200 micro-USD of input; the provider sends at
+        // least `min` reply tokens whatever is asked.
+        assert_eq!(
+            afford(&m, 1_000, 16_000, 2_200 + 10 * min, 256),
+            Afford::Send(16_000)
+        );
+        assert_eq!(
+            afford(&m, 1_000, 16_000, 2_200 + 10 * min - 10, 256),
+            Afford::Stop
+        );
+        assert_eq!(
+            afford(&m, 1_000, 16_000, 2_200 + 10 * 16_000, 256),
+            Afford::Stop
+        );
+    }
+
+    #[test]
+    fn an_uncalibrated_estimate_gets_a_wider_margin() {
+        use super::{Afford, afford_with_margin};
+        let m = priced(2.0, 10.0, 2.5);
+        // 1000 tokens at 125 %: 1250 * 2.5 = 3125 micro-USD.
+        assert_eq!(
+            afford_with_margin(&m, 1_000, 16_000, 3_125, 256, 125),
+            Afford::Stop
+        );
+        assert_eq!(
+            afford_with_margin(&m, 1_000, 16_000, 3_125 + 2_560, 256, 125),
+            Afford::Send(256)
+        );
+        assert_eq!(
+            afford_with_margin(&m, 1_000, 16_000, 2_750 + 2_560, 256, 110),
+            Afford::Send(256)
+        );
     }
 }

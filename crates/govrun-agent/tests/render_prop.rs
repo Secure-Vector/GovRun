@@ -264,6 +264,103 @@ fn delegation_guidance_is_sent_only_with_the_agent_tool() {
 }
 
 #[test]
+fn review_guidance_is_sent_only_while_review_is_on() {
+    let mut l = Ledger::new(Budget::default(), Heuristic);
+    l.push(Layer::StablePrefix, EntryKind::System, "rules", None);
+    l.push(Layer::MemoryDigest, EntryKind::MemoryDigest, "facts", None);
+    l.push(Layer::RecentWindow, EntryKind::UserTurn, "hi", None);
+    let a = l.assemble();
+    // Off: byte for byte what is sent today.
+    let off = render::system_full(&a, false, false, false);
+    assert_eq!(off, render::system(&a));
+    assert!(off.iter().all(|b| b.text != render::REVIEW));
+    // On: one short uncached block at the very end; everything before it
+    // is what review off sends, byte for byte.
+    let on = render::system_full(&a, false, false, true);
+    assert_eq!(on.len(), off.len() + 1);
+    assert_eq!(&on[..off.len()], &off[..]);
+    let last = on.last().unwrap();
+    assert_eq!(last.text, render::REVIEW);
+    assert!(!last.cache, "outside the cached prefix");
+    // With the delegation block and the vision line: still last.
+    let both = render::system_full(&a, true, true, true);
+    assert_eq!(
+        &both[..both.len() - 1],
+        &render::system_for(&a, true, true)[..]
+    );
+    assert_eq!(both.last().unwrap().text, render::REVIEW);
+    assert_eq!(
+        render::system_for(&a, false, true),
+        render::system_full(&a, false, true, false)
+    );
+    let r = render::REVIEW;
+    // Short enough to send uncached on every request while review is on.
+    assert!(r.split_whitespace().count() < 150);
+    assert!(r.is_ascii());
+    // The harness holds acting steps until the agent asks: the block says
+    // so, names the kinds of step, and says what to send.
+    for w in [
+        "decide",
+        "goal_done",
+        "advice",
+        "routine",
+        "holds",
+        "clicking",
+        "a move in a game",
+        "alternatives",
+        "not permission",
+        // A yes/no on the agent's own plan gets a yes: it offers a choice
+        // and asks about what could go wrong instead.
+        "choice",
+        "what it could lose",
+        "Never ask it to confirm",
+    ] {
+        assert!(r.contains(w), "{w}");
+    }
+    // No slash command of any kind: the model is never told one.
+    assert!(!r.contains('/'), "{r}");
+}
+
+/// Turning review on never moves a cache breakpoint nor changes a block up
+/// to one: with a small (uncached) L1 and with a large (cached) one.
+#[test]
+fn review_on_keeps_every_cache_breakpoint_and_the_bytes_before_it() {
+    let model = govrun_provider::ModelInfo::from_override("claude-sonnet-5", 200_000);
+    for facts in ["facts".to_string(), "fact ".repeat(3000)] {
+        let mut l = Ledger::new(Budget::default(), Heuristic);
+        l.push(Layer::StablePrefix, EntryKind::System, "rules", None);
+        l.push(Layer::MemoryDigest, EntryKind::MemoryDigest, &facts, None);
+        l.push(Layer::RecentWindow, EntryKind::UserTurn, "hi", None);
+        let a = l.assemble();
+        for (vision, delegation) in [(false, false), (true, true)] {
+            let body = |review: bool| {
+                let req = govrun_provider::Request {
+                    system: render::system_full(&a, vision, delegation, review),
+                    messages: render::messages(&a),
+                    max_output: 1024,
+                    ..Default::default()
+                };
+                govrun_provider::anthropic::request_body(&model, &req)["system"]
+                    .as_array()
+                    .unwrap()
+                    .clone()
+            };
+            let (off, on) = (body(false), body(true));
+            let marks = |s: &[serde_json::Value]| -> Vec<usize> {
+                (0..s.len())
+                    .filter(|&i| s[i].get("cache_control").is_some())
+                    .collect()
+            };
+            assert!(!marks(&off).is_empty());
+            assert_eq!(marks(&on), marks(&off), "{} chars of L1", facts.len());
+            let last = *marks(&off).last().unwrap();
+            assert_eq!(&on[..=last], &off[..=last]);
+            assert_eq!(on.len(), off.len() + 1);
+        }
+    }
+}
+
+#[test]
 fn canonical_input_sorts_keys() {
     let a = serde_json::json!({"b": 1, "a": {"d": 2, "c": 3}});
     assert_eq!(render::canonical(&a), r#"{"a":{"c":3,"d":2},"b":1}"#);

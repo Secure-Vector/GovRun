@@ -798,6 +798,9 @@ pub fn refused_slash(input: &str) -> Option<String> {
         ("/limit", Some(_)) => Some("/limit".to_string()),
         // Listing the queue is fine anywhere; changing or running it is not.
         ("/queue", Some(_)) => Some("/queue".to_string()),
+        // Listing the schedules is fine anywhere; setting, stopping or
+        // resuming one is not.
+        ("/schedule-task", Some(w)) if w != "list" => Some("/schedule-task".to_string()),
         // Asking a question is fine anywhere; changing the decision slot
         // (pick, off, delegation, confirmation) is not.
         ("/decide", Some(w @ ("model" | "off" | "delegate" | "confirm")))
@@ -2006,5 +2009,28 @@ mod mcp_refusal_tests {
             ch: 'e',
         };
         assert!(crate::attached_refusal(&key).is_some());
+    }
+}
+
+#[cfg(test)]
+mod schedule_refusal_tests {
+    #[test]
+    fn attached_screens_can_list_schedules_but_not_change_them() {
+        for line in [
+            "/schedule-task every 5s look",
+            "/schedule-task in 1m x",
+            "/schedule-task at 09:30 x",
+            "/schedule-task stop 1",
+            "/schedule-task stop all",
+            "/schedule-task resume 1",
+        ] {
+            assert_eq!(
+                super::refused_slash(line).as_deref(),
+                Some("/schedule-task"),
+                "{line}"
+            );
+        }
+        assert_eq!(super::refused_slash("/schedule-task"), None);
+        assert_eq!(super::refused_slash("/schedule-task list"), None);
     }
 }

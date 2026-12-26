@@ -182,6 +182,40 @@ async fn a_failed_focused_summary_falls_back_to_the_structured_fold() {
 }
 
 #[tokio::test]
+async fn a_focused_summary_that_could_pass_the_budget_is_not_sent() {
+    let (rig, mut agent) = session(vec![Ok(text("never sent"))]).await;
+    let spent = agent.session_cost();
+    agent.set_spend_budget(govrun_core::budget::SpendBudget::new(
+        govrun_core::budget::Limits {
+            session: Some(spent + 100),
+            month: None,
+        },
+        govrun_core::budget::Limits::default(),
+        0,
+    ));
+    let calls = rig.provider.requests().len();
+    let (_, result) = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        agent.compact(CompactOpts {
+            focus: Some("auth".into()),
+            ..CompactOpts::default()
+        }),
+    )
+    .await
+    .expect("compaction within 20 s");
+    assert_eq!(rig.provider.requests().len(), calls, "the summary was sent");
+    assert_eq!(result.focused, None);
+    assert_eq!(result.folded, Some(1..=4));
+    let notes = rig.observer.notes(NoteKind::Compaction);
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.contains("budget: the next call could pass")),
+        "{notes:?}"
+    );
+}
+
+#[tokio::test]
 async fn nothing_to_compact_leaves_everything_alone() {
     let rig = Rig::new(vec![Ok(text("hi"))]);
     let mut agent = rig.agent(Setup::default());
@@ -269,6 +303,30 @@ async fn the_soft_caps_automatic_run_writes_the_auto_note() {
         .find(|n| n.starts_with("auto · context: compacted · "))
         .unwrap_or_else(|| panic!("{notes:?}"));
     assert!(auto.contains(" folded"), "{auto}");
+    // The pane is told while it runs: on before its note, off after.
+    let seen = rig.observer.all();
+    let note_at = seen
+        .iter()
+        .position(
+            |s| matches!(s, Seen::Note(_, t) if t.starts_with("auto · context: compacted · ")),
+        )
+        .unwrap();
+    let on_at = seen[..note_at]
+        .iter()
+        .rposition(|s| matches!(s, Seen::Compacting(true)))
+        .unwrap_or_else(|| panic!("no compacting before the note"));
+    assert!(
+        !seen[on_at..note_at]
+            .iter()
+            .any(|s| matches!(s, Seen::Compacting(false))),
+        "still on at the note"
+    );
+    assert!(
+        seen[note_at..]
+            .iter()
+            .any(|s| matches!(s, Seen::Compacting(false))),
+        "off after it"
+    );
     assert!(agent.compactions() >= 1);
     let line = compaction_lines(&agent).pop().unwrap();
     assert_eq!(line["auto"], Value::Bool(true));

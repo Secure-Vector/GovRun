@@ -710,6 +710,16 @@ pub(crate) fn footer_left_parts(
         v.push(Span::styled(FACT_SEP, p.fg(MUTED)));
         v.push(Span::styled(n, p.fg(SECONDARY)));
     }
+    // The next scheduled task (`/schedule-task`), only while one exists.
+    if let Some(t) = &s.schedule_tag {
+        v.push(Span::styled(FACT_SEP, p.fg(MUTED)));
+        let tone = if t.contains("paused") {
+            WARNING
+        } else {
+            SECONDARY
+        };
+        v.push(Span::styled(t.clone(), p.fg(tone)));
+    }
     // A list overlay holds the keys; say an ask is waiting behind it.
     let asks = s.asks_open();
     if s.list.is_some() && asks > 0 {
@@ -1900,7 +1910,15 @@ pub fn render(f: &mut Frame, area: Rect, s: &PaneState) {
                     style,
                 ),
                 Span::styled(
-                    if i == 0 {
+                    // A draft in the input takes the letters and the
+                    // arrows: the row says how the ask is answered then.
+                    if !s.input.is_empty() && !govrun_agent::question::is_question(a) {
+                        if i == 0 {
+                            crate::pane::ASK_DRAFT_HINT
+                        } else {
+                            ""
+                        }
+                    } else if i == 0 {
                         govrun_tui::glyph("  y · ↑/↓ and Enter", "  y · up/down and Enter")
                     } else {
                         "  n"
@@ -2056,6 +2074,8 @@ pub fn render(f: &mut Frame, area: Rect, s: &PaneState) {
 
 /// The drawer's title line says how to hide it.
 pub const DRAWER_HIDE_HINT: &str = "g hides this";
+/// The drawer's title hint while it has the keys: how to give them back.
+pub const DRAWER_FOCUS_HINT: &str = "Esc back to input";
 
 /// The subagent rows the drawer's Context & Cost lists before `+N more`.
 pub const DRAWER_SPEND_ROWS: usize = 6;
@@ -2104,7 +2124,7 @@ pub(crate) fn drawer_lines(
     // under the call they followed.
     let mut checks_after: std::collections::HashMap<String, Vec<String>> =
         std::collections::HashMap::new();
-    if !s.transcript_rows {
+    if !s.rows_now() {
         for rows in crate::pane::quiet_folds(s) {
             let last = rows.iter().max().copied().unwrap_or(0);
             if let Some(Item::Tool(r)) = s.items.get(last) {
@@ -2128,7 +2148,11 @@ pub(crate) fn drawer_lines(
         let mut head = vec![Span::styled("Governance", p.bold(TEXT))];
         let chip = zone_word(s, false, p);
         // How to put it away, where it fits beside the title and the mode.
-        let hint = format!(" · {DRAWER_HIDE_HINT}");
+        let hint = if s.drawer_focus {
+            format!(" · {DRAWER_FOCUS_HINT}")
+        } else {
+            format!(" · {DRAWER_HIDE_HINT}")
+        };
         if width_of(&head) + hint.width() + 1 + chip.content.width() <= width {
             head.push(Span::styled(hint, p.fg(MUTED)));
         }
@@ -2243,6 +2267,10 @@ pub(crate) fn drawer_lines(
                     .filter(|r| r.verdict.as_deref() == Some("not run") && !r.asked)
                     .count();
                 let mut v = vec![s.recorded.to_string()];
+                // Of those, the calls to an external (MCP) server.
+                if s.recorded_external > 0 {
+                    v.push(format!("{} external", s.recorded_external));
+                }
                 if running > 0 {
                     v.push(format!("{running} running"));
                 }
@@ -2271,10 +2299,19 @@ pub(crate) fn drawer_lines(
             Sec::Decisions => {
                 let n = s.decisions.len();
                 let mut v = vec![s.decision.clone().unwrap_or_else(|| "off".to_string())];
-                v.push(crate::pane::plural(n as u32, "call", "calls"));
+                if s.decision_review {
+                    // Review on: this session's consultations and held
+                    // steps say more than the call count.
+                    let (asked, held) = s.decision_review_counts;
+                    v.push(crate::REVIEW_ON.to_string());
+                    v.push(format!("{asked} asked"));
+                    v.push(format!("{held} held"));
+                } else {
+                    v.push(crate::pane::plural(n as u32, "call", "calls"));
+                }
                 v.join(" · ")
             }
-            Sec::Egress => "in the audit".to_string(),
+            Sec::Egress => egress_facts(&s.egress),
             Sec::Inbox if waiting == 0 && !s.resolved.is_empty() => {
                 format!("0 · {} answered", s.resolved.len())
             }
@@ -2328,12 +2365,20 @@ pub(crate) fn drawer_lines(
                         p.fg(MUTED),
                     ));
                 }
+                // The lead each MCP server's tools share (`browser_`): a
+                // narrow row drops it, so `click` and `take_screenshot`
+                // tell the rows apart.
+                let leads = crate::pane::mcp_shared_leads(tools.iter().map(|r| r.tool.as_str()));
                 for r in &tools[skip..] {
                     let wait = s.running.then(|| crate::pane::WaitCtx::of(s, p));
                     let at = s.call_stamp(&r.call_id);
                     let w = row_w.saturating_sub(stamp_cols(at, width));
                     let tag = s.rule_tags.get(&r.call_id).copied();
-                    let mut l = crate::pane::tool_line_tag(r, tag, enforced, false, w, p, wait);
+                    let lead = crate::pane::mcp_parts(&r.tool)
+                        .and_then(|(server, _)| leads.get(&server))
+                        .map(String::as_str);
+                    let mut l =
+                        crate::pane::tool_line_lead(r, tag, enforced, false, w, p, wait, lead);
                     l.spans.insert(0, Span::raw("  "));
                     rows.push(stamped(l, at, width, p));
                     for c in checks_after.get(&r.call_id).into_iter().flatten() {
@@ -2505,11 +2550,25 @@ pub(crate) fn drawer_lines(
                 }
             }
             Sec::Egress => {
-                for l in crate::pane::wrap(
-                    "fetch destinations: see the launcher column, /audit and govrun summary",
-                    row_w,
-                ) {
-                    rows.push(Line::styled(format!("  {l}"), p.fg(MUTED)));
+                // The destinations as recorded, the one seen last first.
+                for r in s.egress.iter().rev().take(EGRESS_ROWS) {
+                    rows.push(Line::styled(
+                        format!("  {}", crate::pane::fit_shown(&egress_row(r), row_w)),
+                        p.fg(SECONDARY),
+                    ));
+                }
+                if s.egress.len() > EGRESS_ROWS {
+                    rows.push(Line::styled(
+                        format!("  +{} more", s.egress.len() - EGRESS_ROWS),
+                        p.fg(MUTED),
+                    ));
+                }
+                // What the list cannot hold.
+                let local_mcp = s.mcp.as_ref().is_some_and(|m| m.local_running());
+                if let Some(l) = egress_limit_line(s.shell_ran, local_mcp) {
+                    for l in crate::pane::wrap(&l, row_w) {
+                        rows.push(Line::styled(format!("  {l}"), p.fg(MUTED)));
+                    }
                 }
                 // Each MCP server's host (pinned to that server alone).
                 for r in s.mcp.as_ref().map(|m| m.rows()).unwrap_or_default() {
@@ -2645,6 +2704,62 @@ pub(crate) fn stamped(line: Line<'static>, at: &str, width: usize, p: Pal) -> Li
     Line::from(spans)
 }
 
+/// Most destinations the Egress section lists; the rest are counted.
+const EGRESS_ROWS: usize = 6;
+
+/// The Egress header's facts: `3 hosts`, or `none yet`.
+fn egress_facts(egress: &[crate::pane::EgressRow]) -> String {
+    let count = |local: bool| {
+        let mut hosts: Vec<&str> = egress
+            .iter()
+            .filter(|r| r.local == local)
+            .map(|r| r.host.as_str())
+            .collect();
+        hosts.sort_unstable();
+        hosts.dedup();
+        hosts.len() as u32
+    };
+    let (hosts, local) = (count(false), count(true));
+    let local_word = format!("{local} local");
+    match (hosts, local) {
+        (0, 0) => "none yet".to_string(),
+        (_, 0) => crate::pane::plural(hosts, "host", "hosts"),
+        (0, _) => local_word,
+        _ => format!(
+            "{} · {local_word}",
+            crate::pane::plural(hosts, "host", "hosts")
+        ),
+    }
+}
+
+/// One Egress row: `example.com:443 · named · 2 calls`.
+fn egress_row(r: &crate::pane::EgressRow) -> String {
+    let mut v = vec![format!("{}:{}", r.host, r.port)];
+    if r.local {
+        v.push("local".to_string());
+    } else if r.named {
+        v.push("named".to_string());
+    }
+    if r.count > 1 {
+        v.push(format!("{} calls", r.count));
+    }
+    v.join(" · ")
+}
+
+/// The Egress section's one line on what it cannot see, when a shell
+/// command ran or a local MCP server runs.
+fn egress_limit_line(shell_ran: bool, local_mcp: bool) -> Option<String> {
+    let who = match (shell_ran, local_mcp) {
+        (true, true) => "a shell command or local MCP server",
+        (true, false) => "a shell command",
+        (false, true) => "a local MCP server",
+        (false, false) => return None,
+    };
+    Some(format!(
+        "lists hosts a call names; not what {who} reaches by itself"
+    ))
+}
+
 /// `facts` (` · `-joined) in `width` columns: whole facts dropped from
 /// the end, never one cut; empty when not even the first fits.
 pub fn fit_facts(facts: &str, width: usize) -> String {
@@ -2696,6 +2811,19 @@ pub fn ask_row(a: &govrun_agent::AskView) -> String {
         .strip_prefix(&format!("{tool} · "))
         .map(str::to_string)
         .unwrap_or(sub);
+    // An MCP call: its label, its name not repeated.
+    if let Some((label, sub)) = crate::pane::mcp_named(&a.tool, &sub) {
+        let parts: Vec<String> = [
+            Some(label),
+            Some(sub),
+            a.decision.as_ref().map(|d| crate::pane::shown(&d.text())),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|p| !p.is_empty())
+        .collect();
+        return parts.join(" · ");
+    }
     match &a.decision {
         // The decision model's reading, as the ask row shows it.
         Some(d) => format!("{tool} · {sub} · {}", crate::pane::shown(&d.text())),
@@ -2732,6 +2860,14 @@ pub fn resolved_line(s: &PaneState, r: &crate::pane::Resolved) -> String {
     } else {
         "blocked · you"
     };
+    // An MCP call: its label, its name not repeated.
+    if let Some((label, subject)) = crate::pane::mcp_named(&r.tool, &subject) {
+        return if subject.is_empty() {
+            format!("{label} · asked → {what}")
+        } else {
+            format!("{label} · {subject} · asked → {what}")
+        };
+    }
     format!("{tool} · {subject} · asked → {what}")
 }
 
@@ -4684,6 +4820,34 @@ mod tests {
     }
 
     #[test]
+    fn a_schedule_shows_on_the_status_line_only_while_one_exists() {
+        govrun_tui::glyphs::force(Some(false));
+        let live = " ._.  ";
+        let mut s = turned(true);
+        let none = status_line_text(&s, 116);
+        assert!(!none.contains("⏱"), "{none}");
+        s.schedule_tag = Some("⏱ #1 in 4s".into());
+        assert_eq!(
+            status_line_text(&s, 116),
+            format!(
+                "{live}2 checked · 1 blocked · ⏱ #1 in 4s · context [#####.....] 41% of 200k · $0.12"
+            )
+        );
+        // Narrow: the spend and the context go first, the schedule stays.
+        assert_eq!(
+            status_line_text(&s, 50),
+            format!("{live}2 checked · 1 blocked · ⏱ #1 in 4s")
+        );
+        // Never past the width, at any width the footer takes.
+        for w in [40, 60, 80, 120] {
+            for l in footer_lines(&s, w, Pal(false)) {
+                let t: String = l.spans.iter().map(|x| x.content.as_ref()).collect();
+                assert!(t.width() <= w, "{w}: {t}");
+            }
+        }
+    }
+
+    #[test]
     fn the_status_line_words_observed_and_enforced() {
         // Fancy glyphs whatever the shell's terminal.
         govrun_tui::glyphs::force(Some(false));
@@ -4901,7 +5065,7 @@ mod tests {
             "▾ Tool Calls (2)",
             "▸ Timeline (1 step · ",
             "▸ Context & Cost (claude-sonnet-5",
-            "▸ Egress (in the audit)",
+            "▸ Egress (none yet)",
             "▾ Approval Inbox (1)",
             "bash · rm -rf build",
         ] {
@@ -6971,6 +7135,143 @@ mod tests {
     }
 
     #[test]
+    fn the_egress_section_lists_destinations_live_and_says_what_it_cannot_see() {
+        // Fancy glyphs whatever the shell's terminal.
+        govrun_tui::glyphs::force(Some(false));
+        let dest = |host: &str, named| PaneEvent::Egress {
+            host: host.into(),
+            port: 443,
+            named,
+        };
+        // No destination yet, no shell command: no limit line.
+        let mut s = PaneState::new(info(true));
+        s.transcript_rows = false;
+        s.begin_turn("hi");
+        s.toggle_sec(Sec::Egress);
+        let t = drawer_text(&s);
+        assert!(t.contains(&"▾ Egress (none yet)".to_string()), "{t:#?}");
+        assert!(!t.join(" ").contains("not seen"), "{t:#?}");
+        // A shell command ran: what it reaches by itself is not seen.
+        let mut s = quiet_turn();
+        s.toggle_sec(Sec::Egress);
+        s.apply(dest("example.com", true));
+        s.apply(dest("docs.rs", false));
+        s.apply(dest("example.com", true));
+        let t = drawer_text(&s);
+        let at = t
+            .iter()
+            .position(|l| l == "▾ Egress (2 hosts)")
+            .unwrap_or_else(|| panic!("{t:#?}"));
+        // Newest first, a repeat counted, a named one marked.
+        assert_eq!(t[at + 1], "  example.com:443 · named · 2 calls");
+        assert_eq!(t[at + 2], "  docs.rs:443");
+        let rest = t[at + 3..].join(" ");
+        assert!(
+            rest.contains("lists hosts a call names; not what a shell command")
+                && rest.contains("a shell command"),
+            "{t:#?}"
+        );
+        assert!(!rest.contains("MCP server"), "{t:#?}");
+        // Capped, the rest counted.
+        for i in 0..10 {
+            s.apply(dest(&format!("h{i}.test"), true));
+        }
+        let t = drawer_text(&s);
+        let at = t
+            .iter()
+            .position(|l| l == "▾ Egress (12 hosts)")
+            .unwrap_or_else(|| panic!("{t:#?}"));
+        assert_eq!(t[at + 1], "  h9.test:443 · named");
+        assert!(
+            t.contains(&format!("  +{} more", 12 - EGRESS_ROWS)),
+            "{t:#?}"
+        );
+        // A new session starts with none.
+        s.clear_session(&crate::observer::Cleared {
+            old_task: uuid::Uuid::new_v4(),
+            old_session: "s1".into(),
+            new_task: uuid::Uuid::new_v4(),
+            session: "s2".into(),
+            receipt_error: None,
+        });
+        let t = drawer_text(&s);
+        assert!(t.iter().any(|l| l.ends_with("Egress (none yet)")), "{t:#?}");
+    }
+
+    #[test]
+    fn local_destinations_are_listed_and_counted_apart() {
+        govrun_tui::glyphs::force(Some(false));
+        let mut s = quiet_turn();
+        s.toggle_sec(Sec::Egress);
+        // A browser driven at a local page: the call that names it.
+        let nav = |s: &mut PaneState, id: &str, url: &str| {
+            let mut v = view(
+                id,
+                "mcp__playwright__browser_navigate",
+                "playwright.browser_navigate",
+            );
+            v.subject = url.into();
+            s.apply(PaneEvent::ToolStarted(v.clone()));
+            s.apply(PaneEvent::ToolFinished {
+                call: v,
+                summary: "ok".into(),
+                verdict: "allow".into(),
+            });
+        };
+        for i in 0..12 {
+            nav(&mut s, &format!("n{i}"), "http://127.0.0.1:8766/");
+        }
+        let t = drawer_text(&s);
+        let at = t
+            .iter()
+            .position(|l| l == "▾ Egress (1 local)")
+            .unwrap_or_else(|| panic!("{t:#?}"));
+        assert_eq!(t[at + 1], "  127.0.0.1:8766 · local · 12 calls");
+        // A remote host the audit recorded, and localhost and ::1 named.
+        s.apply(PaneEvent::Egress {
+            host: "example.com".into(),
+            port: 443,
+            named: true,
+        });
+        nav(&mut s, "l1", "http://localhost:3000/board");
+        nav(&mut s, "l2", "http://[::1]:9000/");
+        // A remote URL is the audit's to record, never the pane's guess.
+        nav(&mut s, "r1", "https://docs.rs/");
+        let t = drawer_text(&s);
+        assert!(
+            t.iter().any(|l| l == "▾ Egress (1 host · 3 local)"),
+            "{t:#?}"
+        );
+        assert!(t.iter().any(|l| l == "  localhost:3000 · local"), "{t:#?}");
+        assert!(t.iter().any(|l| l == "  [::1]:9000 · local"), "{t:#?}");
+        assert!(!t.iter().any(|l| l.contains("docs.rs")), "{t:#?}");
+        // A loopback row the audit sent reads local too.
+        let mut s = quiet_turn();
+        s.toggle_sec(Sec::Egress);
+        s.apply(PaneEvent::Egress {
+            host: "127.0.0.1".into(),
+            port: 8080,
+            named: false,
+        });
+        let t = drawer_text(&s);
+        assert!(t.iter().any(|l| l == "▾ Egress (1 local)"), "{t:#?}");
+        assert!(t.iter().any(|l| l == "  127.0.0.1:8080 · local"), "{t:#?}");
+        // A blocked call reached nothing.
+        let mut s = quiet_turn();
+        s.toggle_sec(Sec::Egress);
+        let mut v = view("b1", "mcp__playwright__browser_navigate", "x");
+        v.subject = "http://127.0.0.1:8766/".into();
+        s.apply(PaneEvent::ToolStarted(v.clone()));
+        s.apply(PaneEvent::ToolFinished {
+            call: v,
+            summary: "blocked by policy rule 1".into(),
+            verdict: "blocked".into(),
+        });
+        let t = drawer_text(&s);
+        assert!(t.iter().any(|l| l == "▾ Egress (none yet)"), "{t:#?}");
+    }
+
+    #[test]
     fn the_drawer_opens_tool_calls_only_and_headers_carry_the_facts() {
         // Fancy glyphs whatever the shell's terminal.
         govrun_tui::glyphs::force(Some(false));
@@ -6985,7 +7286,7 @@ mod tests {
             t[6],
             "▸ Context & Cost (claude-sonnet-5 · $0.01 · 1k of 1M)"
         );
-        assert_eq!(t[7], "▸ Egress (in the audit)");
+        assert_eq!(t[7], "▸ Egress (none yet)");
         assert_eq!(t[8], "▸ Approval Inbox (0)");
         assert_eq!(t.len(), 9, "{t:#?}");
         // Observed, the first word is `recorded`; notes only when kept.
@@ -7100,8 +7401,9 @@ mod tests {
         });
         assert!(s.sec_open(Sec::Egress));
         let r = rows(&draw(&s, 120, 40));
-        let (ey, _) = row_with(&r, "▾ Egress (in the audit)");
-        assert!(r[ey + 1].contains("fetch destinations: see the"), "{r:#?}");
+        let (ey, _) = row_with(&r, "▾ Egress (none yet)");
+        // A shell command ran: what it reaches by itself is not listed.
+        assert!(r[ey + 1].contains("lists hosts a call names"), "{r:#?}");
     }
 
     #[test]
@@ -8379,6 +8681,39 @@ mod tests {
         let r = rows(&draw(&s, 120, 40));
         assert_eq!(head_of(&r[0]), "◆ GovRun 0.1.0 · harness by SecureVector");
         assert!(!drawer_text(&s).iter().any(|l| l.contains("Decisions")));
+    }
+
+    #[test]
+    fn the_decisions_header_says_review_is_on() {
+        govrun_tui::glyphs::force(Some(false));
+        let mut s = PaneState::new(info(false));
+        s.decision = Some("jev-latest".into());
+        s.decision_review = true;
+        for _ in 0..3 {
+            s.push_decision(crate::pane::DecisionRow {
+                purpose: "agent".into(),
+                answer: "yes".into(),
+                confidence: Some(0.9),
+                latency_ms: 12,
+                cost_micro: 4,
+            });
+        }
+        // Review on: the consultations and the steps held this session,
+        // in place of the call count.
+        s.decision_review_counts = (14, 3);
+        assert!(
+            drawer_text(&s)
+                .iter()
+                .any(|l| l.contains("Decisions (jev-latest · review on · 14 asked · 3 held)")),
+            "{:#?}",
+            drawer_text(&s)
+        );
+        s.decision_review = false;
+        assert!(
+            drawer_text(&s)
+                .iter()
+                .any(|l| l.contains("Decisions (jev-latest · 3 calls)"))
+        );
     }
 
     #[test]
@@ -10438,6 +10773,197 @@ mod tests {
         assert!(narrow.iter().any(|l| l.contains("bash")), "{narrow:#?}");
     }
 
+    /// A session with four Playwright calls and one built-in call, each
+    /// allowed at 11:09, the Tool Calls section open.
+    fn browser_calls() -> PaneState {
+        let mut s = PaneState::new(info(true));
+        s.begin_turn("play chess");
+        for (id, tool) in [
+            ("b0", "bash"),
+            ("p1", "mcp__playwright__browser_snapshot"),
+            ("p2", "mcp__playwright__browser_click"),
+            ("p3", "mcp__playwright__browser_take_screenshot"),
+            ("p4", "mcp__playwright__browser_wait_for"),
+        ] {
+            let summary = if tool == "bash" { "ls" } else { "" };
+            s.apply(PaneEvent::ToolStarted(view(id, tool, summary)));
+            s.apply(PaneEvent::ToolFinished {
+                call: view(id, tool, summary),
+                summary: "ok".into(),
+                verdict: "allow".into(),
+            });
+            s.call_stamps.insert(id.to_string(), "11:09".to_string());
+        }
+        if !s.sec_open(Sec::Tools) {
+            s.toggle_sec(Sec::Tools);
+        }
+        s
+    }
+
+    fn drawer_calls(s: &PaneState, width: usize) -> Vec<String> {
+        let (lines, _) = drawer_lines(s, width, 60, Pal(false));
+        let rows: Vec<String> = lines
+            .iter()
+            .map(plain)
+            .filter(|l| l.contains(" mcp ") || l.contains("● bash"))
+            .collect();
+        for l in &rows {
+            assert!(l.width() <= width, "{width}: {l:?}");
+        }
+        rows
+    }
+
+    #[test]
+    fn a_goal_done_row_reads_claimed() {
+        // The evidence is long prose; it is on the transcript and in the
+        // `goal met?` ask, never cut into the governance row.
+        govrun_tui::glyphs::force(Some(false));
+        let mut s = PaneState::new(info(true));
+        s.begin_turn("play");
+        let v = view(
+            "g1",
+            "goal_done",
+            "checkmate after 31 moves in the browser: moves listed, final board read back",
+        );
+        s.apply(PaneEvent::ToolStarted(v.clone()));
+        s.apply(PaneEvent::ToolFinished {
+            call: v,
+            summary: "ok".into(),
+            verdict: "allow".into(),
+        });
+        if !s.sec_open(Sec::Tools) {
+            s.toggle_sec(Sec::Tools);
+        }
+        for width in [38, 60, 100] {
+            let (lines, _) = drawer_lines(&s, width, 60, Pal(false));
+            let rows: Vec<String> = lines
+                .iter()
+                .map(plain)
+                .filter(|l| l.contains("goal_done"))
+                .collect();
+            assert!(
+                rows.iter()
+                    .any(|l| l.starts_with("  ● goal_done · claimed · ")),
+                "{width}: {rows:#?}"
+            );
+            assert!(!rows.iter().any(|l| l.contains("moves")), "{rows:#?}");
+        }
+    }
+
+    #[test]
+    fn browser_calls_after_a_local_page_count_on_its_row() {
+        // One navigate names the page; the browser's later calls act on
+        // it and count on its row.
+        let mut s = quiet_turn();
+        s.toggle_sec(Sec::Egress);
+        let mut nav = view(
+            "n0",
+            "mcp__playwright__browser_navigate",
+            "playwright.browser_navigate",
+        );
+        nav.subject = "http://127.0.0.1:8766/".into();
+        s.apply(PaneEvent::ToolStarted(nav.clone()));
+        s.apply(PaneEvent::ToolFinished {
+            call: nav,
+            summary: "ok".into(),
+            verdict: "allow".into(),
+        });
+        for i in 0..11 {
+            let tool = if i % 2 == 0 {
+                "mcp__playwright__browser_click"
+            } else {
+                "mcp__playwright__browser_snapshot"
+            };
+            let v = view(&format!("c{i}"), tool, "playwright.x");
+            s.apply(PaneEvent::ToolStarted(v.clone()));
+            s.apply(PaneEvent::ToolFinished {
+                call: v,
+                summary: "ok".into(),
+                verdict: "allow".into(),
+            });
+        }
+        // Another server's call and a blocked one do not count.
+        for (id, tool, verdict) in [
+            ("o1", "mcp__github__list_issues", "allow"),
+            ("b1", "mcp__playwright__browser_click", "blocked"),
+        ] {
+            let v = view(id, tool, "x");
+            s.apply(PaneEvent::ToolStarted(v.clone()));
+            s.apply(PaneEvent::ToolFinished {
+                call: v,
+                summary: "ok".into(),
+                verdict: verdict.into(),
+            });
+        }
+        let t = drawer_text(&s);
+        assert!(
+            t.iter().any(|l| l == "  127.0.0.1:8766 · local · 12 calls"),
+            "{t:#?}"
+        );
+    }
+
+    #[test]
+    fn mcp_rows_in_a_narrow_drawer_keep_what_tells_them_apart() {
+        govrun_tui::glyphs::force(Some(false));
+        let s = browser_calls();
+        let at38 = drawer_calls(&s, 38);
+        let want = [
+            "  ● bash · ls · allowed",
+            "  ● mcp · snapshot · ok",
+            "  ● mcp · click · ok",
+            "  ● mcp · take_screenshot · ok",
+            "  ● mcp · wait_for · ok",
+        ];
+        assert_eq!(at38.len(), want.len(), "{at38:#?}");
+        for (row, w) in at38.iter().zip(want) {
+            assert!(row.starts_with(&format!("{w}  ")), "{row:?} != {w:?}");
+            assert!(row.ends_with("11:09"), "{row:?}");
+        }
+        // At 30 the names are cut at their end, last; every row differs.
+        let at30 = drawer_calls(&s, 30);
+        assert_eq!(at30.len(), 5, "{at30:#?}");
+        assert!(at30[0].starts_with("  ● bash · ls · allowed"), "{at30:#?}");
+        let heads: Vec<String> = at30[1..]
+            .iter()
+            .map(|l| {
+                l.split("  11:09")
+                    .next()
+                    .unwrap_or("")
+                    .trim_end()
+                    .to_string()
+            })
+            .collect();
+        for h in &heads {
+            assert!(
+                h.starts_with("  ● mcp · ") && h.ends_with(" · ok"),
+                "{heads:#?}"
+            );
+        }
+        assert!(heads[1].contains("click"), "{heads:#?}");
+        let mut uniq = heads.clone();
+        uniq.sort();
+        uniq.dedup();
+        assert_eq!(uniq.len(), 4, "{heads:#?}");
+        // Wide enough, the server comes back and the word is whole.
+        let at60 = drawer_calls(&s, 60);
+        assert!(
+            at60.iter()
+                .any(|l| l.contains("· browser_take_screenshot · allowed")),
+            "{at60:#?}"
+        );
+        let at100 = drawer_calls(&s, 100);
+        assert!(
+            at100
+                .iter()
+                .any(|l| l.contains("● mcp playwright · browser_take_screenshot · allowed")),
+            "{at100:#?}"
+        );
+        assert!(
+            at100.iter().any(|l| l.contains("● bash · ls · allowed")),
+            "{at100:#?}"
+        );
+    }
+
     #[test]
     fn a_long_tool_name_gives_way_before_the_state_word() {
         // Fancy glyphs whatever the shell's terminal.
@@ -10450,7 +10976,9 @@ mod tests {
         not_run.verdict = Some("not run".into());
         let mut running = r.clone();
         running.verdict = None;
-        for w in [40usize, 60, 76, 116] {
+        let server = "github-enterprise-server";
+        let tool = "create_pull_request_review_comment";
+        for w in [40usize, 60, 76, 116, 160] {
             for (row, word) in [
                 (&r, "blocked"),
                 (&not_run, "not run"),
@@ -10459,13 +10987,26 @@ mod tests {
                 let t = plain(&crate::pane::tool_line(row, true, false, w, Pal(false)));
                 assert!(t.width() <= w, "{w}: {t:?}");
                 assert!(t.contains(&format!(" · {word}")), "{w}: {t:?}");
+                // An external call reads `mcp <server> · <tool>`; its
+                // server gives way before its tool.
+                assert!(t.contains(" mcp ") && !t.contains("mcp__"), "{w}: {t:?}");
+                // Whole whenever the row holds `mcp … · <tool>`.
+                if w >= crate::pane::label_least(long).unwrap() {
+                    assert!(t.contains(tool), "{w}: {t:?}");
+                }
             }
         }
-        // Clipped to about a third of a narrow row; whole where it fits.
+        // The server clipped on a narrow row, the tool whole; whole where
+        // it fits.
         let t = plain(&crate::pane::tool_line(&r, true, false, 60, Pal(false)));
-        assert!(t.starts_with("✗ mcp__") && t.contains('…'), "{t:?}");
+        assert!(t.starts_with("✗ mcp ") && t.contains('…'), "{t:?}");
+        let t = plain(&crate::pane::tool_line(&r, true, false, 76, Pal(false)));
+        assert!(t.contains(&format!("… · {tool} · ")), "{t:?}");
         let wide = plain(&crate::pane::tool_line(&r, true, false, 160, Pal(false)));
-        assert!(wide.contains(long), "{wide:?}");
+        assert!(
+            wide.contains(&format!("✗ mcp {server} · {tool} · ")),
+            "{wide:?}"
+        );
         // No target: no empty separator.
         let mut bare = r.clone();
         bare.subject = String::new();
@@ -10805,6 +11346,579 @@ mod tests {
         assert_eq!(govrun_core::config::transcript_rows_from(&back), Ok(false));
         // Never from a repository's policy.
         assert!(govrun_govern::Policy::parse("[ui]\ntranscript = \"rows\"\n").is_err());
+    }
+
+    // Quiet by default beside the drawer, and the harness lines the drawer
+    // already carries.
+
+    /// The transcript's own lines at `w` columns, as text.
+    fn tx(s: &PaneState, w: usize) -> Vec<String> {
+        s.transcript(w)
+            .iter()
+            .map(|l| l.spans.iter().map(|x| x.content.as_ref()).collect())
+            .collect()
+    }
+
+    fn has(lines: &[String], needle: &str) -> bool {
+        lines.iter().any(|l| l.contains(needle))
+    }
+
+    fn note(s: &mut PaneState, kind: govrun_agent::NoteKind, text: &str) {
+        s.apply(PaneEvent::Note(kind, text.into()));
+    }
+
+    #[test]
+    fn with_no_choice_the_transcript_is_quiet_beside_the_drawer_and_rows_without_it() {
+        govrun_tui::glyphs::force(Some(false));
+        let mut s = PaneState::new(info(true));
+        s.transcript_auto = true;
+        s.begin_turn("look");
+        finish(&mut s, "c0", "read", "src/0.rs", "allow");
+        finish(&mut s, "c1", "read", "src/1.rs", "allow");
+        s.apply(PaneEvent::Text("Done.".into()));
+        // No drawer on screen: nothing else lists the calls, so rows.
+        s.drawer = false;
+        assert!(has(&tx(&s, 100), "src/0.rs"), "{:#?}", tx(&s, 100));
+        // The drawer opens: the transcript goes quiet at once.
+        s.open_drawer();
+        let q = tx(&s, 100);
+        assert!(!has(&q, "src/0.rs"), "{q:#?}");
+        assert!(has(&q, "Done."), "{q:#?}");
+        // Closing it brings the rows back (the whole session, retroactive).
+        s.close_drawer();
+        assert!(has(&tx(&s, 100), "src/1.rs"));
+    }
+
+    #[test]
+    fn an_explicit_choice_always_wins_over_the_default() {
+        govrun_tui::glyphs::force(Some(false));
+        let mut s = PaneState::new(info(true));
+        s.transcript_auto = true;
+        s.begin_turn("look");
+        finish(&mut s, "c0", "read", "src/0.rs", "allow");
+        s.open_drawer();
+        s.set_transcript_rows(true);
+        assert!(!s.transcript_auto);
+        assert!(has(&tx(&s, 100), "src/0.rs"), "rows beside the drawer");
+        s.close_drawer();
+        s.set_transcript_rows(false);
+        assert!(!has(&tx(&s, 100), "src/0.rs"), "quiet without the drawer");
+    }
+
+    #[test]
+    fn bare_transcript_says_where_the_mode_came_from() {
+        let mut s = PaneState::new(info(true));
+        s.transcript_auto = true;
+        s.drawer = true;
+        let t = s.transcript_status();
+        assert!(t.starts_with("transcript quiet"), "{t}");
+        assert!(t.contains("default"), "{t}");
+        s.drawer = false;
+        let t = s.transcript_status();
+        assert!(
+            t.starts_with("transcript rows") && t.contains("default"),
+            "{t}"
+        );
+        s.set_transcript_rows(true);
+        let t = s.transcript_status();
+        assert!(
+            t.starts_with("transcript rows") && t.contains("your config"),
+            "{t}"
+        );
+        assert!(!t.contains("default"), "{t}");
+    }
+
+    const HELD: &str = "review · held browser_click until the decision model was asked";
+    const AGENT_DECIDED: &str = "decided: Should I click? → yes (0.84) · jev · 142 ms · $0.0000";
+    const DROPPED: &str =
+        "image dropped to make room: a.png · 5 held at most ([images] in the user config)";
+    const NOT_SENT: &str = "image not sent: b.png · over the limit of 5 images";
+
+    fn with_harness_lines() -> PaneState {
+        use govrun_agent::NoteKind::{Decision, Hint};
+        let mut s = PaneState::new(info(true));
+        s.transcript_rows = false;
+        s.begin_turn("go");
+        note(&mut s, Decision, HELD);
+        note(&mut s, Decision, AGENT_DECIDED);
+        note(&mut s, Hint, DROPPED);
+        note(&mut s, Hint, NOT_SENT);
+        s
+    }
+
+    #[test]
+    fn quiet_leaves_out_harness_lines_the_drawer_carries_and_rows_shows_them_again() {
+        govrun_tui::glyphs::force(Some(false));
+        let mut s = with_harness_lines();
+        let q = tx(&s, 120);
+        for gone in [HELD, "image dropped", "image not sent"] {
+            assert!(!has(&q, gone), "{gone}: {q:#?}");
+        }
+        // The decision model's answer stays: the drawer shows only a count.
+        assert!(has(&q, AGENT_DECIDED), "{q:#?}");
+        // The image notes moved to the drawer's Notices.
+        let notices: Vec<&str> = s.notices.iter().map(|n| n.text.as_str()).collect();
+        assert!(
+            notices.iter().any(|n| n.starts_with("image dropped")),
+            "{notices:?}"
+        );
+        assert!(
+            notices.iter().any(|n| n.starts_with("image not sent")),
+            "{notices:?}"
+        );
+        // Nothing is lost: rows shows them all, for the whole session.
+        s.set_transcript_rows(true);
+        let r = tx(&s, 120);
+        for back in [HELD, AGENT_DECIDED, "image dropped", "image not sent"] {
+            assert!(has(&r, back), "{back}: {r:#?}");
+        }
+    }
+
+    #[test]
+    fn quiet_still_shows_what_the_user_needs() {
+        use govrun_agent::NoteKind::{Error, Stuck};
+        govrun_tui::glyphs::force(Some(false));
+        let mut s = with_harness_lines();
+        s.apply(PaneEvent::Text("My words.".into()));
+        note(&mut s, Stuck, "stuck: the same read three times");
+        note(&mut s, Error, "provider error: overloaded");
+        // A question the user asked with /decide keeps its line.
+        s.apply(PaneEvent::UserDecided(
+            "decided: which module → auth (0.91) · jev · 240 ms · $0.0000".into(),
+        ));
+        // A decision that got no answer is a failure: shown.
+        note(
+            &mut s,
+            govrun_agent::NoteKind::Decision,
+            "decided: which → no answer · 401",
+        );
+        let q = tx(&s, 120);
+        for kept in [
+            "My words.",
+            "stuck: the same read three times",
+            "provider error: overloaded",
+            "decided: which module → auth",
+            "decided: which → no answer",
+        ] {
+            assert!(has(&q, kept), "{kept}: {q:#?}");
+        }
+    }
+
+    #[test]
+    fn a_checkpoint_line_is_dropped_when_the_goal_continues_and_kept_otherwise() {
+        use govrun_agent::NoteKind::Decision;
+        govrun_tui::glyphs::force(Some(false));
+        let line = "checkpoint: done against the task → mostly (0.71) · jev";
+        // The goal continues: the next item is its muted `continue` line.
+        let mut s = PaneState::new(info(true));
+        s.transcript_rows = false;
+        s.begin_turn("goal text");
+        note(&mut s, Decision, line);
+        s.begin_turn("continue the goal");
+        s.mute_last_user("goal 1/20 · not met · checkpoint scored mostly · continue");
+        let q = tx(&s, 120);
+        assert!(!has(&q, "checkpoint:"), "{q:#?}");
+        assert!(has(&q, "goal 1/20 · not met"), "{q:#?}");
+        s.set_transcript_rows(true);
+        assert!(has(&tx(&s, 120), "checkpoint:"));
+        // No goal after it (or an ask, or the end): kept.
+        let mut e = PaneState::new(info(true));
+        e.transcript_rows = false;
+        e.begin_turn("plain task");
+        note(&mut e, Decision, line);
+        assert!(has(&tx(&e, 120), "checkpoint:"));
+        e.apply(PaneEvent::Info("goal met · 3 turns".into()));
+        assert!(has(&tx(&e, 120), "checkpoint:"));
+    }
+
+    // The summary line for a run of calls.
+
+    fn browser_run() -> PaneState {
+        let mut s = PaneState::new(info(true));
+        s.transcript_rows = false;
+        s.begin_turn("test the page");
+        s.apply(PaneEvent::Text("Trying the page.".into()));
+        for (i, t) in [
+            "browser_click",
+            "browser_snapshot",
+            "browser_click",
+            "browser_wait_for",
+            "browser_click",
+        ]
+        .iter()
+        .enumerate()
+        {
+            finish(
+                &mut s,
+                &format!("b{i}"),
+                &format!("mcp__playwright__{t}"),
+                "x",
+                "allow",
+            );
+        }
+        finish(&mut s, "d1", "decide", "Should I?", "allow");
+        s.apply(PaneEvent::Text("\n\nIt works.".into()));
+        s
+    }
+
+    #[test]
+    fn a_finished_run_of_calls_is_one_muted_summary_line_between_the_texts() {
+        govrun_tui::glyphs::force(Some(false));
+        let s = browser_run();
+        let q = tx(&s, 120);
+        let at = q
+            .iter()
+            .position(|l| l.contains("6 calls · click ×3, snapshot, wait_for, decide"))
+            .unwrap_or_else(|| panic!("{q:#?}"));
+        let before = q
+            .iter()
+            .position(|l| l.contains("Trying the page."))
+            .unwrap();
+        let after = q.iter().position(|l| l.contains("It works.")).unwrap();
+        assert!(before < at && at < after, "{q:#?}");
+        // Muted, one line, no call rows.
+        assert!(!has(&q, "● mcp playwright"), "{q:#?}");
+        let ascii = {
+            govrun_tui::glyphs::force(Some(true));
+            let a = tx(&browser_run(), 120);
+            govrun_tui::glyphs::force(Some(false));
+            a
+        };
+        assert!(
+            has(&ascii, "6 calls · click x3, snapshot, wait_for, decide"),
+            "{ascii:#?}"
+        );
+    }
+
+    #[test]
+    fn the_summary_is_cut_to_sixty_columns_counts_failures_and_is_not_in_rows() {
+        govrun_tui::glyphs::force(Some(false));
+        let mut s = PaneState::new(info(true));
+        s.transcript_rows = false;
+        s.begin_turn("many");
+        s.apply(PaneEvent::Text("Start.".into()));
+        for i in 0..12 {
+            finish(
+                &mut s,
+                &format!("t{i}"),
+                &format!("tool_number_{i}"),
+                "x",
+                "allow",
+            );
+        }
+        finish(&mut s, "bad", "read", "gone.txt", "error");
+        s.apply(PaneEvent::Text("\n\nEnd.".into()));
+        let q = tx(&s, 120);
+        let line = q
+            .iter()
+            .find(|l| l.contains("13 calls"))
+            .unwrap_or_else(|| panic!("{q:#?}"));
+        assert!(line.trim().chars().count() <= 60, "{line:?}");
+        assert!(
+            line.contains('…') && line.trim_end().ends_with("1 failed: read"),
+            "{line:?}"
+        );
+        // A failure is counted in the line, not left unsaid.
+        let mut f = PaneState::new(info(true));
+        f.transcript_rows = false;
+        f.begin_turn("one bad");
+        finish(&mut f, "a", "read", "a.rs", "allow");
+        finish(&mut f, "b", "read", "gone.txt", "error");
+        let q = tx(&f, 120);
+        assert!(has(&q, "2 calls · read ×2 · 1 failed: read"), "{q:#?}");
+        // Rows mode has no summary.
+        f.set_transcript_rows(true);
+        assert!(!has(&tx(&f, 120), "2 calls"), "{:#?}", tx(&f, 120));
+    }
+
+    #[test]
+    fn no_summary_for_no_calls_and_none_while_a_call_runs() {
+        govrun_tui::glyphs::force(Some(false));
+        let mut s = PaneState::new(info(true));
+        s.transcript_rows = false;
+        s.begin_turn("hello");
+        s.apply(PaneEvent::Text("Just words.".into()));
+        assert!(!has(&tx(&s, 120), "call"), "{:#?}", tx(&s, 120));
+        // A call that is running now: the live line carries it.
+        s.apply(PaneEvent::ToolStarted(view("r1", "read", "src/a.rs")));
+        let q = tx(&s, 120);
+        assert!(!has(&q, "1 call"), "{q:#?}");
+        assert!(has(&q, "read · src/a.rs"), "the live line: {q:#?}");
+    }
+
+    // Review round: refusals inline, failures named, held and not-run
+    // calls kept out of the call count.
+
+    fn finish_with(s: &mut PaneState, id: &str, tool: &str, verdict: &str, said: &str) {
+        s.apply(PaneEvent::ToolStarted(view(id, tool, "x")));
+        s.apply(PaneEvent::ToolFinished {
+            call: view(id, tool, "x"),
+            summary: said.into(),
+            verdict: verdict.into(),
+        });
+    }
+
+    #[test]
+    fn harness_refusals_stay_inline_and_are_not_counted_as_failed_calls() {
+        govrun_tui::glyphs::force(Some(false));
+        for said in [
+            "error: arguments not accepted: \"files\" must be a list of text",
+            "error: Approach",
+            "error: Fence: outside the workspace",
+        ] {
+            let mut s = PaneState::new(info(true));
+            s.transcript_rows = false;
+            s.begin_turn("go");
+            finish(&mut s, "a", "read", "a.rs", "allow");
+            finish_with(&mut s, "b", "zzrefused", "error", said);
+            let q = tx(&s, 120);
+            // Its own line, not folded into the summary.
+            assert!(
+                q.iter()
+                    .any(|l| l.contains("zzrefused") && !l.contains("calls")),
+                "{said}: {q:#?}"
+            );
+            assert!(has(&q, "1 call · read"), "{said}: {q:#?}");
+            assert!(!has(&q, "failed"), "{said}: {q:#?}");
+        }
+    }
+
+    #[test]
+    fn failed_calls_are_named_in_the_summary_tail() {
+        govrun_tui::glyphs::force(Some(false));
+        let mut s = PaneState::new(info(true));
+        s.transcript_rows = false;
+        s.begin_turn("go");
+        finish(&mut s, "a", "read", "a.rs", "allow");
+        finish(&mut s, "b", "read", "gone.txt", "error");
+        assert!(
+            has(&tx(&s, 120), "2 calls · read ×2 · 1 failed: read"),
+            "{:#?}",
+            tx(&s, 120)
+        );
+        let mut m = PaneState::new(info(true));
+        m.transcript_rows = false;
+        m.begin_turn("go");
+        finish(&mut m, "a", "read", "a.rs", "allow");
+        finish(&mut m, "b", "grep", "x", "error");
+        finish(&mut m, "c", "read", "gone.txt", "error");
+        let q = tx(&m, 120);
+        assert!(
+            has(&q, "3 calls · read ×2, grep · 2 failed: grep, read"),
+            "{q:#?}"
+        );
+    }
+
+    #[test]
+    fn held_and_not_run_calls_do_not_read_as_calls_that_ran() {
+        govrun_tui::glyphs::force(Some(false));
+        let mut s = PaneState::new(info(true));
+        s.transcript_rows = false;
+        s.begin_turn("go");
+        finish(&mut s, "a", "read", "a.rs", "allow");
+        finish_with(
+            &mut s,
+            "b",
+            "edit",
+            "held",
+            "held · review: ask the decision model first",
+        );
+        finish_with(&mut s, "c", "bash", "not run", "not run");
+        let q = tx(&s, 120);
+        assert!(has(&q, "1 call · read · 1 held · 1 not run"), "{q:#?}");
+    }
+
+    #[test]
+    fn a_call_cut_by_ctrl_c_leaves_a_correct_summary() {
+        govrun_tui::glyphs::force(Some(false));
+        let mut s = PaneState::new(info(true));
+        s.transcript_rows = false;
+        s.begin_turn("go");
+        s.apply(PaneEvent::Text("Working.".into()));
+        finish(&mut s, "a", "read", "a.rs", "allow");
+        finish_with(&mut s, "b", "bash", "not run", "not run");
+        // A call the stop left without a result is not run either.
+        s.apply(PaneEvent::ToolStarted(view("c", "grep", "x")));
+        s.apply(PaneEvent::Note(
+            govrun_agent::NoteKind::Error,
+            "interrupted · you".into(),
+        ));
+        s.apply(PaneEvent::TurnDone {
+            stop: "interrupted".into(),
+            totals: Default::default(),
+        });
+        let q = tx(&s, 120);
+        assert!(has(&q, "1 call · read · 2 not run"), "{q:#?}");
+    }
+
+    #[test]
+    fn building_the_transcript_reads_the_shared_leads_once() {
+        govrun_tui::glyphs::force(Some(false));
+        let mut s = PaneState::new(info(true));
+        s.transcript_rows = false;
+        s.begin_turn("go");
+        for i in 0..30 {
+            s.apply(PaneEvent::Text(format!("Step {i}.")));
+            finish(
+                &mut s,
+                &format!("c{i}"),
+                "mcp__playwright__browser_click",
+                "x",
+                "allow",
+            );
+            finish(
+                &mut s,
+                &format!("d{i}"),
+                "mcp__playwright__browser_snapshot",
+                "x",
+                "allow",
+            );
+            s.apply(PaneEvent::Text(String::new()));
+        }
+        let before = crate::pane::leads_calls();
+        let q = tx(&s, 120);
+        assert_eq!(
+            q.iter()
+                .filter(|l| l.contains("2 calls · click, snapshot"))
+                .count(),
+            30
+        );
+        assert_eq!(crate::pane::leads_calls() - before, 1);
+    }
+
+    #[test]
+    fn the_summary_never_runs_past_a_very_narrow_pane() {
+        govrun_tui::glyphs::force(Some(false));
+        let mut s = PaneState::new(info(true));
+        s.transcript_rows = false;
+        s.begin_turn("go");
+        finish(&mut s, "a", "read", "a.rs", "allow");
+        finish(&mut s, "b", "read_the_long_one", "gone.txt", "error");
+        for w in [10usize, 14, 20] {
+            for l in tx(&s, w).iter().filter(|l| l.contains("call")) {
+                assert!(
+                    unicode_width::UnicodeWidthStr::width(l.as_str()) <= w,
+                    "{w}: {l:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn image_notes_reach_notices_in_either_mode() {
+        for rows in [true, false] {
+            let mut r = PaneState::new(info(true));
+            r.transcript_rows = rows;
+            note(&mut r, govrun_agent::NoteKind::Hint, DROPPED);
+            assert_eq!(r.notices.len(), 1, "rows={rows}");
+        }
+    }
+
+    #[test]
+    fn a_mode_change_moves_the_reader_to_the_bottom_and_the_g_undo_settles() {
+        let mut s = PaneState::new(info(true));
+        s.transcript_auto = true;
+        s.drawer = false;
+        s.scroll = 7;
+        s.open_drawer();
+        assert_eq!(s.scroll, 0, "a changed layout keeps no stale offset");
+        // `g` then another key undoes the toggle through the same path.
+        s.close_drawer();
+        s.on_key(key(KeyCode::Char('g')));
+        assert!(s.drawer);
+        s.scroll = 5;
+        s.fold_sel = true;
+        s.on_key(key(KeyCode::Char('x')));
+        assert!(!s.drawer);
+        assert!(!s.fold_sel && s.scroll == 0, "{} {}", s.fold_sel, s.scroll);
+    }
+
+    // Second review round.
+
+    #[test]
+    fn a_tools_own_egress_refusal_stays_inline() {
+        govrun_tui::glyphs::force(Some(false));
+        let mut s = PaneState::new(info(true));
+        s.transcript_rows = false;
+        s.begin_turn("go");
+        finish(&mut s, "a", "read", "a.rs", "allow");
+        finish_with(&mut s, "b", "zzfetch", "error", "error: EgressDenied");
+        let q = tx(&s, 120);
+        assert!(
+            q.iter()
+                .any(|l| l.contains("zzfetch") && !l.contains("calls")),
+            "{q:#?}"
+        );
+        assert!(!has(&q, "failed"), "{q:#?}");
+    }
+
+    #[test]
+    fn an_interrupted_turns_summary_stays_while_the_next_turn_runs() {
+        govrun_tui::glyphs::force(Some(false));
+        let mut s = PaneState::new(info(true));
+        s.transcript_rows = false;
+        s.begin_turn("first");
+        s.apply(PaneEvent::Text("Working.".into()));
+        s.apply(PaneEvent::ToolStarted(view("c", "grep", "x")));
+        s.apply(PaneEvent::TurnDone {
+            stop: "interrupted".into(),
+            totals: Default::default(),
+        });
+        s.begin_turn("second");
+        assert!(s.running);
+        let q = tx(&s, 120);
+        assert!(has(&q, "1 not run"), "{q:#?}");
+    }
+
+    #[test]
+    fn an_image_note_is_never_lost_to_a_later_mode_change() {
+        let mut s = PaneState::new(info(true));
+        s.transcript_auto = true;
+        s.drawer = false;
+        note(&mut s, govrun_agent::NoteKind::Hint, DROPPED);
+        s.open_drawer();
+        assert!(!has(&tx(&s, 120), "image dropped"));
+        assert_eq!(s.notices.len(), 1);
+    }
+
+    #[test]
+    fn a_long_tail_cuts_the_names_and_never_doubles_the_separator() {
+        govrun_tui::glyphs::force(Some(false));
+        let mut s = PaneState::new(info(true));
+        s.transcript_rows = false;
+        s.begin_turn("go");
+        for (i, t) in [
+            "aaaa_long_tool_one",
+            "bbbb_long_tool_two",
+            "cccc_long_tool_six",
+        ]
+        .iter()
+        .enumerate()
+        {
+            finish(&mut s, &format!("f{i}"), t, "x", "error");
+        }
+        let q = tx(&s, 40);
+        let line = q
+            .iter()
+            .find(|l| l.contains("call"))
+            .unwrap_or_else(|| panic!("{q:#?}"));
+        assert!(!line.contains("·  ·"), "{line:?}");
+        assert!(line.contains("3 failed"), "{line:?}");
+    }
+
+    #[test]
+    fn names_cannot_fake_a_count_in_the_summary() {
+        govrun_tui::glyphs::force(Some(false));
+        let mut s = PaneState::new(info(true));
+        s.transcript_rows = false;
+        s.begin_turn("go");
+        finish(&mut s, "a", "evil ×40, x", "allow", "x");
+        let q = tx(&s, 120);
+        let line = q
+            .iter()
+            .find(|l| l.contains("1 call"))
+            .unwrap_or_else(|| panic!("{q:#?}"));
+        assert!(!line.contains('×') && !line.contains(','), "{line:?}");
     }
 
     #[test]

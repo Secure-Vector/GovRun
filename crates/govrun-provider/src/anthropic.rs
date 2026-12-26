@@ -408,7 +408,11 @@ impl Provider for AnthropicProvider {
                             ProviderError::RateLimited { retry_after } => *retry_after,
                             _ => None,
                         };
-                        tokio::time::sleep(self.retry.wait(attempt, ra)).await;
+                        let wait = self.retry.wait(attempt, ra);
+                        if matches!(e, ProviderError::RateLimited { .. }) {
+                            sink.retrying(attempt + 1, self.retry.max_retries, wait);
+                        }
+                        tokio::time::sleep(wait).await;
                         attempt += 1;
                     }
                     Err(e) => return Err(e),
@@ -434,6 +438,10 @@ impl StreamSink for CountingSink<'_> {
     fn attempt_failed(&mut self) {
         self.inner.attempt_failed();
     }
+
+    fn retrying(&mut self, retry: u32, of: u32, wait: Duration) {
+        self.inner.retrying(retry, of, wait);
+    }
 }
 
 // ------------------------------------------------------------------ request
@@ -453,7 +461,9 @@ pub(crate) fn last_cached<T>(items: &[T], cached: impl Fn(&T) -> bool) -> Option
 /// is cached and follows a cached block, both ends get one (end of L0, end
 /// of L1); otherwise only the last cached block does (end of L0).
 pub(crate) fn system_breakpoints(system: &[SystemBlock]) -> Vec<usize> {
-    let n = system.len();
+    // Tail blocks at the end are placed as if they were not there.
+    let n = system.len() - system.iter().rev().take_while(|s| s.tail).count();
+    let system = &system[..n];
     if n >= 2 && system[n - 1].cache && system[n - 2].cache {
         return vec![n - 2, n - 1];
     }

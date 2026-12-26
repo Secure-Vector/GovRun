@@ -70,14 +70,17 @@ fn sample_request() -> Request {
             SystemBlock {
                 text: "identity".into(),
                 cache: true,
+                tail: false,
             },
             SystemBlock {
                 text: "brief".into(),
                 cache: true,
+                tail: false,
             },
             SystemBlock {
                 text: "volatile".into(),
                 cache: false,
+                tail: false,
             },
         ],
         messages: vec![Message::user_text("hi")],
@@ -259,6 +262,67 @@ async fn rate_limit_then_success_retries_once() {
     assert_eq!(server.received_requests().await.unwrap().len(), 2);
     // No events leaked from the failed attempt.
     assert_eq!(sink.0.len(), 9);
+}
+
+/// Keeps the events and every rate-limit wait the provider announced.
+#[derive(Default)]
+struct WaitSink {
+    events: Vec<StreamEvent>,
+    waits: Vec<(u32, u32, Duration)>,
+}
+
+impl govrun_provider::StreamSink for WaitSink {
+    fn event(&mut self, e: StreamEvent) {
+        self.events.push(e);
+    }
+    fn retrying(&mut self, retry: u32, of: u32, wait: Duration) {
+        self.waits.push((retry, of, wait));
+    }
+}
+
+#[tokio::test]
+async fn a_rate_limit_wait_is_announced_before_each_retry() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "0"))
+        .up_to_n_times(2)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .respond_with(sse_ok())
+        .with_priority(2)
+        .mount(&server)
+        .await;
+    let mut sink = WaitSink::default();
+    provider(&server)
+        .complete(&sample_request(), &mut sink)
+        .await
+        .unwrap();
+    let waits: Vec<(u32, u32)> = sink.waits.iter().map(|w| (w.0, w.1)).collect();
+    assert_eq!(waits, vec![(1, 3), (2, 3)]);
+    // The announcement is no stream event: nothing extra reaches the text.
+    assert_eq!(sink.events.len(), 9);
+    // An overload is retried without the rate-limit line.
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(529))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .respond_with(sse_ok())
+        .with_priority(2)
+        .mount(&server)
+        .await;
+    let mut sink = WaitSink::default();
+    provider(&server)
+        .complete(&sample_request(), &mut sink)
+        .await
+        .unwrap();
+    assert!(sink.waits.is_empty());
 }
 
 #[tokio::test]
@@ -548,15 +612,18 @@ fn four_breakpoints_sit_at_the_tools_l0_l1_and_the_final_block() {
             SystemBlock {
                 text: "identity".into(),
                 cache: true,
+                tail: false,
             },
             SystemBlock {
                 text: "brief and guides".into(),
                 cache: true,
+                tail: false,
             },
             // L1, large enough for its own breakpoint.
             SystemBlock {
                 text: "memory and repo map".into(),
                 cache: true,
+                tail: false,
             },
         ],
         messages: vec![

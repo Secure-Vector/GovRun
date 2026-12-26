@@ -284,6 +284,12 @@ impl ConfiguredHooks {
 }
 
 impl GateHooks for ConfiguredHooks {
+    fn has_before(&self) -> bool {
+        self.hooks
+            .iter()
+            .any(|h| h.def.event == HookEvent::BeforeTool)
+    }
+
     fn before_input(&self, intent: &Intent, input: &Value) -> Option<Decision> {
         let payload = self.payload(HookEvent::BeforeTool, Some(intent), input);
         self.stop.store(false, Ordering::Relaxed);

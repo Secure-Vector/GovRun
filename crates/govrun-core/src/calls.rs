@@ -19,6 +19,11 @@ use crate::event::{
 /// turn was stopped: it never ran and it is not a block.
 pub const NOT_RUN: &str = "not run";
 
+/// The error marker of a call `/decide review` held until the agent asked
+/// the decision model: the gate let it through, it did not run, and it is
+/// not a failure. Readers show it as held and never count it as an error.
+pub const HELD_REVIEW: &str = "held · review";
+
 /// One tool call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Call {

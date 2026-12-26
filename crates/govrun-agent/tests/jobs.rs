@@ -60,7 +60,11 @@ async fn esc_ends_a_job_read_wait_and_a_stop() {
     // does not wait with it.
     let took = cut(
         vec![
-            json!({ "action": "start", "command": "trap '' TERM; while :; do sleep 1; done" }),
+            // The job says when its trap is set, and the read waits for
+            // that: a stop sent before the shell ran `trap` would end the
+            // job at once and the turn with it (seen on a slow runner).
+            json!({ "action": "start", "command": "trap '' TERM; echo ready; while :; do sleep 1; done" }),
+            json!({ "action": "read", "id": "j1", "wait_ms": 10000 }),
             json!({ "action": "stop", "id": "j1" }),
         ],
         Duration::from_millis(1500),

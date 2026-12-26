@@ -382,7 +382,7 @@ fn clear_is_refused_mid_turn_in_a_child_and_unattended() {
     h.pane.begin_turn("working");
     h.act(PaneAction::Slash("/clear".to_string()));
     assert!(
-        infos(&h).contains(&"stop the turn first (Esc)".to_string()),
+        infos(&h).contains(&"stop the turn first (Ctrl-C)".to_string()),
         "{:?}",
         infos(&h)
     );

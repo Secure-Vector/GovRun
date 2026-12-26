@@ -1,7 +1,7 @@
     •╲     ╱•
      ▄█████▄     █▀▀ █▀█ █ █ █▀▄ █ █ █▄ █
     █ ◉ _ ◉ █    █▄█ █▄█ ▀▄▀ █▀▄ █▄█ █ ▀█
-     ▀█████▀     0.1.0 · harness by SecureVector
+     ▀█████▀     0.1.1 · harness by SecureVector
 
   decision model
                                                                                 Governance              auto-approve
@@ -11,7 +11,7 @@
         ◂ latest ▸ jev-latest · $0.042 in / free out per 1M tokens              ▸ Timeline (no turns yet)
     ( ) off · the LLM alone                                                     ▸ Context & Cost (claude-sonnet-5)
                                                                                 ▸ Decisions (jev-latest · 0 calls)
-    it answers with a choice, yes/no or a score, never text                     ▸ Egress (in the audit)
+    it answers with a choice, yes/no or a score, never text                     ▸ Egress (none yet)
     a key not set opens the key card                                            ▸ Approval Inbox (0)
 
 

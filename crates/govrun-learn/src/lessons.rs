@@ -855,6 +855,10 @@ fn failed_commands(inputs: &Inputs, tasks: &[Task], audited: &BTreeSet<&str>, ac
                 } => {
                     let started = open.finish(tool);
                     let failed_exit = exit_code.filter(|c| *c != 0);
+                    // A call review held did not run: never a failure.
+                    let error = error
+                        .as_ref()
+                        .filter(|e| e.as_str() != govrun_core::HELD_REVIEW);
                     if failed_exit.is_none() && error.is_none() {
                         continue;
                     }
@@ -867,7 +871,7 @@ fn failed_commands(inputs: &Inputs, tasks: &[Task], audited: &BTreeSet<&str>, ac
                     let code = failed_exit
                         .map(|c| format!("exit {c}"))
                         .unwrap_or_else(|| "error".to_string());
-                    let err = error.as_deref().map(quote).unwrap_or_default();
+                    let err = error.map(|e| quote(e)).unwrap_or_default();
                     acc.add(
                         LessonKind::FailedCommand,
                         &shape,

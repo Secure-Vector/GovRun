@@ -1,4 +1,4 @@
-  ◆ GovRun 0.1.0 · harness by SecureVector
+  ◆ GovRun 0.1.1 · harness by SecureVector
 
   Ask jev one question
     ask a decision model (Jev or GPT-6 Luna) one question; it answers with a

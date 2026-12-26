@@ -1,4 +1,4 @@
-  ◆ GovRun 0.1.0 · harness by SecureVector                           1 waiting
+  ◆ GovRun 0.1.1 · harness by SecureVector                           1 waiting
 
     auto-approve off · asks wait for your answer · /auto on
 
@@ -6,7 +6,7 @@
 
     Building.
     ● bash  echo built                                         waiting · y/n d
-  ●◦·  ask · bash · echo built
+  ●◦·  ask · bash · echo built · shell asks
 
 
 

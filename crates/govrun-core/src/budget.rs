@@ -81,6 +81,14 @@ pub enum Kind {
     Month,
 }
 
+/// How the user raises the `kind` limit, as the budget lines end.
+pub fn raise_hint(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Session => "/budget raises it",
+        Kind::Month => "[budget] month_usd in the config raises it",
+    }
+}
+
 impl Kind {
     fn scope(self) -> &'static str {
         match self {
@@ -193,6 +201,27 @@ impl SpendBudget {
         min_opt(s, m)
     }
 
+    /// The limit that leaves the least to spend, having spent `spent`, as
+    /// `(remaining, limit)`; the session's on a tie, `None` with no limit.
+    pub fn binding(&self, spent: u64) -> Option<(u64, u64)> {
+        self.binding_kind(spent).map(|(r, l, _)| (r, l))
+    }
+
+    /// [`SpendBudget::binding`] with which limit it is.
+    pub fn binding_kind(&self, spent: u64) -> Option<(u64, u64, Kind)> {
+        let s = self
+            .session_limit()
+            .map(|l| (l.saturating_sub(spent), l, Kind::Session));
+        let m = self
+            .month_limit()
+            .map(|l| (l.saturating_sub(self.month_spent(spent)), l, Kind::Month));
+        match (s, m) {
+            (Some(s), Some(m)) if m.0 < s.0 => Some(m),
+            (Some(s), _) => Some(s),
+            (None, m) => m,
+        }
+    }
+
     /// The limit `spent` has reached, the session's first.
     pub fn reached(&self, spent: u64) -> Option<Kind> {
         if self.session_limit().is_some_and(|l| spent >= l) {
@@ -230,10 +259,7 @@ impl SpendBudget {
     /// · /budget raises it`
     pub fn warn_line(&self, kind: Kind, spent: u64) -> String {
         let (s, l) = self.against(kind, spent).unwrap_or((spent, 0));
-        let how = match kind {
-            Kind::Session => "/budget raises it",
-            Kind::Month => "[budget] month_usd in the config raises it",
-        };
+        let how = raise_hint(kind);
         format!(
             "budget: {} of {} {} · the turn stops at the limit · {how}",
             usd2(s),
@@ -469,5 +495,23 @@ mod tests {
             change_row("$2.00", "off"),
             "user · session · budget · $2.00 → off"
         );
+    }
+
+    #[test]
+    fn the_binding_limit_is_the_one_with_least_left() {
+        let mut b = SpendBudget::new(
+            Limits {
+                session: Some(4 * D),
+                month: Some(40 * D),
+            },
+            Limits::default(),
+            0,
+        );
+        assert_eq!(b.binding(D), Some((3 * D, 4 * D)));
+        b.month_prior = 38 * D;
+        assert_eq!(b.binding(D), Some((D, 40 * D)));
+        assert_eq!(b.binding(5 * D), Some((0, 4 * D)));
+        assert_eq!(SpendBudget::default().binding(D), None);
+        assert_eq!(b.binding(D).map(|(r, _)| r), b.remaining(D));
     }
 }

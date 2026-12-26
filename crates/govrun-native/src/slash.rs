@@ -70,6 +70,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "keep taking turns until a goal is met: /goal <text> --check \"<command>\", /goal, /goal off",
     ),
     (
+        "/schedule-task",
+        "send a prompt on a timer while this session is open: /schedule-task every 5m <prompt>, list, stop <id>",
+    ),
+    (
         "/rate",
         "rate the last finished task for the learning record: /rate 1 bad, 2 ok, 3 good",
     ),
@@ -165,7 +169,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "/transcript",
-        "how tool calls show: /transcript quiet (the model's words only) or rows (every call inline), saved to your config",
+        "how tool calls show: /transcript quiet (the words and one line per run of calls) or rows (every call inline), saved to your config; bare, the mode now",
     ),
     ("/gc", "tidy the harness's stored notes"),
     (
@@ -247,7 +251,17 @@ pub const PALETTE_GROUPS: &[(&str, &[&str])] = &[
     ),
     (
         "Leave",
-        &["/help", "/history", "/notify", "/voice", "/rewind", "/quit"],
+        &[
+            "/help",
+            "/history",
+            "/notify",
+            "/voice",
+            "/rewind",
+            // Here, not under Manage: `/help`'s compact list keeps to ten
+            // rows at 80 columns.
+            "/schedule-task",
+            "/quit",
+        ],
     ),
 ];
 
@@ -275,6 +289,9 @@ pub enum VoiceArg {
     Off,
 }
 
+/// `/help decide`'s second line: what `/decide review` does.
+pub const DECIDE_REVIEW_HELP: &str = "  /decide review on|off · acting steps wait until the agent asks the decision model · advice only, off by default";
+
 /// The palette's, `?`'s and the `/decide` card's line for `/decide`.
 pub const DECIDE_LINE: &str = "ask a decision model (Jev or GPT-6 Luna) one question; it answers with a choice, yes/no or a score, never text";
 
@@ -295,6 +312,9 @@ pub enum DecisionArg {
     /// `/decide confirm`: lets a decision model the repository's policy
     /// named be asked, for this repository.
     Confirm,
+    /// `/decide review [on|off]`: the agent checks with the decision model
+    /// before steps that act outside; alone it prints the state.
+    Review(Option<String>),
 }
 
 /// `/decide model|test|off|delegate|confirm …`: the slot's words, when
@@ -325,6 +345,7 @@ fn decision_words(arg: &str) -> Option<DecisionArg> {
         ("test", None) => DecisionArg::Test,
         ("confirm", None) => DecisionArg::Confirm,
         ("delegate", rest) => DecisionArg::Delegate(rest),
+        ("review", rest) => DecisionArg::Review(rest),
         _ => return None,
     })
 }
@@ -449,6 +470,9 @@ pub enum Slash {
     /// `/goal`, `/goal off`: the words after `/goal` (see
     /// [`crate::goal::parse`]).
     Goal(Option<String>),
+    /// `/schedule-task …`: the words after it (see
+    /// [`crate::schedule::parse`]).
+    Schedule(Option<String>),
     Memory,
     /// `/memory forget <id>`: retracts one fact, as `x` on the list does.
     MemoryForget(String),
@@ -850,6 +874,7 @@ pub fn parse(input: &str) -> Result<Slash, String> {
         "/receipt" => Slash::Receipt,
         "/queue" => Slash::Queue(arg.map(str::to_string)),
         "/goal" => Slash::Goal(arg.map(str::to_string)),
+        "/schedule-task" => Slash::Schedule(arg.map(str::to_string)),
         "/rate" => Slash::Rate(arg.map(str::to_string)),
         "/budget" => Slash::Budget(match arg {
             None => None,
@@ -1145,11 +1170,24 @@ pub const ARGS: &[(&str, &[ArgWord])] = &[
     (
         "/decide",
         &[
+            (
+                "<question>",
+                "| <options>",
+                "ask the decision model one question",
+            ),
             ("model", "", "pick the decision model"),
             ("test", "", "ask it one fixed question"),
             ("off", "", "no decision model"),
             ("delegate", "", "what it may do with asks"),
             ("confirm", "", "allow the model the policy names"),
+            ("review", "", "the agent asks it before risky steps"),
+        ],
+    ),
+    (
+        "/decide review",
+        &[
+            ("on", "", "the agent checks with it first"),
+            ("off", "", "no review (the default)"),
         ],
     ),
     (
@@ -1169,7 +1207,13 @@ pub const ARGS: &[(&str, &[ArgWord])] = &[
         ],
     ),
     ("/app", &[("retry", "", "try the app connection again")]),
-    ("/budget", &[("off", "", "no spend limit this session")]),
+    (
+        "/budget",
+        &[
+            ("<usd>", "for example 5", "a spend limit for this session"),
+            ("off", "", "no spend limit this session"),
+        ],
+    ),
     (
         "/limit",
         &[("idle", "<N>m|off", "stop after N minutes with no activity")],
@@ -1177,13 +1221,47 @@ pub const ARGS: &[(&str, &[ArgWord])] = &[
     (
         "/queue",
         &[
+            ("<task>", "[--goal <text>]", "add a task to the queue"),
             ("start", "", "run the queued tasks"),
             ("stop", "", "stop after the task running now"),
             ("drop", "<n>", "drop the n-th task"),
             ("clear", "", "drop every task"),
         ],
     ),
-    ("/goal", &[("off", "", "stop working toward the goal")]),
+    (
+        "/goal",
+        &[
+            (
+                "<what to achieve>",
+                "--check \"<command>\"",
+                "keep working until the check passes",
+            ),
+            ("off", "", "stop working toward the goal"),
+        ],
+    ),
+    (
+        "/schedule-task",
+        &[
+            (
+                "every",
+                "<N>s|m|h <prompt>",
+                "send a prompt again and again",
+            ),
+            (
+                "in",
+                "<N>s|m|h <prompt>",
+                "send a prompt once, after a delay",
+            ),
+            (
+                "at",
+                "<HH:MM> <prompt>",
+                "send a prompt once, at a local time",
+            ),
+            ("list", "", "the schedules and their next run"),
+            ("stop", "<id>|all", "stop one schedule, or all"),
+            ("resume", "<id>", "start a paused schedule again"),
+        ],
+    ),
     (
         "/rate",
         &[("1", "", "bad"), ("2", "", "ok"), ("3", "", "good")],
@@ -1196,6 +1274,7 @@ pub const ARGS: &[(&str, &[ArgWord])] = &[
     (
         "/compact auto",
         &[
+            ("<N>%", "for example 60%", "fold when the context passes N%"),
             ("on", "", "fold on its own"),
             ("off", "", "fold only when asked"),
         ],
@@ -1247,7 +1326,13 @@ pub const ARGS: &[(&str, &[ArgWord])] = &[
             ("stop", "<id>", "stop a running command"),
         ],
     ),
-    ("/copy", &[("all", "", "the whole conversation")]),
+    (
+        "/copy",
+        &[
+            ("<n>", "1 is the last", "the n-th most recent answer"),
+            ("all", "", "the whole conversation"),
+        ],
+    ),
     ("/history", &[("clear", "", "forget what you typed before")]),
     (
         "/notify",
@@ -1289,6 +1374,7 @@ pub const ARGS: &[(&str, &[ArgWord])] = &[
     (
         "/help",
         &[
+            ("<command>", "for example goal", "one command's help"),
             ("all", "", "every command, one line each"),
             ("auto", "", "what auto-approve never answers"),
         ],
@@ -1331,6 +1417,10 @@ pub const HINTS: &[(&str, &str)] = &[
     ("/limit", "[idle <N>m|idle off]"),
     ("/queue", "[<task>|start|stop|drop <n>|clear]"),
     ("/goal", "[<text> --check \"<cmd>\"|off]"),
+    (
+        "/schedule-task",
+        "[every|in|at <when> <prompt>|list|stop <id>]",
+    ),
     ("/rate", "[1|2|3]"),
     ("/memory", "[forget <id>]"),
     ("/compact", "[auto on|off|<N>%]"),
@@ -1591,6 +1681,9 @@ pub fn help_reply(arg: Option<&str>, width: usize) -> (bool, Vec<String>) {
     match arg.map(str::trim) {
         None | Some("") => (true, Vec::new()),
         Some(a) if a.eq_ignore_ascii_case("all") => (false, compact_help(width)),
+        Some(a) if a.trim_start_matches('/').eq_ignore_ascii_case("decide") => {
+            (false, vec![help_for(a), DECIDE_REVIEW_HELP.to_string()])
+        }
         Some(a)
             if matches!(
                 a.trim_start_matches('/').to_ascii_lowercase().as_str(),
@@ -2030,6 +2123,29 @@ mod tests {
         assert_eq!(
             parse("/decide delegate"),
             Ok(Slash::Decision(DecisionArg::Delegate(None)))
+        );
+        assert_eq!(
+            parse("/decide review"),
+            Ok(Slash::Decision(DecisionArg::Review(None)))
+        );
+        assert_eq!(
+            parse("/decide review on"),
+            Ok(Slash::Decision(DecisionArg::Review(Some("on".into()))))
+        );
+    }
+
+    #[test]
+    fn help_decide_names_review() {
+        let (first, lines) = help_reply(Some("decide"), 100);
+        assert!(!first);
+        assert_eq!(lines[0], help_for("decide"));
+        assert!(
+            lines.iter().any(|l| l.contains("/decide review on|off")),
+            "{lines:#?}"
+        );
+        assert!(
+            ARGS.iter()
+                .any(|(h, w)| *h == "/decide" && w.iter().any(|a| a.0 == "review"))
         );
     }
 

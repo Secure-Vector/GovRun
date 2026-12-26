@@ -129,6 +129,21 @@ pub async fn deep(
     provider: &dyn Provider,
     model: &ModelInfo,
 ) -> Result<Deep, DeepError> {
+    deep_within(workspace, report, provider, model, None).await
+}
+
+/// [`deep`] under a spend limit: `room` is what may still be spent and
+/// the note a stop shows (`Agent::budget_stop_note`). A call that could
+/// pass it is not sent (the error is that note, with no audit row); else
+/// its reply is capped to what is left. The estimate is a byte count, so
+/// it gets the wider margin of an uncalibrated count.
+pub async fn deep_within(
+    workspace: &Path,
+    report: &Report,
+    provider: &dyn Provider,
+    model: &ModelInfo,
+    room: Option<(u64, String)>,
+) -> Result<Deep, DeepError> {
     if report.is_empty() {
         return Err(DeepError::before_call(
             "learn deep: nothing to summarise yet · /learn finds nothing in this history",
@@ -136,14 +151,33 @@ pub async fn deep(
     }
     let path = guard_path(workspace, DEEP_PATH)
         .map_err(|e| DeepError::before_call(redact(&format!("learn deep: {e}"))))?;
+    let body = redact(&report.render_markdown());
+    let mut max_output = model.clamp_output(DEEP_MAX_OUTPUT);
+    if let Some((left, note)) = room {
+        let input = tokens_of_bytes((DEEP_INSTRUCTIONS.len() + body.len()) as u64);
+        match govrun_agent::afford_with_margin(
+            model,
+            u32::try_from(input).unwrap_or(u32::MAX),
+            max_output,
+            left,
+            govrun_agent::OUTPUT_FLOOR,
+            125,
+        ) {
+            govrun_agent::Afford::Send(n) => max_output = n,
+            govrun_agent::Afford::Stop => {
+                return Err(DeepError::before_call(note));
+            }
+        }
+    }
     let req = Request {
         system: vec![SystemBlock {
             text: DEEP_INSTRUCTIONS.to_string(),
             cache: false,
+            tail: false,
         }],
-        messages: vec![Message::user_text(redact(&report.render_markdown()))],
+        messages: vec![Message::user_text(body)],
         tools: Vec::new(),
-        max_output: model.clamp_output(DEEP_MAX_OUTPUT),
+        max_output,
         effort: None,
         deadline: None,
     };
@@ -216,7 +250,18 @@ pub async fn deep(
 /// caller can add it to the spend on either path.
 pub async fn learn_deep(agent: &govrun_agent::Agent, report: &Report) -> Result<Deep, DeepError> {
     let provider = agent.provider();
-    match deep(agent.workspace(), report, provider.as_ref(), agent.model()).await {
+    let room = agent
+        .budget_room()
+        .map(|(left, _)| (left, agent.budget_stop_note().unwrap_or_default()));
+    match deep_within(
+        agent.workspace(),
+        report,
+        provider.as_ref(),
+        agent.model(),
+        room,
+    )
+    .await
+    {
         Ok(d) => {
             agent.record_events(d.events.clone()).await;
             Ok(d)

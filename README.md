@@ -11,7 +11,7 @@
 
 # GovRun
 
-A coding agent harness with governance and observability built in, by SecureVector.
+A coding agent with live governance, by SecureVector.
 
 Every tool call governed, live. Every decision in a local audit. Runs offline with a local model.
 
@@ -34,6 +34,7 @@ cd your-repo && govrun     # the harness, full screen at any size
     - discarding work
     - running a script written this session
     - reading a secret file, a private network address, and [the rest of the list](docs/security-model.md#auto-approve)
+  - **Ordinary work is not interrupted.** A tool on an MCP server you approved runs without an ask, unless its name or an argument looks destructive, carries a secret or reaches a private address.
   - **`/manual`** answers every ask yourself.
   - **Fixed [behaviour rules](docs/behaviour-rules.md)** catch common model mistakes.
 - **A local audit.** One JSON line per event, hash-chained, every egress destination named; a receipt per session.
@@ -41,7 +42,7 @@ cd your-repo && govrun     # the harness, full screen at any size
 - **Context kept small and cached.** `/cost` shows what each strategy saved, as an estimate; `/budget` caps the spend.
 - **174 models across 15 providers**, including Claude, GPT and Nova on Amazon Bedrock, or a local one. Keys stay in your environment, never on disk.
 - **Images and files, on the record.** `@` picks a file; `@image` or Ctrl+V adds a screenshot on models that take them.
-- **Works while you are away.** `/queue` runs tasks unattended, `/goal` keeps going until your check passes, `/remote` sends the asks that remain to your phone.
+- **Works while you are away.** `/queue` runs tasks unattended, `/goal` keeps going until your check passes, `/schedule-task` runs a prompt on a timer in the open session, `/remote` sends the asks that remain to your phone.
 - **A learning record.** Which approach ran, whether your check passed, your rating and the cost, per repository, never leaving the machine.
 - **Optional: a decision model beside your LLM.** Jev (TypeSafe AI) or OpenAI Decisions scores every approval ask, with your own key; off until you pick one.
 - **Other harnesses under the same governance**, off by default, and the SecureVector app on top when you want detection.
@@ -54,7 +55,17 @@ export TYPESAFE_API_KEY=...        # or OPENAI_API_KEY for gpt-6-luna
 /decide which module owns retries? | auth, billing, api
 /decide is this migration safe to run now? | yes/no
 /decide delegate low                # let it answer low-risk approval asks
+/decide review on                   # the agent asks it before a step that acts outside
 ```
+
+Review, step by step:
+
+1. `/decide model`, pick one. If its key is not set, the key card opens.
+2. `/decide review on`. It is off by default.
+3. Work as usual. Before a click, a send, a submit or a delete, GovRun holds the step until the agent has asked the decision model; reads, edits and ordinary shell commands are never held.
+4. The governance section counts it: `Decisions (jev-latest · review on · 14 asked · 5 held)`.
+
+Its answers are advice, never permission: an ask still comes to you, and a refusal stays refused. It ends a goal by itself only when it is confident; otherwise you are asked `goal met?`.
 
 It answers with a choice, yes/no or a score, never text. A call it scored carries a small orange `d` in the governance column. Calls are priced at the vendor's rate; GovRun is not affiliated with TypeSafe AI or OpenAI. Details in the [security model](docs/security-model.md#decision-approvals).
 
@@ -122,6 +133,7 @@ Font: Cascadia Mono or JetBrains Mono (both SIL OFL); the mascot's block glyphs 
 - [Models](docs/models.md), [Policy reference](docs/policy-reference.md), [Configuration reference](docs/configuration.md)
 - [Security model](docs/security-model.md), [Behaviour rules](docs/behaviour-rules.md), [Offline and air-gapped](docs/offline.md), [The benchmark](docs/bench.md)
 - [Bench notes, 2 November 2026](docs/bench-2026-11-02.md): what we measured for GovRun on our own test set, and how
+- [Self-play notes](docs/self-play.md): one `/goal`, a whole browser chess game with nothing typed after it, and the bugs it found
 - [Windows, Linux and macOS](docs/cross-platform.md), [Security policy](SECURITY.md), [Contributing](CONTRIBUTING.md), [Code of conduct](CODE_OF_CONDUCT.md)
 - [Acceptable use](docs/security-model.md#acceptable-use): no malware, no attacks on systems you may not test, no stealing credentials or data
 

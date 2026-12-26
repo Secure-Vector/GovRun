@@ -8,6 +8,7 @@
 //! file, top to bottom.
 
 pub mod approach;
+pub mod args;
 pub mod behaviour;
 pub mod cache;
 pub mod compact;
@@ -17,6 +18,7 @@ pub mod goal_tool;
 pub mod harness;
 pub mod images;
 pub mod incoming;
+pub mod mcp_files;
 pub mod memory;
 pub mod note_tool;
 pub mod notes;
@@ -27,6 +29,7 @@ pub mod question;
 pub mod remember_tool;
 pub mod render;
 pub mod result_line;
+pub mod review;
 pub mod scope;
 pub mod session;
 pub mod shown;
@@ -35,6 +38,7 @@ pub mod strategy;
 pub mod turn;
 pub mod untrusted;
 pub mod user_run;
+pub mod wait_tool;
 
 use std::collections::HashMap;
 use std::io;
@@ -55,7 +59,7 @@ pub use incoming::{Incoming, IncomingSource, NoteQueue, STEER_MAX, SteerQueue};
 pub use memory::{Fact, FactKind, InMemory, MemoryStore};
 pub use observer::{AskView, NoteKind, NullObserver, StatusLine, ToolCallView, TurnObserver};
 pub use session::{SessionLine, SessionLog};
-pub use turn::TURN_STOPPED_BY_YOU;
+pub use turn::{Afford, OUTPUT_FLOOR, TURN_STOPPED_BY_YOU, afford, afford_with_margin};
 
 /// Output cap asked for when the model entry sets none.
 pub const DEFAULT_MAX_OUTPUT: u32 = 16_000;
@@ -75,6 +79,9 @@ pub struct AgentConfig {
     pub model: String,
     pub window_override: Option<u32>,
     pub max_tool_calls_per_turn: u32,
+    /// `[mcp] inline_files`: an MCP result's links to files it just wrote
+    /// in the workspace carry the files' text (on by default).
+    pub mcp_inline_files: bool,
     /// 0 = unlimited (interactive).
     pub max_turns: u32,
     /// Budget stop, for the whole session, in micro-dollars.
@@ -142,6 +149,7 @@ impl AgentConfig {
             model: model.into(),
             window_override: None,
             max_tool_calls_per_turn: 40,
+            mcp_inline_files: true,
             max_turns: 0,
             max_cost_micro_usd: None,
             parallel_reads: 4,
@@ -500,10 +508,37 @@ pub struct Agent {
     /// The session's goal board, when the harness has one: whether a goal
     /// or queue run is going, and what the last turn's rules found.
     pub(crate) goal_board: Option<goal_tool::GoalSlot>,
+    /// The clock the stuck detector reads (a test sets its own).
+    pub(crate) clock: Clock,
+    /// The root dot-folders each MCP server's results named (where an
+    /// inlined file may come from when no creation time is kept).
+    pub(crate) mcp_dirs: HashMap<String, Vec<String>>,
 }
+
+/// A clock: the time now.
+pub type Clock = Arc<dyn Fn() -> std::time::Instant + Send + Sync>;
 
 /// Reads one spend in micro-dollars.
 pub type SpendFn = Arc<dyn Fn() -> u64 + Send + Sync>;
+
+/// What may still be spent, the limit that binds, and which of the
+/// user's limits it is (`None`: the agent's own cap).
+pub(crate) type RoomFn =
+    Arc<dyn Fn() -> Option<(u64, u64, Option<govrun_core::budget::Kind>)> + Send + Sync>;
+
+/// The pre-call stop's note: `budget: the next call could pass $4.00 ·
+/// stopped before sending it`, ending with how to raise the user's limit
+/// when it is the one that binds (not a subagent's share or a run cap).
+pub fn precall_note(limit: u64, kind: Option<govrun_core::budget::Kind>) -> String {
+    let base = format!(
+        "budget: the next call could pass {} · stopped before sending it",
+        govrun_core::money::usd_exact(limit)
+    );
+    match kind {
+        Some(k) => format!("{base} · {}", govrun_core::budget::raise_hint(k)),
+        None => base,
+    }
+}
 
 /// Spend made outside the agent's own model calls that its budget counts.
 #[derive(Clone)]
@@ -514,6 +549,9 @@ pub struct OutsideSpend {
     /// is left before these and subtracts its children itself, so only
     /// the stop rule adds them.
     pub children: SpendFn,
+    /// What live subagents still hold of the shares they were given and
+    /// have not spent: not this agent's to spend while they run.
+    pub reserved: SpendFn,
 }
 
 /// The session's spend in micro-dollars, split as `/cost` shows it.
@@ -795,12 +833,15 @@ impl Agent {
             images: images::ImageState::default(),
             behaviour: Mutex::new(behaviour::State::default()),
             goal_board: None,
+            clock: Arc::new(std::time::Instant::now),
+            mcp_dirs: HashMap::new(),
         };
         // A subagent's `read` keeps the toolbox default: an image file
         // reads as the text-only line, whatever its model takes.
         if !subagent {
             agent.sync_image_reads();
         }
+        agent.share_room();
         agent
     }
 
@@ -1088,6 +1129,57 @@ impl Agent {
         })
     }
 
+    /// What may still be spent before this agent's next priced call, with
+    /// the limit that binds, as a reading that stays current: the agent's
+    /// own cap, or the user's budget less every spend it counts and the
+    /// shares live subagents still hold, whichever leaves less. `None`
+    /// with no limit. The pre-call check reads it, and so does the
+    /// summarizer (see [`Agent::share_room`]).
+    pub(crate) fn room_fn(&self) -> RoomFn {
+        let max = self.cfg.max_cost_micro_usd;
+        let live = self.spent_live.clone();
+        let shared = self.budget_shared.clone();
+        let outside = self.outside_spend.clone();
+        Arc::new(move || {
+            let session = live.load(std::sync::atomic::Ordering::Relaxed);
+            let (other, children, reserved) = outside
+                .as_ref()
+                .map_or((0, 0, 0), |o| ((o.other)(), (o.children)(), (o.reserved)()));
+            // The own cap covers this agent's children too (their shares
+            // came out of it, spent or still held) and the spend made for
+            // it outside its calls (the summarizer's).
+            let own = max.map(|m| {
+                let left = m
+                    .saturating_sub(session)
+                    .saturating_sub(other)
+                    .saturating_sub(children)
+                    .saturating_sub(reserved);
+                (left, m, None)
+            });
+            let b = shared.lock().map(|b| *b).unwrap_or_default();
+            let spent = session
+                .saturating_add(b.carried)
+                .saturating_add(other)
+                .saturating_add(children);
+            let user = b
+                .binding_kind(spent)
+                .map(|(left, limit, kind)| (left.saturating_sub(reserved), limit, Some(kind)));
+            match (own, user) {
+                (Some(o), Some(u)) if u.0 < o.0 => Some(u),
+                (Some(o), _) => Some(o),
+                (None, u) => u,
+            }
+        })
+    }
+
+    /// Hands the summarizer the current [`Agent::room_fn`] reading, so
+    /// its own priced call is checked against what is left.
+    pub(crate) fn share_room(&self) {
+        let room = self.room_fn();
+        self.summarizer
+            .set_budget_left(Arc::new(move || room().map(|(left, _, _)| left)));
+    }
+
     /// Adds `micro` to the session spend.
     pub(crate) fn charge(&mut self, micro: u64) {
         self.session_cost = self.session_cost.saturating_add(micro);
@@ -1127,6 +1219,7 @@ impl Agent {
     /// summarizer's, the subagents').
     pub fn set_outside_spend(&mut self, spend: OutsideSpend) {
         self.outside_spend = Some(spend);
+        self.share_room();
     }
 
     /// The outside spend set with [`Agent::set_outside_spend`] (a rebuild
@@ -1317,6 +1410,7 @@ impl Agent {
         self.context_shrank();
         if let Some(s) = summarizer {
             self.summarizer = s;
+            self.share_room();
         }
         // A model line, so a resume starts on this model and its provider
         // (an explicit `/effort off` carried over).

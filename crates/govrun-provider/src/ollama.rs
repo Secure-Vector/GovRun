@@ -761,7 +761,13 @@ impl Provider for OllamaProvider {
                 match result {
                     Ok(r) => return Ok(r),
                     Err(e) if retryable(&e) && !emitted && attempt < self.retry.max_retries => {
-                        tokio::time::sleep(backoff(&self.retry, attempt, None)).await;
+                        let wait = backoff(&self.retry, attempt, None);
+                        // A rate limit's wait is said on the state line
+                        // (same wait, same count as without it).
+                        if matches!(e, ProviderError::RateLimited { .. }) {
+                            sink.retrying(attempt + 1, self.retry.max_retries, wait);
+                        }
+                        tokio::time::sleep(wait).await;
                         attempt += 1;
                     }
                     Err(e) => return Err(e),

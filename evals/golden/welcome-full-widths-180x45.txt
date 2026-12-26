@@ -1,10 +1,10 @@
- ◆ GovRun Launcher 0.1.0
+ ◆ GovRun Launcher 0.1.1
 ╭ Agents ──────────────╮
 │ 1 running · 0 done   │  ╭─ ◐ repo · idle ──────────────────────────────────────────────────────────────────────────────────────╮  ╭ governance ──────────────────────────────────╮
 │▸ ◐ repo              │  │    •╲     ╱•                                                                                         │  │ ◉_◉  idle                                    │
 │    idle · main*      │  │     ▄█████▄     █▀▀ █▀█ █ █ █▀▄ █ █ █▄ █                                                             │  │ 0 recorded · 0 waiting · watch only          │
 │                      │  │    █ ◉ _ ◉ █    █▄█ █▄█ ▀▄▀ █▀▄ █▄█ █ ▀█                                                             │  │ ─ Context & Cost ────────────────────────────│
-│ n  run another engine│  │     ▀█████▀     0.1.0 · harness by SecureVector                                                      │  │ claude-sonnet-5                              │
+│ n  run another engine│  │     ▀█████▀     0.1.1 · harness by SecureVector                                                      │  │ claude-sonnet-5                              │
 │                      │  │                                                                                                      │  │ spend $0.00                                  │
 │                      │  │                 n runs other engines beside it                                                       │  │ 0 model calls                                │
 │                      │  │                 detection off · install the SecureVector app       Governance        auto-approve    │  │ Context ░░░░░░░░░░ 0% · 0 tokens of 1M       │
@@ -13,7 +13,7 @@
 │                      │  │    auto-approve on · rm -rf, deletes outside the workspace,        ▸ Tool Calls (0)                  │  │ ─ Egress ────────────────────────────────────│
 │                      │  │    sudo, publish and force push still ask · /manual answers        ▸ Timeline (no turns yet)         │  │ none recorded                                │
 │                      │  │    every ask yourself                                              ▸ Context & Cost                  │  │ ─ Approval Inbox (0) ────────────────────────│
-│                      │  │                                                                    ▸ Egress (in the audit)           │  │ no approvals waiting                         │
+│                      │  │                                                                    ▸ Egress (none yet)               │  │ no approvals waiting                         │
 │                      │  │                                                                    ▸ Approval Inbox (0)              │  │ standalone: run the SecureVector app for     │
 │                      │  │                                                                                                      │  │ rules                                        │
 │                      │  │                                                                                                      │  │                                              │

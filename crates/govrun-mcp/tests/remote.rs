@@ -3,7 +3,7 @@
 //! transport, the URL rules, redirects and the headers.
 #![cfg(unix)]
 
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
@@ -312,4 +312,93 @@ async fn mcp_enable_starts_it_again() {
     assert!(h.specs().iter().any(|s| s.name == "mcp__more__lookup"));
     assert!(h.remove("more"));
     assert!(!h.specs().iter().any(|s| s.name.starts_with("mcp__more__")));
+}
+
+async fn lookup(tb: &Toolbox) -> Result<String, String> {
+    let call = ToolCall {
+        id: "c1".into(),
+        name: "mcp__words__lookup".into(),
+        input: json!({"q": "x"}),
+    };
+    let _ = tb.specs();
+    let intent = tb.intent(&call).map_err(|e| e.to_string())?;
+    tb.run_with_intent(&call, &intent)
+        .await
+        .map(|o| o.text)
+        .map_err(|e| e.to_string())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ended_session_is_started_again_and_the_call_retried_once() {
+    if !have_python() {
+        return;
+    }
+    let ws = tempfile::tempdir().unwrap();
+    let log = ws.path().join("seen.jsonl");
+    let f = fake("expire", Some(&log));
+    let url = format!("http://127.0.0.1:{}/mcp", f.port);
+    let h = hub_with(ws.path(), remote(url, vec![]));
+    let tb = toolbox(ws.path(), &h);
+    let text = lookup(&tb).await.unwrap();
+    assert!(text.contains("remote answer"), "{text}");
+    assert_eq!(h.status()[0].state, "ready");
+    let seen = std::fs::read_to_string(&log).unwrap();
+    let inits = seen.lines().filter(|l| l.contains("\"POST\"")).count();
+    // initialize, initialized, tools/list, the 404'd call, initialize,
+    // initialized, the call again.
+    assert_eq!(inits, 7, "{seen}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_connection_blip_keeps_the_server_and_an_unreachable_one_is_retried() {
+    if !have_python() {
+        return;
+    }
+    let ws = tempfile::tempdir().unwrap();
+    // One fake for the whole test: it drops its connections and its
+    // listener itself and listens again on the same port, so nothing
+    // hangs on a killed process or a second one starting.
+    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fake_http_server.py");
+    let mut child = Command::new("python3")
+        .arg(script)
+        .arg("http")
+        .env("FAKE_CONTROL", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut control = child.stdin.take().unwrap();
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    out.read_line(&mut line).unwrap();
+    let port: u16 = line.trim().parse().unwrap();
+    let f = Fake { child, port };
+    let url = format!("http://127.0.0.1:{port}/mcp");
+    let h = hub_with(ws.path(), remote(url, vec![]));
+    let tb = toolbox(ws.path(), &h);
+    lookup(&tb).await.unwrap();
+    // The server goes away and listens again 0.3 s later, inside the
+    // client's retry pause.
+    writeln!(control, "blip 0.3").unwrap();
+    control.flush().unwrap();
+    let mut said = |want: &str| {
+        line.clear();
+        out.read_line(&mut line).unwrap();
+        assert_eq!(line.trim(), want);
+    };
+    said("down");
+    // The kept connection is dead: that call may fail, but the server
+    // is kept; a call that cannot connect waits and goes once more.
+    let first = lookup(&tb).await;
+    let st = h.status()[0].state.clone();
+    said("up");
+    let second = lookup(&tb).await;
+    drop(f);
+    if let Err(e) = &first {
+        assert!(e.contains("call the tool again"), "{e}");
+    }
+    assert_eq!(st, "ready", "{first:?}");
+    let text = second.unwrap();
+    assert!(text.contains("remote answer"), "{text}");
 }

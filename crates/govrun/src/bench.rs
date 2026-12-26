@@ -228,7 +228,7 @@ pub const BUDGET_ERROR: &str = "budget";
 /// What the caps do not see: the call that crosses a cap still completes
 /// (so the run can pass it by that one call), and provider retries and
 /// calls that fail mid-stream are not counted.
-pub const CAP_NOTE: &str = "a cap can be passed by at most one call; retries and calls that fail mid-stream are not counted";
+pub const CAP_NOTE: &str = "the spend cap is checked before each call; retries and calls that fail mid-stream are not counted";
 
 /// A cap on the whole bench run (`--max-cost`, `--max-calls`): the spend
 /// and the provider requests of every task so far, against the caps.
@@ -237,6 +237,9 @@ pub struct SpendCap {
     pub max_cost_micro: Option<u64>,
     pub max_calls: Option<u32>,
     spent: Mutex<(u64, u32)>,
+    /// Set when the agent stopped a turn because its next call could pass
+    /// what is left: the cap is spent for every later run.
+    exhausted: std::sync::atomic::AtomicBool,
 }
 
 impl SpendCap {
@@ -247,6 +250,7 @@ impl SpendCap {
                 max_cost_micro,
                 max_calls,
                 spent: Mutex::new((0, 0)),
+                exhausted: std::sync::atomic::AtomicBool::new(false),
             })
         })
     }
@@ -264,10 +268,18 @@ impl SpendCap {
     /// True once the run's spend or its requests reached a cap.
     pub fn reached(&self) -> bool {
         let (cost, calls) = self.spent();
-        self.max_cost_micro.is_some_and(|m| cost >= m) || self.max_calls.is_some_and(|m| calls >= m)
+        self.exhausted.load(std::sync::atomic::Ordering::Relaxed)
+            || self.max_cost_micro.is_some_and(|m| cost >= m)
+            || self.max_calls.is_some_and(|m| calls >= m)
     }
 
     /// What is left of the spend cap, for the agent's own budget stop.
+    /// The agent would not send its next call within what is left.
+    fn exhaust(&self) {
+        self.exhausted
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
     fn cost_left(&self) -> Option<u64> {
         self.max_cost_micro
             .map(|m| m.saturating_sub(self.spent().0))
@@ -278,7 +290,9 @@ impl SpendCap {
     pub fn stop_line(&self, ran: usize) -> String {
         let (cost, _) = self.spent();
         let which = match self.max_cost_micro {
-            Some(m) if cost >= m => format!("the spend cap {}", govrun_core::money::usd_text(m)),
+            Some(m) if cost >= m || self.exhausted.load(std::sync::atomic::Ordering::Relaxed) => {
+                format!("the spend cap {}", govrun_core::money::usd_exact(m))
+            }
             _ => format!("the call cap {}", self.max_calls.unwrap_or(0)),
         };
         let noun = if ran == 1 { "run" } else { "runs" };
@@ -1282,7 +1296,12 @@ fn count_events(events: &[govrun_core::Event], row: &mut RunRow) {
             }
             EventKind::ToolCall {
                 exit_code, error, ..
-            } if exit_code.is_some_and(|c| c != 0) || error.is_some() => {
+            } if exit_code.is_some_and(|c| c != 0)
+                || error
+                    .as_deref()
+                    .is_some_and(|e| e != govrun_core::HELD_REVIEW) =>
+            {
+                // A call review held did not run: not a failure.
                 row.failed_calls += 1;
             }
             EventKind::AskResolved { answer, .. } if answer == "deny" => row.denied_asks += 1,
@@ -1400,6 +1419,18 @@ async fn drive(
     out
 }
 
+/// The spend a bench agent's cap counts outside its own calls: the
+/// summarizer's (and decision calls') this run. No team in the bench.
+fn cap_outside_spend(
+    summary_cost: Arc<std::sync::atomic::AtomicU64>,
+) -> govrun_agent::OutsideSpend {
+    govrun_agent::OutsideSpend {
+        other: Arc::new(move || summary_cost.load(std::sync::atomic::Ordering::Relaxed)),
+        children: Arc::new(|| 0),
+        reserved: Arc::new(|| 0),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn drive_in(
     env: &RunEnv,
@@ -1462,6 +1493,7 @@ async fn drive_in(
         remember: None,
     };
     let built = wiring::build(input)?;
+    let summary_cost = built.summary_cost.clone();
     let mut cfg = built.cfg;
     let mut deps = built.deps;
     cfg.max_turns = 0;
@@ -1495,6 +1527,8 @@ async fn drive_in(
         }
     }
     let mut agent = Agent::from_deps(cfg, deps).map_err(|e| e.to_string())?;
+    // The summarizer's calls this run come off the cap's room too.
+    agent.set_outside_spend(cap_outside_spend(summary_cost));
     if let Some(h) = history {
         let audit_dir = h.join("audit");
         agent.on_task_start_block(
@@ -1519,6 +1553,11 @@ async fn drive_in(
         row.turns += 1;
         let report = report?;
         row.tool_calls += report.tool_calls;
+        // A budget stop is the cap: the agent's budget is what the cap
+        // left, so its next call could have passed the cap.
+        if let (govrun_agent::StopCause::Budget, Some(c)) = (report.stop, env.cap.as_ref()) {
+            c.exhaust();
+        }
         if env.cap.as_ref().is_some_and(|c| c.reached()) {
             // Checked once more below: a task that passed at the cap keeps
             // its pass.
@@ -2047,6 +2086,15 @@ pub fn write_results(r: &Results, out: &Path) -> Result<Vec<String>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_summarizers_spend_counts_against_the_cap_within_a_run() {
+        let cost = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let o = cap_outside_spend(cost.clone());
+        cost.store(1_234, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!((o.other)(), 1_234);
+        assert_eq!(((o.children)(), (o.reserved)()), (0, 0));
+    }
     #[cfg(unix)]
     use govrun_provider::{Block, StopReason, StreamEvent};
     #[cfg(unix)]
@@ -2114,6 +2162,32 @@ mod tests {
         let j = toon_to_json(t);
         assert!(j.contains("\"file\": \"a.rs\""), "{j}");
         assert_eq!(toon_to_json("plain text\n"), "plain text\n");
+    }
+
+    #[test]
+    fn a_call_review_held_is_not_a_failed_call() {
+        let ev = |kind| govrun_core::Event {
+            prev: None,
+            id: uuid::Uuid::new_v4(),
+            task_id: uuid::Uuid::new_v4(),
+            at: chrono::Utc::now(),
+            kind,
+        };
+        let call = |error: Option<&str>| {
+            ev(govrun_core::EventKind::ToolCall {
+                tool: "mcp__playwright__browser_click".into(),
+                command: None,
+                paths: vec![],
+                exit_code: None,
+                bytes_returned: 0,
+                error: error.map(str::to_string),
+            })
+        };
+        let mut r = row("t", BenchConfig::Full, 1, 1, true);
+        count_events(&[call(Some(govrun_core::HELD_REVIEW))], &mut r);
+        assert_eq!(r.failed_calls, 0, "held is not failed");
+        count_events(&[call(Some("boom"))], &mut r);
+        assert_eq!(r.failed_calls, 1);
     }
 
     fn row(task: &str, c: BenchConfig, tokens: u64, cost: u64, passed: bool) -> RunRow {
@@ -2767,13 +2841,15 @@ mod tests {
         // at the same time in this process.
         task.name = "fix-bug-cap".into();
         let configs = [BenchConfig::Baseline, BenchConfig::Full];
-        // The first call costs 2 400 micro-dollars: a spend cap of $0.002
-        // is reached by it, and so is a call cap of 1.
+        // The first call costs 2 400 micro-dollars. A spend cap of $0.014
+        // covers the first call's worst case but not the second's after
+        // it (the agent stops before sending it); a call cap of 1 is
+        // reached by the first call.
         for (cost, calls, line) in [
             (
-                Some(2_000u64),
+                Some(14_000u64),
                 None,
-                "stopped at the spend cap $0.0020 after 1 run",
+                "stopped at the spend cap $0.014 after 1 run",
             ),
             (None, Some(1u32), "stopped at the call cap 1 after 1 run"),
         ] {

@@ -887,6 +887,38 @@ pub fn decision_tool(user: Option<&str>) -> bool {
         .unwrap_or(true)
 }
 
+/// Whether review is on: the user config's `[decision] review`, off
+/// unless it is `true`. A repository cannot set it.
+pub fn decision_review(user: Option<&str>) -> bool {
+    user.and_then(|u| u.parse::<toml::Table>().ok())
+        .and_then(|t| t.get(DECISION_SECTION).cloned())
+        .and_then(|v| v.get("review").cloned())
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+}
+
+/// Saves `[decision] review = on` in the user config (never the
+/// repository's policy).
+pub fn save_decision_review(places: &Places, on: bool) -> Result<(), String> {
+    let Some(path) = places.user.clone() else {
+        return Err(format!(
+            "could not determine the {} config directory",
+            govrun_tui::PRODUCT
+        ));
+    };
+    let text = read_optional(&path)?.unwrap_or_default();
+    let mut doc = text
+        .parse::<toml_edit::DocumentMut>()
+        .map_err(|e| format!("{}: {}", path.display(), one_line(&e.to_string())))?;
+    let section = doc
+        .entry(DECISION_SECTION)
+        .or_insert(toml_edit::Item::Table(toml_edit::Table::new()))
+        .as_table_mut()
+        .ok_or_else(|| format!("{}: [decision] is not a table", path.display()))?;
+    section.insert("review", toml_edit::value(on));
+    write_atomic(&path, &doc.to_string()).map_err(|e| format!("{}: {e}", path.display()))
+}
+
 /// The key a repository's confirmed decision model is saved under: the
 /// workspace's full path and the model id.
 fn confirmed_key(workspace: &Path, id: &str) -> String {

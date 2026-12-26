@@ -480,7 +480,13 @@ impl Provider for OpenAiProvider {
                             ProviderError::RateLimited { retry_after } => *retry_after,
                             _ => None,
                         };
-                        tokio::time::sleep(backoff(&self.retry, attempt, ra)).await;
+                        let wait = backoff(&self.retry, attempt, ra);
+                        // A rate limit's wait is said on the state line
+                        // (same wait, same count as without it).
+                        if matches!(e, ProviderError::RateLimited { .. }) {
+                            sink.retrying(attempt + 1, self.retry.max_retries, wait);
+                        }
+                        tokio::time::sleep(wait).await;
                         attempt += 1;
                     }
                     Err(e) => return Err(e),

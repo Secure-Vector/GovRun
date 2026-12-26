@@ -45,6 +45,7 @@ pub mod receipt;
 pub mod remember;
 pub mod remote;
 pub mod rewind;
+pub mod schedule;
 pub mod screens;
 pub mod session;
 pub mod setup;
@@ -625,6 +626,8 @@ pub struct Harness {
     pub queue: queue::Queue,
     /// The session's goal (`/goal`) and its loop.
     pub goal: goal::Run,
+    /// The session's schedules (`/schedule-task`).
+    pub schedule: schedule::Book,
     /// The learning record's side of the session.
     pub learning: learning::Live,
     /// The board `goal_done` writes; shared with every agent build.
@@ -710,14 +713,17 @@ pub fn spend_check(
 }
 
 /// Spend outside the agent's own calls that its budget counts: the
-/// summarizer's and every subagent's.
+/// summarizer's and every subagent's, and what live subagents still hold
+/// of their shares.
 fn outside_spend(
     summary_cost: Arc<AtomicU64>,
     team: Option<govrun_team::Team>,
 ) -> govrun_agent::OutsideSpend {
+    let held = team.clone();
     govrun_agent::OutsideSpend {
         other: Arc::new(move || summary_cost.load(Ordering::Relaxed)),
         children: Arc::new(move || team.as_ref().map_or(0, |t| t.children_cost())),
+        reserved: Arc::new(move || held.as_ref().map_or(0, |t| t.children_reserved())),
     }
 }
 
@@ -901,15 +907,19 @@ pub fn prepare(setup: Setup) -> Result<Harness, String> {
         .link
         .clone()
         .unwrap_or_else(|| govrun_app::AppLink::fixed(setup.connection.clone()));
-    // Every row also goes to the app's tool-call audit while one answers.
-    let sink: Arc<dyn AuditSink> = Arc::new(app_audit::AppAuditSink::new(
-        setup
-            .sink
-            .clone()
-            .unwrap_or_else(|| Arc::new(setup.audit.clone())),
-        link.clone(),
-    ));
     let (tx, rx) = observer::channel();
+    // Every row also goes to the app's tool-call audit while one answers,
+    // and each destination row to the drawer's Egress list.
+    let sink: Arc<dyn AuditSink> = Arc::new(observer::EgressTap::new(
+        Arc::new(app_audit::AppAuditSink::new(
+            setup
+                .sink
+                .clone()
+                .unwrap_or_else(|| Arc::new(setup.audit.clone())),
+            link.clone(),
+        )),
+        tx.clone(),
+    ));
     let observer = Arc::new(ChannelObserver::new(tx.clone()));
     let cancel = Arc::new(Mutex::new(CancellationToken::new()));
     let (limit_wait, limit_note) = limit_wait_for(setup.limit_wait, setup.args.resume_on_reset);
@@ -1146,9 +1156,12 @@ pub fn prepare(setup: Setup) -> Result<Harness, String> {
             .push(pane::Item::Info(full::MANUAL_LINE.to_string())),
         _ => {}
     }
-    pane.mouse_off = govrun_core::config::mouse_released();
-    match govrun_core::config::transcript_setting() {
-        Ok(rows) => pane.transcript_rows = rows,
+    pane.mouse_off = govrun_core::config::mouse_released_at(setup.user_config.as_deref());
+    // Unset: quiet while the drawer shows, rows without it. A saved
+    // choice (or a value that is not one) is final.
+    match govrun_core::config::transcript_choice(setup.user_config.as_deref()) {
+        Ok(Some(rows)) => pane.transcript_rows = rows,
+        Ok(None) => pane.transcript_auto = true,
         Err(why) => pane.items.push(pane::Item::Info(pane::shown(&why))),
     }
     pane.steer = steer.clone();
@@ -1246,7 +1259,7 @@ pub fn prepare(setup: Setup) -> Result<Harness, String> {
     pane.model_images = Some((model_images.clone(), image_cfg_enabled));
     pane.team = team.clone().map(pane::TeamView);
     pane.jobs = Some(pane::JobsView(jobs.clone()));
-    pane.mcp = Some(pane::McpView(extensions.clone()));
+    pane.mcp = Some(pane::McpView::new(extensions.clone()));
     // A server the agent added from an earlier session waits for the
     // user: the welcome names it and the command that approves it.
     if pane.opening_note.is_none() {
@@ -1301,6 +1314,7 @@ pub fn prepare(setup: Setup) -> Result<Harness, String> {
         first_task: None,
         queue: queue::Queue::default(),
         goal: goal::Run::default(),
+        schedule: schedule::Book::default(),
         learning: learning::Live::default(),
         goal_board,
         clipboard: None,
@@ -1547,7 +1561,9 @@ type ExtSlot = Arc<Mutex<extensions::Extensions>>;
 /// agent's last 3 lines and the names of the files the turn changed.
 /// Shown only (a muted line and the drawer's Decisions row); nothing acts
 /// on it. No call without a callable model or with `[decision]
-/// checkpoint = false`; a failure or a stop shows nothing.
+/// checkpoint = false`, unless `review` (review is on and the turn made a
+/// `goal_done` claim on a goal with no check: the verdict is shown, and
+/// who ends the goal does not change); a failure or a stop shows nothing.
 async fn checkpoint(
     gate: Arc<govrun_govern::Gate>,
     task: &str,
@@ -1555,9 +1571,14 @@ async fn checkpoint(
     ctx: &govrun_agent::DecideContext,
     tx: &observer::EventTx,
     cancel: &CancellationToken,
+    review: bool,
 ) {
     use govrun_govern::decided;
-    let Some(model) = gate.decision_routing().checkpoint_model() else {
+    let routing = gate.decision_routing();
+    let model = routing
+        .checkpoint_model()
+        .or_else(|| review.then(|| routing.review_model()).flatten());
+    let Some(model) = model else {
         return;
     };
     let mut task_text = task.to_string();
@@ -1606,12 +1627,32 @@ async fn checkpoint(
         resp.cost_usd.unwrap_or(0.0),
         resp.latency_ms,
     )));
-    let _ = tx.send(PaneEvent::CheckpointLevel(decided::checkpoint_level(&resp)));
+    let _ = tx.send(PaneEvent::CheckpointLevel(decided::checkpoint_score(&resp)));
     let _ = tx.send(PaneEvent::Note(
         govrun_agent::NoteKind::Decision,
         decided::checkpoint_line(&resp),
     ));
 }
+
+/// The status area's and the drawer's words while review is on.
+pub const REVIEW_ON: &str = "review on";
+
+/// `/decide review` while it is on, after the counts (see
+/// [`review_on_line`]).
+pub const REVIEW_ON_LINE: &str = "the agent asks the decision model before steps that act outside and before goal_done · the harness holds those steps until it has · its answers are advice only · /decide review off";
+
+/// `/decide review` while it is on: `review on · 14 asked · 3 held · …`,
+/// this session's consultations and held steps first.
+pub fn review_on_line(asked: u32, held: u32) -> String {
+    format!("{REVIEW_ON} · {asked} asked · {held} held · {REVIEW_ON_LINE}")
+}
+
+/// `/decide review` while it is off.
+pub const REVIEW_OFF_LINE: &str =
+    "review off · /decide review on has the agent check risky steps with the decision model";
+
+/// `/decide review on` with no decision model.
+pub const REVIEW_NEEDS_MODEL: &str = "review needs a decision model · /decide model picks one";
 
 /// What `/decide` says with no decision model.
 pub const DECIDE_NO_MODEL: &str = "no decision model: /decide model picks one";
@@ -1789,14 +1830,22 @@ async fn run_worker(w: Worker) -> Agent {
                     // harness waits for it (`Waiting` .. `Idle`) before it
                     // leaves, so an unattended run's receipt has it.
                     let gate = agent.gate_handle();
+                    // Review on: a `goal_done` claim on a goal with no
+                    // check is put to the decision model even with the
+                    // checkpoint off.
+                    let review = gate.decision_routing().review_model().is_some()
+                        && rebuild
+                            .goal
+                            .lock()
+                            .is_ok_and(|b| b.offered && b.done.is_some());
                     if report.stop != govrun_agent::StopCause::Interrupted
-                        && gate.decision_routing().checkpoint_model().is_some()
+                        && (review || gate.decision_routing().checkpoint_model().is_some())
                     {
                         let _ = tx.send(PaneEvent::Waiting);
                         let (t, cancel) = (tx.clone(), token.clone());
                         let turn_text = text.clone();
                         tokio::spawn(async move {
-                            checkpoint(gate, &task, &turn_text, &ctx, &t, &cancel).await;
+                            checkpoint(gate, &task, &turn_text, &ctx, &t, &cancel, review).await;
                             let _ = t.send(PaneEvent::Idle);
                         });
                     }
@@ -3368,6 +3417,7 @@ impl Harness {
         any |= self.poll_key_run();
         any |= self.poll_attach();
         any |= self.follow_app();
+        any |= self.schedule_poll();
         // A lost audit row shows on the status line for the session.
         let missing = self.audit.health().missing();
         if missing != self.pane.audit_missing {
@@ -3465,9 +3515,12 @@ impl Harness {
         // `/clear`: the old session's receipt is written here, from its
         // audit file, before the pane forgets it; the harness then follows
         // the new task.
+        // `/clear`, `/cd`: the schedules dropped with the old session.
+        let mut dropped = 0;
         if let PaneEvent::Cleared(c) = &mut e {
             // The old session's asks can no longer be answered.
             self.remote.close_all();
+            dropped = self.schedule_drop("/clear");
             c.receipt_error = self.save_cleared_receipt(c.old_task, &c.old_session);
             self.task_id = c.new_task;
             self.first_task = None;
@@ -3483,6 +3536,7 @@ impl Harness {
         }
         // `/cd`: the same, and the harness follows the new folder.
         if let PaneEvent::Moved(m) = &mut e {
+            dropped = self.schedule_drop("/cd");
             self.cd_moved(m);
         }
         // What raised a gate ask: `s` and `p` are offered from it, and
@@ -3504,6 +3558,12 @@ impl Harness {
         let turn_done = match &e {
             PaneEvent::TurnDone { stop, .. } => Some(stop.clone()),
             PaneEvent::RunDone { .. } => Some(String::new()),
+            _ => None,
+        };
+        // A scheduled turn's end (a failed turn ends in `Fatal`).
+        let sched_end = match &e {
+            PaneEvent::TurnDone { stop, .. } => Some(Some(stop.clone())),
+            PaneEvent::Fatal(_) if self.pane.running => Some(None),
             _ => None,
         };
         // The app's Live grid hears each finished turn.
@@ -3533,15 +3593,26 @@ impl Harness {
         let resumed = matches!(e, PaneEvent::Session(_));
         match &e {
             PaneEvent::GoalProof(p) => self.goal_proof_in((**p).clone()),
-            PaneEvent::CheckpointLevel(l) => self.goal_level_in(l.clone()),
+            PaneEvent::CheckpointLevel(l) => self.goal_level_in(Some(l.clone())),
             PaneEvent::ToolFinished { call, summary, .. } => self.learning_tool(call, summary),
             PaneEvent::TurnDone { .. } => self.learning_turn_ended(),
             _ => {}
         }
         self.pane.apply_at(e, at);
+        // Review's counts for the drawer: the agent changes them mid-turn.
+        let counts = self.routing.review_counts();
+        if self.pane.decision_review_counts != counts {
+            self.pane.decision_review_counts = counts;
+            self.pane.mark_changed();
+        }
+        if let Some(stop) = sched_end {
+            self.schedule_turn_ended(stop.as_deref());
+        }
         if resumed {
+            dropped += self.schedule_drop("/resume");
             self.goal_load();
         }
+        self.schedule_dropped_line(dropped);
         match sent_remote {
             remote::Offer::Sent => self
                 .pane
@@ -4096,6 +4167,9 @@ impl Harness {
             || self.undo_answer(ask_id, allow)
             || self.add_dir_answer(ask_id, allow)
             || self.cd_answer(ask_id, allow)
+            || self.goal_answer(ask_id, allow)
+            // `what is missing?` answered y or n (the phone): skipped.
+            || self.goal_missing_reply(ask_id, &govrun_tools::tools::ask_user::Reply::Skipped)
             || self.attach_answer(ask_id, allow)
         {
             return;
@@ -4123,7 +4197,7 @@ impl Harness {
     /// Why the model's `ask_user` cannot be answered in this run, when it
     /// cannot: a queue run has no one at the keys. Auto-approve answers
     /// rule asks only; a question to the person is still shown and waits.
-    fn cannot_ask(&self) -> Option<&'static str> {
+    pub(crate) fn cannot_ask(&self) -> Option<&'static str> {
         (self.unattended || self.queue.current.is_some())
             .then_some(govrun_tools::tools::ask_user::NO_ONE)
     }
@@ -4133,6 +4207,9 @@ impl Harness {
     pub fn reply_question(&mut self, ask_id: &str, reply: govrun_tools::tools::ask_user::Reply) {
         use govrun_tools::tools::ask_user::{Reply, SKIPPED_WORD};
         self.last_activity = std::time::Instant::now();
+        if self.goal_missing_reply(ask_id, &reply) {
+            return;
+        }
         let view = self
             .pane
             .ask
@@ -4362,6 +4439,21 @@ impl Harness {
                         None => self.pane.hint = Some(remember::FLOOR_EVERY_TIME.to_string()),
                     }
                 }
+                Ok(remember::SessionPlan::Script) => {
+                    // A keypress here, never the phone (a floor ask): the
+                    // user's answer for that exact run, while it waits.
+                    if !self.ask_pending(ask_id) {
+                        say(self, remember::ASK_GONE.to_string());
+                        return;
+                    }
+                    match gate.keep_script(ask_id) {
+                        Some(file) => {
+                            self.answer(ask_id, true);
+                            say(self, remember::script_kept_line(&file));
+                        }
+                        None => self.pane.hint = Some(remember::FLOOR_EVERY_TIME.to_string()),
+                    }
+                }
                 Ok(remember::SessionPlan::Set(key)) => {
                     // The user's word, recorded like `/permissions`.
                     gate.set_session_permission(&key, Some(govrun_core::VerdictKind::Allow));
@@ -4571,15 +4663,21 @@ impl Harness {
             ));
             return;
         };
+        // `starting <name>…` shows at once, not after the start's wait.
+        let tx = self.events_tx.clone();
         self.read_off_thread(move || {
             let policy = govrun_govern::Policy::load(&ws).unwrap_or_default();
-            let out = extensions::run_mcp(
+            let say = |l: String| {
+                tx.send(PaneEvent::Info(l));
+            };
+            let out = extensions::run_mcp_live(
                 &arg,
                 hub.as_ref(),
                 &policy,
                 &ws,
                 &config,
                 govrun_tui::brand::PRODUCT,
+                &say,
             );
             // An approval the user gave here is an audit row.
             if let (slash::McpArg::Approve(name), Some(g)) = (&arg, gate)
@@ -4753,10 +4851,8 @@ impl Harness {
             Some("clear: nobody to clear for")
         } else if !self.standalone && !self.adopted {
             Some("clear: this session is a launcher's child · children end instead")
-        } else if self.pane.running || self.pane.ask.is_some() || self.awaiting > 0 {
-            Some("stop the turn first (Esc)")
         } else {
-            None
+            crate::rewind::busy_line_for(self.pane.running, self.pane.ask_kind(), self.awaiting)
         };
         if let Some(why) = refuse {
             self.pane.apply(PaneEvent::Info(why.to_string()));
@@ -4863,6 +4959,7 @@ impl Harness {
             Ok(slash::Slash::App(retry)) => self.app_cmd(retry),
             Ok(slash::Slash::Queue(arg)) => self.queue_cmd(arg.as_deref()),
             Ok(slash::Slash::Goal(arg)) => self.goal_cmd(arg.as_deref()),
+            Ok(slash::Slash::Schedule(arg)) => self.schedule_cmd(arg.as_deref()),
             Ok(slash::Slash::Limit(d, set)) => self.limit_cmd(d, set),
             Ok(slash::Slash::AddDir(path)) => self.add_dir_ask(&path),
             Ok(slash::Slash::Cd(arg)) => self.cd_cmd(arg),
@@ -5601,7 +5698,7 @@ impl Harness {
     /// transcript` in the user's config; bare, the setting.
     fn transcript(&mut self, rows: Option<bool>) {
         let line = match rows {
-            None => pane::transcript_line(self.pane.transcript_rows).to_string(),
+            None => self.pane.transcript_status(),
             Some(rows) => {
                 self.pane.set_transcript_rows(rows);
                 let word = if rows { "rows" } else { "quiet" };
@@ -5880,6 +5977,13 @@ impl Harness {
                 None
             }
             PaneAction::Reply { ask_id, reply } => {
+                // A `/command` typed at `what is missing?` runs as itself.
+                if let govrun_tools::tools::ask_user::Reply::Text(t) = &reply
+                    && ask_id == goal::MISSING_ASK
+                    && t.trim_start().starts_with('/')
+                {
+                    return self.goal_missing_slash(t.trim());
+                }
                 self.reply_question(&ask_id, reply);
                 None
             }
@@ -6266,6 +6370,8 @@ impl Harness {
         self.routing
             .set_checkpoint(setup::decision_checkpoint(user.as_deref()));
         self.routing.set_tool(setup::decision_tool(user.as_deref()));
+        self.routing
+            .set_review(setup::decision_review(user.as_deref()));
         // A new pick or key: calls may go out again.
         self.routing.set_available();
         self.routing.set_model(Some(client));
@@ -6306,6 +6412,15 @@ impl Harness {
             }
             _ => None,
         };
+        // Review on with a model picked: said in the status area and the
+        // drawer's Decisions header.
+        self.pane.decision_review = self.pane.decision.is_some() && self.routing.review();
+        if self.pane.decision_review {
+            self.pane.decision_mode = Some(match self.pane.decision_mode.take() {
+                Some(m) => format!("{m} · {REVIEW_ON}"),
+                None => REVIEW_ON.to_string(),
+            });
+        }
         self.pane.mark_changed();
     }
 
@@ -6435,7 +6550,57 @@ impl Harness {
                 ),
             },
             DecisionArg::Confirm => self.confirm_decision(),
+            DecisionArg::Review(word) => self.review_cmd(word.as_deref()),
         }
+    }
+
+    /// `/decide review [on|off]`: prints the state, or sets it for the
+    /// session and saves it (`[decision] review`, user config only). On
+    /// needs a decision model. Each change writes a `decide` Flag row.
+    fn review_cmd(&mut self, word: Option<&str>) {
+        let on = match word {
+            None => {
+                let line = if self.routing.review() && self.pane.decision.is_some() {
+                    let (asked, held) = self.routing.review_counts();
+                    review_on_line(asked, held)
+                } else {
+                    REVIEW_OFF_LINE.to_string()
+                };
+                self.pane.apply(PaneEvent::Info(line));
+                return;
+            }
+            Some("on") => true,
+            Some("off") => false,
+            Some(other) => {
+                self.pane.apply(PaneEvent::Info(format!(
+                    "/decide review {} · use on or off",
+                    pane::shown(other)
+                )));
+                return;
+            }
+        };
+        if on && self.pane.decision.is_none() {
+            self.pane
+                .apply(PaneEvent::Info(REVIEW_NEEDS_MODEL.to_string()));
+            return;
+        }
+        let changed = self.routing.review() != on;
+        self.routing.set_review(on);
+        let saved = setup::save_decision_review(&self.decision_places(), on);
+        if changed && let Ok(g) = self.gate.lock() {
+            g.review_flag(on);
+        }
+        self.routing_changed();
+        let mut line = if on {
+            let (asked, held) = self.routing.review_counts();
+            review_on_line(asked, held)
+        } else {
+            REVIEW_OFF_LINE.to_string()
+        };
+        if let Err(e) = saved {
+            line.push_str(&format!(" · not saved: {e}"));
+        }
+        self.pane.apply(PaneEvent::Info(line));
     }
 
     /// `/decide confirm`: the decision model the repository's policy
@@ -6812,7 +6977,7 @@ impl Harness {
                     let line = decided::decided_line(&arg.question, &resp, levels);
                     // The model reads the same line at its next step.
                     notes.push(line.clone());
-                    let _ = tx.send(PaneEvent::Note(govrun_agent::NoteKind::Decision, line));
+                    let _ = tx.send(PaneEvent::UserDecided(line));
                     let _ = tx.send(PaneEvent::Decision(pane::DecisionRow::from_parts(
                         decided::USER_PURPOSE,
                         &resp.audit_answers(),
@@ -6825,10 +6990,10 @@ impl Harness {
                     if let Some(line) = routing.failed(&e) {
                         let _ = tx.send(PaneEvent::Info(line));
                     }
-                    let _ = tx.send(PaneEvent::Note(
-                        govrun_agent::NoteKind::Decision,
-                        decided::no_answer_line(&arg.question, &decided::reason(&e)),
-                    ));
+                    let _ = tx.send(PaneEvent::UserDecided(decided::no_answer_line(
+                        &arg.question,
+                        &decided::reason(&e),
+                    )));
                 }
             }
             let _ = tx.send(PaneEvent::Idle);
@@ -7165,6 +7330,7 @@ impl Harness {
         limit: Duration,
     ) -> (Vec<Event>, Vec<String>, Option<receipt::Receipt>) {
         self.goal_at_exit();
+        self.schedule_at_exit();
         self.learning_re_edited();
         // Every job ends before the receipt is read: none outlives GovRun.
         stop_jobs(&self.jobs, self.gate_now().as_deref(), "session end");
@@ -7869,7 +8035,7 @@ fn run_setup_card(
     let caps = govrun_tui::term_caps();
     let plan = term::ScreenPlan {
         mouse: false,
-        ..term::screen_plan(caps, true)
+        ..term::screen_plan(caps, true, false)
     };
     if let Err(e) = term::enter_screen(&mut std::io::stdout(), plan) {
         let _ = terminal::disable_raw_mode();
@@ -8213,6 +8379,7 @@ fn drive(h: &mut Harness, prompt: Option<String>) -> std::io::Result<Finish> {
     let plan = term::screen_plan(
         h.pane.info.caps.unwrap_or_else(govrun_tui::term_caps),
         takes_mouse,
+        h.pane.mouse_off,
     );
     if let Err(e) = term::enter_screen(&mut out, plan) {
         // It may have failed partway (alternate screen or mouse already
@@ -9116,6 +9283,7 @@ pub fn run_headless(h: HeadlessArgs) -> Result<(String, u64), String> {
         agent.set_outside_spend(govrun_agent::OutsideSpend {
             other: Arc::new(move || sc.load(Ordering::Relaxed)),
             children: Arc::new(|| 0),
+            reserved: Arc::new(|| 0),
         });
         let turn = agent.run_turn(&h.prompt, CancellationToken::new()).await;
         let cost = agent.session_cost() + summary_cost.load(Ordering::Relaxed);

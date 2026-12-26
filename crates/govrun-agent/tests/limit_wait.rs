@@ -170,6 +170,7 @@ async fn spend_that_reached_the_budget_during_a_wait_stops_the_turn() {
     agent.set_outside_spend(govrun_agent::OutsideSpend {
         other: Arc::new(move || o.load(Ordering::Relaxed)),
         children: Arc::new(|| 0),
+        reserved: Arc::new(|| 0),
     });
     let mut b = agent.spend_budget();
     b.set_session(1_000_000).unwrap();
@@ -182,6 +183,64 @@ async fn spend_that_reached_the_budget_during_a_wait_stops_the_turn() {
         .unwrap();
     assert_eq!(r.stop, StopCause::Budget);
     assert_eq!(rig.provider.requests().len(), 1);
+}
+
+/// A limit wait, `spent` added outside the turn while it waits, on a
+/// $1.00 session budget: the retry is checked again before it goes out.
+async fn retry_after_spend(spent: u64) -> (Rig, govrun_agent::TurnReport) {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let rig = Rig::new(vec![
+        limited(Some(Duration::from_millis(100))),
+        Ok(text("through")),
+    ]);
+    let mut agent = rig.agent(setup(wait(
+        true,
+        Duration::from_secs(60),
+        Duration::from_secs(300),
+    )));
+    let outside = Arc::new(AtomicU64::new(0));
+    let o = outside.clone();
+    agent.set_outside_spend(govrun_agent::OutsideSpend {
+        other: Arc::new(move || o.load(Ordering::Relaxed)),
+        children: Arc::new(|| 0),
+        reserved: Arc::new(|| 0),
+    });
+    let mut b = agent.spend_budget();
+    b.set_session(1_000_000).unwrap();
+    agent.set_spend_budget(b);
+    *rig.observer.on_limit.lock().unwrap() = Some((outside.clone(), spent));
+    let r = tokio::time::timeout(
+        Duration::from_secs(20),
+        agent.run_turn("long task", CancellationToken::new()),
+    )
+    .await
+    .expect("turn within 20 s")
+    .unwrap();
+    (rig, r)
+}
+
+#[tokio::test]
+async fn a_retry_that_could_pass_the_budget_after_a_wait_is_not_sent() {
+    // $0.995 spent while waiting: $0.005 is under the retry's input.
+    let (rig, r) = retry_after_spend(995_000).await;
+    assert_eq!(r.stop, StopCause::Budget);
+    assert_eq!(rig.provider.requests().len(), 1, "the retry was sent");
+}
+
+#[tokio::test]
+async fn a_retry_after_a_wait_is_capped_to_what_is_left_then() {
+    // $0.90 spent while waiting: the retry's reply allowance shrinks.
+    let (rig, r) = retry_after_spend(900_000).await;
+    assert_eq!(r.stop, StopCause::EndTurn);
+    let reqs = rig.provider.requests();
+    assert_eq!(reqs.len(), 2);
+    assert!(
+        reqs[1].max_output < reqs[0].max_output,
+        "{} then {}",
+        reqs[0].max_output,
+        reqs[1].max_output
+    );
 }
 
 #[tokio::test]

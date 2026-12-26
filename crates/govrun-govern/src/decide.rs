@@ -182,7 +182,35 @@ struct Routing {
     unavailable: Option<u16>,
     /// Calls in a row that got no answer.
     misses: u8,
+    /// `/decide review on`: the agent is told to check with the decision
+    /// model before steps that act outside, and such steps are held until
+    /// it has (advice only).
+    review: bool,
+    /// The agent's `decide` calls this turn while review is on.
+    review_calls: u32,
+    /// Acting steps the last consultation still covers (this turn).
+    review_cover: u32,
+    /// The turn's cap was reached: no step is held until the next turn.
+    review_lifted: bool,
+    /// This session's consultations while review was on.
+    review_asked: u32,
+    /// This session's acting steps held for a consultation.
+    review_held: u32,
 }
+
+/// With review on, the agent's `decide` calls answered in one turn (a
+/// long polling turn makes many steps; a call costs about $0.00003): the
+/// same as the agent's default per-turn tool-call cap, so it is reachable.
+pub const REVIEW_CALLS_MAX: u32 = 40;
+
+/// The acting steps one consultation covers while review is on.
+pub const REVIEW_COVERS: u32 = 3;
+
+/// The rule of the Flag row `/decide review on|off` writes.
+pub const REVIEW_RULE: &str = "decide";
+
+/// Why a `decide` call past [`REVIEW_CALLS_MAX`] gets no answer.
+pub const REVIEW_LIMIT: &str = "review limit reached this turn";
 
 /// The session's decision model and what it may do, shared by the harness
 /// (which changes it) and every gate it builds (which reads it).
@@ -347,6 +375,119 @@ impl DecisionRouting {
             r.unavailable = Some(*status);
         });
         first.then(|| unavailable_line(*status))
+    }
+
+    /// Turns review on or off (`/decide review`, `[decision] review`).
+    pub fn set_review(&self, on: bool) {
+        self.write(|r| r.review = on);
+    }
+
+    /// Whether review is on (whatever the model's state).
+    pub fn review(&self) -> bool {
+        self.read(|r| r.review)
+    }
+
+    /// The model review asks: `None` while review is off or the agent's
+    /// `decide` tool is not offered.
+    pub fn review_model(&self) -> Option<Arc<dyn DecisionModel>> {
+        if !self.review() {
+            return None;
+        }
+        self.tool_model()
+    }
+
+    /// A turn starts: the count of its `decide` calls starts over.
+    pub fn review_turn_started(&self) {
+        self.write(|r| {
+            r.review_calls = 0;
+            r.review_cover = 0;
+            r.review_lifted = false;
+        });
+    }
+
+    /// An acting step (see the agent's `review::acting`) the gate let
+    /// through: true when it must wait for a consultation (and it is
+    /// counted as held), false when it goes ahead (a covered step uses
+    /// one of [`REVIEW_COVERS`]). Never true with review off, with no
+    /// callable model or with the `decide` tool withheld.
+    pub fn review_hold(&self) -> bool {
+        if self.review_model().is_none() {
+            return false;
+        }
+        let mut held = false;
+        self.write(|r| {
+            if r.review_lifted {
+                return;
+            }
+            if r.review_cover > 0 {
+                r.review_cover -= 1;
+            } else {
+                r.review_held = r.review_held.saturating_add(1);
+                held = true;
+            }
+        });
+        held
+    }
+
+    /// The agent asked the decision model and got an answer: the next
+    /// [`REVIEW_COVERS`] acting steps go ahead.
+    pub fn review_consulted(&self) {
+        self.write(|r| {
+            if r.review {
+                r.review_cover = REVIEW_COVERS;
+                r.review_asked = r.review_asked.saturating_add(1);
+            }
+        });
+    }
+
+    /// The agent asked and got no answer (a failure, a timeout, the model
+    /// unavailable): the hold is lifted for the next steps all the same,
+    /// so a failing decision model never blocks work. True while review
+    /// is on (the transcript says so).
+    pub fn review_consult_failed(&self) -> bool {
+        let mut on = false;
+        self.write(|r| {
+            if r.review {
+                on = true;
+                r.review_cover = REVIEW_COVERS;
+                r.review_asked = r.review_asked.saturating_add(1);
+            }
+        });
+        on
+    }
+
+    /// The turn's [`REVIEW_CALLS_MAX`] was reached: no step is held for
+    /// the rest of the turn. True the first time in a turn.
+    pub fn review_cap_reached(&self) -> bool {
+        let mut first = false;
+        self.write(|r| {
+            first = r.review && !r.review_lifted;
+            r.review_lifted = true;
+        });
+        first
+    }
+
+    /// This session's consultations while review was on, and the steps
+    /// held.
+    pub fn review_counts(&self) -> (u32, u32) {
+        self.read(|r| (r.review_asked, r.review_held))
+    }
+
+    /// Counts one agent `decide` call; false when review is on and the
+    /// turn already had [`REVIEW_CALLS_MAX`]. Review off: no cap.
+    pub fn take_review_call(&self) -> bool {
+        let mut ok = true;
+        self.write(|r| {
+            if !r.review {
+                return;
+            }
+            if r.review_calls >= REVIEW_CALLS_MAX {
+                ok = false;
+            } else {
+                r.review_calls += 1;
+            }
+        });
+        ok
     }
 
     /// The model the turn-end checkpoint asks, when it is on.
@@ -1074,5 +1215,97 @@ mod tests {
         }
         assert_ne!(k(r"C:\ws\tool.py.bak"), want);
         assert_ne!(k(r"D:\ws\tool.py"), want);
+    }
+
+    #[test]
+    fn review_is_off_by_default_and_caps_the_agent_calls_of_a_turn() {
+        let r = DecisionRouting::new();
+        assert!(!r.review());
+        // Off: no cap, as before.
+        for _ in 0..(REVIEW_CALLS_MAX + 3) {
+            assert!(r.take_review_call());
+        }
+        r.set_review(true);
+        r.review_turn_started();
+        for _ in 0..REVIEW_CALLS_MAX {
+            assert!(r.take_review_call());
+        }
+        assert!(!r.take_review_call(), "the 13th call of a turn is refused");
+        r.review_turn_started();
+        assert!(r.take_review_call(), "a new turn starts the count over");
+        assert_eq!(REVIEW_LIMIT, "review limit reached this turn");
+    }
+
+    struct Quiet;
+
+    impl DecisionModel for Quiet {
+        fn decide<'a, 'b, 'c>(
+            &'a self,
+            _req: &'b DecisionRequest,
+        ) -> std::pin::Pin<
+            Box<
+                dyn std::future::Future<
+                        Output = Result<DecisionResponse, govrun_provider::ProviderError>,
+                    > + Send
+                    + 'c,
+            >,
+        >
+        where
+            'a: 'c,
+            'b: 'c,
+            Self: 'c,
+        {
+            Box::pin(async { Err(govrun_provider::ProviderError::Overloaded) })
+        }
+        fn model(&self) -> &str {
+            "jev-latest"
+        }
+        fn audit_route(&self) -> &'static str {
+            "test"
+        }
+    }
+
+    #[test]
+    fn review_holds_an_acting_step_until_a_consultation_covers_the_next_three() {
+        // The default per-turn tool-call cap: reachable in one turn.
+        assert_eq!(REVIEW_CALLS_MAX, 40);
+        assert_eq!(REVIEW_COVERS, 3);
+        let r = DecisionRouting::new();
+        // Review off, or on with no callable model: nothing is held.
+        assert!(!r.review_hold());
+        r.set_review(true);
+        assert!(!r.review_hold(), "no model: never held");
+        r.set_model(Some(Arc::new(Quiet)));
+        r.review_turn_started();
+        assert!(r.review_hold(), "not asked since the turn began");
+        assert!(r.review_hold(), "still not asked");
+        r.review_consulted();
+        for i in 0..REVIEW_COVERS {
+            assert!(!r.review_hold(), "covered step {i}");
+        }
+        assert!(r.review_hold(), "the 4th acting step is held again");
+        // A failed consultation lifts the hold all the same.
+        assert!(r.review_consult_failed());
+        assert!(!r.review_hold());
+        // A new turn starts uncovered.
+        r.review_turn_started();
+        assert!(r.review_hold());
+        // The cap lifts the hold for the rest of the turn, said once.
+        assert!(r.review_cap_reached());
+        assert!(!r.review_cap_reached(), "one line a turn");
+        for _ in 0..10 {
+            assert!(!r.review_hold());
+        }
+        r.review_turn_started();
+        assert!(r.review_hold(), "the next turn holds again");
+        // asked: one answered, one failed; held: 5.
+        assert_eq!(r.review_counts(), (2, 5));
+        // The tool not offered (`[decision] tool = false`): never held.
+        r.set_tool(false);
+        assert!(!r.review_hold());
+        r.set_tool(true);
+        r.set_review(false);
+        assert!(!r.review_hold());
+        assert!(!r.review_consult_failed(), "review off: no line");
     }
 }

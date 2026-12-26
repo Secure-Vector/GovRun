@@ -199,22 +199,37 @@ impl Agent {
         topic: &str,
         cancel: &CancellationToken,
     ) -> Result<String, String> {
-        // A model call like any other: none once the budget is reached
-        // (the structured fold, which calls no model, runs instead).
+        // A model call like any other: none once the budget is reached.
+        // The structured fold runs instead, through the session's
+        // summarizer: a model summarizer checks the budget itself and
+        // falls back to a summary without a model.
         if self.over_budget() {
             return Err("budget reached".to_string());
         }
         let body = self.ledger.fold_text(plan);
+        // Never one that could pass the limit: its reply is capped to
+        // what is left, or it is not sent (the structured fold runs, as
+        // above).
+        let input = self
+            .ledger
+            .count_text(FOCUS_INSTRUCTIONS)
+            .saturating_add(self.ledger.count_text(topic))
+            .saturating_add(self.ledger.count_text(&body))
+            .saturating_add(16);
+        let max_output = self.afford_request(
+            input,
+            self.model
+                .clamp_output(FOCUS_MAX_OUTPUT.min(DEFAULT_MAX_OUTPUT)),
+        )?;
         let req = Request {
             system: vec![SystemBlock {
                 text: FOCUS_INSTRUCTIONS.to_string(),
                 cache: false,
+                tail: false,
             }],
             messages: vec![Message::user_text(format!("Topic: {topic}\n\n{body}"))],
             tools: Vec::new(),
-            max_output: self
-                .model
-                .clamp_output(FOCUS_MAX_OUTPUT.min(DEFAULT_MAX_OUTPUT)),
+            max_output,
             // A bounded extraction: no reasoning spend on the summary, as
             // for the automatic summarizer.
             effort: None,

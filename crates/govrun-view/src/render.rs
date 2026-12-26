@@ -1410,9 +1410,16 @@ pub fn watch_row(ev: &Event) -> Option<WatchRow> {
             host,
             port,
             initiator,
+            source,
         } => row(
             "egress",
-            format!("{host}:{port}"),
+            if govrun_core::config::is_local_host(host) {
+                format!("{host}:{port} (local)")
+            } else if source.is_named() {
+                format!("{host}:{port} (named)")
+            } else {
+                format!("{host}:{port}")
+            },
             format!("→ {initiator}"),
             Tone::Neutral,
         ),
@@ -3741,7 +3748,9 @@ pub fn column_call_rows(t: &ViewTask) -> Vec<CallRow> {
                     format!(" · {}", r.trim())
                 }
             };
-            let errored = exit.is_some_and(|e| e != 0) || error.is_some();
+            // A call review held did not run and did not fail.
+            let held = error.as_deref() == Some(govrun_core::HELD_REVIEW);
+            let errored = exit.is_some_and(|e| e != 0) || (error.is_some() && !held);
             let (glyph, word, tone) = match c.word {
                 "running" if ended => (GLYPH_WAITING, "not finished".to_string(), Tone::Neutral),
                 "running" => (GLYPH_WAITING, "running".to_string(), Tone::Neutral),
@@ -3764,6 +3773,11 @@ pub fn column_call_rows(t: &ViewTask) -> Vec<CallRow> {
                 w if w == govrun_core::NOT_RUN => (
                     GLYPH_WAITING,
                     format!("{w} · {}", govrun_core::INTERRUPTED_REASON),
+                    Tone::Neutral,
+                ),
+                _ if held => (
+                    GLYPH_WAITING,
+                    govrun_core::HELD_REVIEW.to_string(),
                     Tone::Neutral,
                 ),
                 "block" if observed || reason.starts_with("would ") => {
@@ -7154,6 +7168,43 @@ mod tests {
     }
 
     #[test]
+    fn a_named_destination_reads_as_named_and_a_connected_one_does_not() {
+        let dest = |source| {
+            watch_row(&ev(EventKind::NetworkDestination {
+                host: "example.com".into(),
+                port: 443,
+                initiator: "bash".into(),
+                source,
+            }))
+            .unwrap()
+            .subject
+        };
+        assert_eq!(
+            dest(govrun_core::DestSource::Named),
+            "example.com:443 (named)"
+        );
+        assert_eq!(dest(govrun_core::DestSource::Connected), "example.com:443");
+    }
+
+    #[test]
+    fn a_local_destination_reads_as_local() {
+        for (host, source) in [
+            ("127.0.0.1", govrun_core::DestSource::Named),
+            ("localhost", govrun_core::DestSource::Connected),
+            ("::1", govrun_core::DestSource::Named),
+        ] {
+            let row = watch_row(&ev(EventKind::NetworkDestination {
+                host: host.into(),
+                port: 8766,
+                initiator: "mcp".into(),
+                source,
+            }))
+            .unwrap();
+            assert_eq!(row.subject, format!("{host}:8766 (local)"));
+        }
+    }
+
+    #[test]
     fn watch_rows_match_the_app_wording() {
         // Fancy glyphs whatever the shell's terminal.
         govrun_tui::glyphs::force(Some(false));
@@ -7367,6 +7418,7 @@ mod tests {
             host: "api.example".into(),
             port: 443,
             initiator: "curl".into(),
+            source: Default::default(),
         }));
         let lines = governance_lines(&t, true, 100, false, ON);
         let texts: Vec<String> = lines.iter().map(text).collect();
@@ -11536,6 +11588,43 @@ mod tests {
             r"C:\w\repository\a"
         );
         assert_eq!(fold_either_separator("ls -la", r"C:\w\repo"), "ls -la");
+    }
+
+    #[test]
+    fn a_call_review_held_reads_held_not_errored() {
+        govrun_tui::glyphs::force(Some(false));
+        let mut t = task(TaskState::Running {
+            since: std::time::Instant::now(),
+        });
+        t.engine = EngineId::Native;
+        t.enforced = Some(true);
+        t.cwd = PathBuf::from("/w");
+        for kind in [
+            EventKind::ToolCallStarted {
+                tool: "bash".into(),
+                summary: "bash · push".into(),
+                subject: "bash · git push --force".into(),
+            },
+            EventKind::Verdict {
+                tool: "bash".into(),
+                verdict: VerdictKind::Allow,
+                rule: None,
+                reason: None,
+            },
+            EventKind::ToolCall {
+                tool: "bash".into(),
+                command: Some("git push --force".into()),
+                paths: vec![],
+                exit_code: None,
+                bytes_returned: 0,
+                error: Some(govrun_core::HELD_REVIEW.into()),
+            },
+        ] {
+            t.events.push(ev(kind));
+        }
+        let rows = column_call_rows(&t);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].word, govrun_core::HELD_REVIEW);
     }
 
     #[test]

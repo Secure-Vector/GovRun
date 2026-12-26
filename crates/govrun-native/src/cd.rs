@@ -37,6 +37,50 @@ pub struct CdViews {
 /// Where the loop leaves [`CdViews`] for the harness.
 pub type CdSlot = Arc<Mutex<Option<CdViews>>>;
 
+/// The `/cd` line a typed `cd` line means, or `None` when it goes to the
+/// model as typed. `cd` alone is `/cd`; `cd <path>` is `/cd <path>` when
+/// the path is one argument (quoted with `'` or `"` when it has spaces,
+/// `~` allowed) and names an existing folder, absolute or under `root`.
+/// Anything else (`cd into src and run tests`, `cd a && ls`, a folder
+/// that does not exist) is a message for the model.
+pub fn bare_cd(text: &str, root: Option<&Path>, home: Option<&Path>) -> Option<String> {
+    let text = text.trim();
+    if text == "cd" {
+        return Some("/cd".to_string());
+    }
+    let rest = text.strip_prefix("cd")?;
+    if !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let arg = rest.trim();
+    let path = match arg.chars().next()? {
+        q @ ('"' | '\'') => {
+            let inner = arg.strip_prefix(q)?.strip_suffix(q)?;
+            if inner.is_empty() || inner.contains(q) {
+                return None;
+            }
+            inner
+        }
+        _ => {
+            const SHELL: &[char] = &[
+                '&', ';', '|', '<', '>', '$', '`', '(', ')', '*', '?', '\'', '"',
+            ];
+            if arg.contains(char::is_whitespace) || arg.contains(SHELL) {
+                return None;
+            }
+            arg
+        }
+    };
+    let given = match path.strip_prefix("~") {
+        Some("") => home?.to_path_buf(),
+        Some(r) if r.starts_with('/') => home?.join(&r[1..]),
+        Some(_) => return None,
+        None if Path::new(path).is_absolute() => PathBuf::from(path),
+        None => root?.join(path),
+    };
+    given.is_dir().then(|| format!("/cd {arg}"))
+}
+
 /// The folder `/cd <raw>` moves to, canonical (links resolved: the real
 /// folder is the new root), or why it is refused: not an existing folder,
 /// the workspace itself, or a folder never offered to the agent (the
@@ -303,6 +347,41 @@ impl Harness {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_bare_cd_needs_one_argument_naming_a_folder() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("ws");
+        let home = d.path().join("home");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::create_dir_all(home.join("proj")).unwrap();
+        std::fs::write(root.join("file.txt"), "x").unwrap();
+        let b = |t: &str| bare_cd(t, Some(&root), Some(&home));
+        assert_eq!(b("cd").as_deref(), Some("/cd"));
+        assert_eq!(b("cd src").as_deref(), Some("/cd src"));
+        assert_eq!(b("cd ~").as_deref(), Some("/cd ~"));
+        assert_eq!(b("cd ~/proj").as_deref(), Some("/cd ~/proj"));
+        let abs = root.join("src");
+        let line = format!("cd {}", abs.display());
+        assert_eq!(b(&line), Some(format!("/cd {}", abs.display())));
+        for t in [
+            "cd file.txt",
+            "cd nope",
+            "cd src extra",
+            "cd src&&ls",
+            "cd ~other",
+            "cd \"src",
+            "cd ''",
+            "cd -",
+            "cdsrc",
+            "please cd src",
+        ] {
+            assert_eq!(b(t), None, "{t}");
+        }
+        // No folder to read a relative path from: only absolute ones move.
+        assert_eq!(bare_cd("cd src", None, Some(&home)), None);
+    }
 
     #[cfg(unix)]
     #[test]

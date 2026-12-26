@@ -307,7 +307,15 @@ pub trait Summarizer {
         entries: &[&Entry],
         previous: Option<&StructuredSummary>,
     ) -> StructuredSummary;
+
+    /// What the session may still spend, read when a summary is asked
+    /// for: a summarizer that makes a priced call checks it first. The
+    /// agent sets it; one that calls no model ignores it.
+    fn set_budget_left(&self, _left: BudgetLeftFn) {}
 }
+
+/// Spend left in micro-dollars, read when called; `None` with no limit.
+pub type BudgetLeftFn = std::sync::Arc<dyn Fn() -> Option<u64> + Send + Sync>;
 
 /// Deterministic summarizer for tests: one `done` line per folded entry (its
 /// first 40 characters), and each entry `source` as a touched file.

@@ -1,7 +1,7 @@
     •╲     ╱•
      ▄█████▄     █▀▀ █▀█ █ █ █▀▄ █ █ █▄ █
     █ ◉ _ ◉ █    █▄█ █▄█ ▀▄▀ █▀▄ █▄█ █ ▀█
-     ▀█████▀     0.1.0 · harness by SecureVector
+     ▀█████▀     0.1.1 · harness by SecureVector
 
                  detection off · install the SecureVector app
                  search: keyless (instant answers and Wikipedia only)           Governance              auto-approve
@@ -10,7 +10,7 @@
     and force push still ask · /manual answers every ask yourself               ▸ Tool Calls (0)
                                                                                 ▸ Timeline (no turns yet)
                                                                                 ▸ Context & Cost (claude-sonnet-5)
-                                                                                ▸ Egress (in the audit)
+                                                                                ▸ Egress (none yet)
                                                                                 ▸ Approval Inbox (0)
 
 

@@ -382,7 +382,8 @@ pub struct ImagesConfig {
     /// False turns off attachments and image reads.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
-    /// The most images sent in one turn.
+    /// The most images held in the conversation at once: a new one makes
+    /// the oldest give way to a one-line placeholder.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub per_turn: Option<u32>,
     /// The most images sent in one session.
@@ -832,6 +833,17 @@ pub fn url_host(url: &str) -> Option<String> {
     (!host.is_empty()).then(|| host.to_ascii_lowercase())
 }
 
+/// A destination on this machine, as screens label it `local`:
+/// `localhost`, `127.0.0.0/8` and `::1` (bracketed or not, any case).
+pub fn is_local_host(host: &str) -> bool {
+    let h = host.trim();
+    let h = h
+        .strip_prefix('[')
+        .and_then(|h| h.strip_suffix(']'))
+        .unwrap_or(h);
+    is_loopback_host(&h.to_ascii_lowercase())
+}
+
 /// True for `localhost`, `127.0.0.0/8` and `::1`.
 pub fn is_loopback_host(host: &str) -> bool {
     host == "localhost"
@@ -1058,9 +1070,11 @@ pub struct UiSettings {
     /// old config still loads; the doctor says so ([`CREATURES_RETIRED`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub creatures: Option<String>,
-    /// How tool calls show in the transcript: `"rows"` (the default, every
-    /// call as its own live row) or `"quiet"` (one line per assistant step).
-    /// Only this user config sets it; a repository's policy cannot.
+    /// How tool calls show in the transcript: `"rows"` (every call as its
+    /// own live row) or `"quiet"` (one muted summary line per run of
+    /// calls). Unset, the transcript is quiet while the governance drawer
+    /// is on screen and rows without it. Only this user config sets it; a
+    /// repository's policy cannot.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transcript: Option<String>,
     /// The governance drawer at session start: `"open"` (the default,
@@ -1186,6 +1200,37 @@ pub fn transcript_rows_from(config_text: &str) -> std::result::Result<bool, Stri
     }
 }
 
+/// `[ui] transcript` as a choice: `Ok(Some(true))` for `"rows"`,
+/// `Ok(Some(false))` for `"quiet"`, `Ok(None)` when the user has not set
+/// it (or the text does not parse), `Err` with the line to show for any
+/// other value.
+pub fn transcript_choice_from(config_text: &str) -> std::result::Result<Option<bool>, String> {
+    let Ok(t) = config_text.parse::<toml::Table>() else {
+        return Ok(None);
+    };
+    if t.get("ui").and_then(|u| u.get("transcript")).is_none() {
+        return Ok(None);
+    }
+    transcript_rows_from(config_text).map(Some)
+}
+
+/// [`transcript_choice_from`] for the config file at `path` (the user's
+/// own when `None`).
+pub fn transcript_choice(
+    path: Option<&std::path::Path>,
+) -> std::result::Result<Option<bool>, String> {
+    transcript_choice_from(&config_text_at(path))
+}
+
+/// The text of the config file at `path`, else the user's own; empty when
+/// unreadable.
+fn config_text_at(path: Option<&std::path::Path>) -> String {
+    path.map(std::path::Path::to_path_buf)
+        .or_else(Config::path)
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .unwrap_or_default()
+}
+
 /// [`transcript_rows_from`] for the user's config file.
 pub fn transcript_setting() -> std::result::Result<bool, String> {
     let text = Config::path()
@@ -1267,9 +1312,13 @@ pub fn mouse_released_from(env: Option<&str>, config_text: &str) -> bool {
 /// [`mouse_released_from`] for this process: its environment and the
 /// user's config file.
 pub fn mouse_released() -> bool {
-    let text = Config::path()
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .unwrap_or_default();
+    mouse_released_at(None)
+}
+
+/// [`mouse_released`] reading the config file at `path` (the user's own
+/// when `None`).
+pub fn mouse_released_at(path: Option<&std::path::Path>) -> bool {
+    let text = config_text_at(path);
     mouse_released_from(std::env::var(NO_MOUSE_VAR).ok().as_deref(), &text)
 }
 
@@ -1554,7 +1603,14 @@ impl Config {
             Self::LAUNCHER_SECTION,
             Self::DECISION_SECTION,
         ];
-        if !own.iter().any(|k| table.contains_key(*k)) {
+        // `[mcp] inline_files` is a switch beside the servers, read by
+        // [`crate::ext::UserExtensions`].
+        let switch = table
+            .get_mut("mcp")
+            .and_then(toml::Value::as_table_mut)
+            .and_then(|m| m.remove("inline_files"))
+            .is_some();
+        if !switch && !own.iter().any(|k| table.contains_key(*k)) {
             // Nothing to skip: parse the text itself, so an error keeps
             // its line and column.
             return toml::from_str(raw).map_err(|e| e.to_string());
@@ -1734,6 +1790,18 @@ mod tests {
             Ok(false)
         );
         assert!(transcript_rows_from("[ui]\ntranscript = \"loud\"\n").is_err());
+        // The choice tells "not set" from a set value.
+        assert_eq!(transcript_choice_from(""), Ok(None));
+        assert_eq!(transcript_choice_from("[ui]\nmouse = \"off\"\n"), Ok(None));
+        assert_eq!(
+            transcript_choice_from("[ui]\ntranscript = \"rows\"\n"),
+            Ok(Some(true))
+        );
+        assert_eq!(
+            transcript_choice_from("[ui]\ntranscript = \" Quiet \"\n"),
+            Ok(Some(false))
+        );
+        assert!(transcript_choice_from("[ui]\ntranscript = \"loud\"\n").is_err());
         let t = Config::from_toml_str("[ui]\ntranscript = \"rows\"\n").unwrap();
         assert_eq!(t.ui.transcript.as_deref(), Some("rows"));
         let c = Config::from_toml_str("[ui]\ncreatures = \"emoji\"\n").unwrap();
@@ -1810,6 +1878,16 @@ mod tests {
         assert_eq!(cfg.default_engine, None);
         assert_eq!(cfg.app.host, "127.0.0.1");
         assert_eq!(cfg.app.port, None);
+    }
+
+    #[test]
+    fn the_mcp_inline_files_switch_leaves_the_config_loading() {
+        let c = Config::from_toml_str(
+            "[mcp]\ninline_files = false\n[mcp.files]\ncommand = [\"srv\"]\n",
+        )
+        .expect("loads");
+        assert!(c.mcp.contains_key("files"));
+        assert!(!c.mcp.contains_key("inline_files"));
     }
 
     #[test]
